@@ -119,13 +119,33 @@ class MotionContractTests(unittest.TestCase):
         named["motion"] = plan["motion"]
         with self.assertRaisesRegex(ValueError, "Reserved check ID motion_width"):
             schema.validate(named)
+        # Obstacles arrived in format 3. Mango 0.3.0 reads format 2 and would skip them silently.
+        walled = copy.deepcopy(plan)
+        walled["motion"]["obstacles"] = [
+            {"id": "wall", "requirement": "R4", "box": {"min": [0, 60, 0], "max": [10, 70, 10]}}
+        ]
+        self.assertEqual(motion_of(walled)["obstacles"]["wall"]["box"], ((0, 60, 0), (10, 70, 10)))
+        walled["format_version"] = 2
+        with self.assertRaisesRegex(ValueError, "motion.obstacles needs format_version 3"):
+            schema.validate(walled)
 
     def test_rejections(self):
         def joint(i, **values):
             return lambda m: m["joints"][i].update(values)
 
+        def obstacle(**values):
+            item = {"id": "wall", "requirement": "R4", "box": {"min": [0, 60, 0], "max": [10, 70, 10]}}
+            item.update(values)
+            return lambda m: m.update(obstacles=[{k: v for k, v in item.items() if v is not None}])
+
+        def without_commands(m):
+            obstacle()(m)
+            del m["commands"], m["target"]
+
+        cylinder = {"at": [0, 60], "radius": 5, "height": 10}
         cases = [
             ("not an object", lambda m: m.clear() or m.update(frame=[]), "motion.frame"),
+            ("misspelt section", lambda m: m.update(obstacle=[]), "motion has unknown fields obstacle"),
             ("forward up", lambda m: m["frame"].update(forward="+z"), "motion.frame needs forward"),
             ("no origin text", lambda m: m["frame"].pop("origin"), "motion.frame needs forward"),
             ("no joints", lambda m: m.update(joints=[]), "nonempty list of joints"),
@@ -173,6 +193,17 @@ class MotionContractTests(unittest.TestCase):
             ("one point", lambda m: m["target"].update(path=[[0, 0]]), "at least two points"),
             ("3D point", lambda m: m["target"]["path"].append([0, 0, 0]), r"path\[5\] needs 2 numbers"),
             ("tolerance", lambda m: m["target"].update(tolerance=0), "positive tolerance"),
+            ("obstacle field", obstacle(height=3), "Obstacle wall has unknown fields height"),
+            ("obstacle requirement", obstacle(requirement="R9"), "Obstacle wall needs a requirement ID"),
+            ("negative clearance", obstacle(clearance=-1), "clearance of 0 mm or more"),
+            ("two shapes", obstacle(cylinder=cylinder), "either a box or a cylinder"),
+            ("no shape", obstacle(box=None), "either a box or a cylinder"),
+            ("box corners", obstacle(box={"min": [0, 60, 0]}), "box needs min and max"),
+            ("inverted box", obstacle(box={"min": [10, 60, 0], "max": [0, 70, 10]}), "min below max"),
+            ("below ground", obstacle(box={"min": [0, 60, -1], "max": [10, 70, 10]}), "at Z = 0 or higher"),
+            ("cylinder fields", obstacle(box=None, cylinder={"at": [0, 60], "radius": 5}), "at, radius and"),
+            ("flat cylinder", obstacle(box=None, cylinder={**cylinder, "height": 0}), "positive radius"),
+            ("nothing to replay", without_commands, "obstacles needs commands to replay"),
         ]
         for name, change, message in cases:
             with self.subTest(name):
@@ -195,6 +226,17 @@ class MotionContractTests(unittest.TestCase):
         moved = copy.deepcopy(plan)
         moved["motion"]["commands"][0]["counts"]["left_drive"] = 150
         self.assertEqual(workflow.criteria(moved), frozen)
+        # Obstacles are frozen too, so a repair cannot clear the way by moving them.
+        walled = copy.deepcopy(plan)
+        walled["motion"]["obstacles"] = [
+            {"id": "wall", "requirement": "R4", "box": {"min": [0, 60, 0], "max": [10, 70, 10]}}
+        ]
+        frozen = workflow.criteria(walled)
+        self.assertEqual(frozen["motion_obstacles"], walled["motion"]["obstacles"])
+        for change in (lambda o: o.clear(), lambda o: o[0]["box"]["min"].__setitem__(0, 20)):
+            moved = copy.deepcopy(walled)
+            change(moved["motion"]["obstacles"])
+            self.assertNotEqual(workflow.criteria(moved), frozen)
         # Plans without a target keep the criteria keys Mango 0.2.0 saved in sessions.
         del plan["motion"]
         keys = {"requirements", "checks", "build_volume_mm", "printed"}

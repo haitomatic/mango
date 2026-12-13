@@ -54,6 +54,7 @@ WHEEL_REQUIRED = (
     "mango/skill/scripts/plan.py",
     "mango/skill/scripts/preview.html",
     "mango/skill/scripts/preview.py",
+    "mango/skill/scripts/simulate.py",
     "mango/skill/scripts/synthesize.py",
     "mango/skill/scripts/verify.py",
     "mango/doodle/intent.txt",
@@ -287,7 +288,7 @@ class Smoke:
         self.step("offline demo", self.demo)
         self.step("demo artifacts", self.artifacts)
         self.step("status and review", self.review)
-        self.step("ideal square", self.square)
+        self.step("replayed square", self.square)
         if not self.quick:
             self.step("failed build is kept", self.failed_build)
             self.step("rebuild gives a new candidate", self.rebuild)
@@ -386,7 +387,7 @@ class Smoke:
         required = {
             "assembly.step", "preview.html", "BOM.csv", "review.md", "report.json", "manifest.json",
             "print/deck.stl", "source/intent.txt", "source/plan.json", "source/model.py",
-            "source/guide.md", "source/extras/square.py",
+            "source/guide.md", "source/extras/square.py", "simulation.json", "trace.csv", "trajectory.svg",
         }
         expect(required <= present, f"Run 001 lacks {sorted(required - present)}")
         prints = sorted(p for p in present if p.startswith("print/"))
@@ -395,7 +396,7 @@ class Smoke:
         report = json.loads((run / "report.json").read_text(encoding="utf-8"))
         expect(report.get("status") == "review", f"Report status {report.get('status')}")
         counts = Counter(c["status"] for c in report["checks"])
-        wanted = {"pass": 15, "manual": 3}
+        wanted = {"pass": 17, "manual": 3}
         expect(counts == Counter(wanted), f"Check counts {dict(counts)}, expected {wanted}")
         rows = {c["id"]: c for c in report["checks"]}
         expect(rows["topology"]["detail"] == "9 valid solids", rows["topology"]["detail"])
@@ -405,8 +406,9 @@ class Smoke:
             expect(abs(value - target) <= 1e-4, f"{key} measured {value}, expected {target}")
         expect("78 × 84 × 17.5 mm" in rows["bed_deck"]["detail"], rows["bed_deck"]["detail"])
         motion = sorted(key for key in rows if key.startswith("motion_"))
-        wheels = ["motion_contact_glide", "motion_drive_left", "motion_drive_right", "motion_ground"]
-        expect(motion == [*wheels, "motion_tool", "motion_track"], f"Motion checks {motion}")
+        wheels = ["motion_contact_glide", "motion_corners", "motion_drive_left", "motion_drive_right"]
+        rest = ["motion_ground", "motion_path", "motion_tool", "motion_track"]
+        expect(motion == [*wheels, *rest], f"Motion checks {motion}")
         expect("92.000 mm apart" in rows["motion_track"]["detail"], rows["motion_track"]["detail"])
 
         listing = (run / "manifest.json").read_bytes()
@@ -435,7 +437,7 @@ class Smoke:
         expect(not absent, f"preview.html lacks parts {absent}")
         self.facts["assembly_mm"] = bounds
         self.facts["measurements"] = {key: rows[key]["value"] for key in targets}
-        return "15 pass (6 motion), 3 manual, 100 × 84 × 92 mm, deck.stl 78 × 84 × 17.5 mm, no release"
+        return "17 pass (8 motion), 3 manual, 100 × 84 × 92 mm, deck.stl 78 × 84 × 17.5 mm, no release"
 
     def review(self):
         status = self.mango("status", "status", "doodle")
@@ -445,10 +447,24 @@ class Smoke:
         return "both report " + self.first
 
     def square(self):
+        run = self.project / "runs" / "001"
+        record = json.loads((run / "simulation.json").read_text(encoding="utf-8"))
+        inputs = {name: sha256(run / name) for name in ("source/plan.json", "assembly.step")}
+        expect(record["inputs"] == inputs, f"simulation.json inputs {record['inputs']}")
+        expect(record["timestep_s"] == 0.01 and record["samples"] == 801, "Unexpected sampling")
+        corners = record["metrics"]["motion_corners"]
+        worst = max(c["error_mm"] for c in corners["corners"])
+        expect(round(worst, 2) == 0.12, f"Worst corner {worst} mm, expected about 0.12 mm")
+        expect(corners["closure_mm"] < 0.005, f"Closure {corners['closure_mm']} mm")
+        trace = (run / "trace.csv").read_text(encoding="utf-8").splitlines()
+        expect(len(trace) == 802 and trace[-1].startswith("8.000000,"), "trace.csv is not 8 s at 0.01 s")
+        svg = (run / "trajectory.svg").read_text(encoding="utf-8")
+        expect(svg.startswith("<svg") and "href" not in svg, "trajectory.svg is not a standalone drawing")
+        # The controller in extras/ sends exactly the commands the plan replays.
         script = self.project / "extras" / "square.py"
         output = self.command("square", [self.py, script], cwd=self.work, env=self.sandbox())
-        expect("Worst corner error 0.12 mm" in output and "closure 0.00 mm" in output, output[-300:])
-        return "worst corner 0.12 mm, closure 0.00 mm"
+        expect("plan.json sends these 8 commands" in output, output[-300:])
+        return f"worst corner {worst:.2f} mm, closure {corners['closure_mm']:.2f} mm, commands match"
 
     def failed_build(self):
         path = self.project / "plan.json"

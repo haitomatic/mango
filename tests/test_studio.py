@@ -2,6 +2,8 @@
 
 import asyncio
 import contextlib
+import json
+import shutil
 import tempfile
 import unittest
 import zipfile
@@ -10,7 +12,7 @@ from unittest.mock import patch
 
 from textual.widgets import Input
 
-from mango import workflow
+from mango import DOODLE, runner, workflow
 from mango.ui import Approval, Studio
 
 LEGACY = Path(__file__).resolve().parent / "fixtures/legacy-0.1.0.zip"
@@ -87,6 +89,26 @@ class StudioTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(app.result.pending, "")
             self.assertTrue(app.query_one("#approve").display)
             self.assertFalse(app.query_one("#discard").display)
+        self.generate.assert_not_awaited()
+
+    async def test_a_failed_replay_shows_when_and_where(self):
+        project = Path.cwd() / "robots/doodle"
+        shutil.copytree(DOODLE, project, ignore=shutil.ignore_patterns("runs", "releases", "__pycache__"))
+        plan = json.loads((project / "plan.json").read_text(encoding="utf-8"))
+        plan["motion"]["obstacles"] = [
+            {"id": "block", "requirement": "R4", "box": {"min": [-10, 70, 0], "max": [10, 80, 30]}}
+        ]
+        (project / "plan.json").write_text(json.dumps(plan), encoding="utf-8")
+        with self.assertRaisesRegex(RuntimeError, "motion_clear_block"):
+            await runner.run(project, "build", emit=lambda line: None)
+        app = Studio(project, "review", provider="codex")
+        async with app.run_test(size=(100, 30)) as pilot:
+            await pilot.pause()
+            report = app.report.plain
+            # Failures come first, with the part, the first contact time and the requirement's check.
+            self.assertIn("×  motion_clear_block   deck touches obstacle block at 0.561 s", report)
+            self.assertLess(report.index("motion_clear_block"), report.index("motion_path"))
+            self.assertFalse(app.query_one("#approve").display)
         self.generate.assert_not_awaited()
 
     async def test_prompt_failure_and_resume(self):
