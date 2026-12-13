@@ -119,7 +119,7 @@ class FormatTests(unittest.TestCase):
         contract = workflow.CONTRACT.read_text(encoding="utf-8")
         skill = (SCRIPTS.parent / "references/project.md").read_text(encoding="utf-8")
         blocks = [[json.loads(b.split("```")[0]) for b in doc.split("```json")[1:]] for doc in (contract, skill)]
-        self.assertEqual(blocks[0], blocks[1])
+        self.assertEqual(blocks[0], blocks[1][:2])  # The skill adds the component record example
         base, motion = blocks[0]
         schema.validate(base)
         # Both documents give providers the same motion rules, and the example validates.
@@ -133,6 +133,10 @@ class FormatTests(unittest.TestCase):
             rover["parts"].append({"id": key, "name": key, "material": "Bought", "process": "Buy"})
         schema.validate({**rover, **motion})
         self.assertEqual(schema.PLAN_FORMAT, base["format_version"])
+        with patch.object(sys, "path", [str(SCRIPTS), *sys.path]):
+            import components
+        records = components.validate(blocks[1][2], {**rover, **motion})
+        self.assertEqual([r["quantity"] for r in records["components"]][:3], [2, 1, 4])
         prompt = workflow.instructions("brief", {}, "")
         self.assertIn(contract.strip(), prompt)
         self.assertNotIn("## Plan format", prompt)  # No dependency on the skill document's headings

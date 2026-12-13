@@ -245,9 +245,30 @@ def editable(project, state=None):
 # ---- Provider exchange ---------------------------------------------------------------------
 
 
-def instructions(intent, previous, issue):
+def records(project):
+    """components.json as text for the provider. Reviewers' names and local paths stay here."""
+    path = project / "components.json"
+    if path.is_symlink() or not path.is_file():
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        return None  # The build reports the broken file. A repair cannot fix it.
+    for record in data.get("components", []) if isinstance(data, dict) else []:
+        if isinstance(record, dict) and isinstance(record.get("verified"), dict):
+            record["verified"] = {"date": record["verified"].get("date")}
+    return redact(json.dumps(data, ensure_ascii=False), project)
+
+
+def instructions(intent, previous, issue, components=None):
     plan = CONTRACT.read_text(encoding="utf-8")
     shapes = (PACKAGE / "geometry.md").read_text(encoding="utf-8")
+    kept = ""
+    if components is not None:
+        kept = (
+            "\nCOMPONENT RECORDS (kept by people, read-only. Make the plan agree with them)\n"
+            + components
+        )
     return f"""You are Mango's robotics engineer. Design a practical digital prototype from the brief.
 Return exactly one JSON object containing three keys: plan (object), geometry (object), guide (Markdown string).
 No fences, tools, external actions, file operations or executable code. Mango builds the CAD locally.
@@ -267,7 +288,7 @@ GEOMETRY CONTRACT
 CURRENT DESIGN
 {json.dumps(previous, ensure_ascii=False)}
 USER BRIEF AND ANY REVISIONS
-{json.dumps(intent, ensure_ascii=False)}
+{json.dumps(intent, ensure_ascii=False)}{kept}
 REPAIR DIAGNOSTIC
 {json.dumps(issue, ensure_ascii=False)}"""
 
@@ -400,7 +421,7 @@ def begin(prompt, provider=None, model=None, destination=None, revise=None):
 
 def demo(destination=None):
     project = reserve("doodle", destination)
-    for name in ("intent.txt", "plan.json", "model.py", "guide.md"):
+    for name in ("intent.txt", "plan.json", "model.py", "guide.md", "components.json"):
         shutil.copyfile(DOODLE / name, project / name)
     shutil.copytree(DOODLE / "extras", project / "extras", ignore=shutil.ignore_patterns("__pycache__"))
     write_session(project, {"kind": "demo", "request": "Build the Doodle demo", "phase": "demo"})
@@ -460,9 +481,8 @@ async def _resume(project, emit, provider, model):
             expected = session(project)
             label = "Repairing the design" if issue else "Planning the robot"
             emit(f"{label}  ·  {providers.PROVIDERS[selected]}")
-            text = await providers.generate(
-                selected, instructions(state["intent"], previous, issue), model=state["model"]
-            )
+            prompt = instructions(state["intent"], previous, issue, records(project))
+            text = await providers.generate(selected, prompt, model=state["model"])
             state["attempts_left"] -= 1  # A reply uses an attempt. Failed calls and cancellations do not.
             emit("Checking the plan and feature dimensions")
             try:

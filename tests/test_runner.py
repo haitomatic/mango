@@ -41,7 +41,8 @@ class RunnerTests(unittest.IsolatedAsyncioTestCase):
             await run(self.project, "approve", result.candidate)
         self.assertEqual(approved.archive.read_bytes(), receipt)
 
-        for path in (self.project / "guide.md", result.run / "preview.html"):
+        edited = ("guide.md", "components.json", f"runs/{result.run.name}/preview.html")
+        for path in (self.project / name for name in edited):
             original = path.read_bytes()
             path.write_bytes(original + b" ")
             stale = snapshot(self.project)

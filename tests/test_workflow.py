@@ -182,6 +182,46 @@ class WorkflowTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNotNone(result.candidate)
         self.assertIn("1 command over 1 s", "\n".join(self.log))
 
+    async def test_component_records_reach_the_provider_without_names_or_paths(self):
+        records = {
+            "format_version": 1,
+            "sources": [
+                {
+                    "id": "bench",
+                    "kind": "measurement",
+                    "date": "2026-12-13",
+                    "method": f"Calipers, log in {self.project}",
+                }
+            ],
+            "components": [
+                {"id": "plate", "name": "Base plate", "kind": "printed", "parts": ["base"]},
+                {
+                    "id": "screw",
+                    "name": "M3 × 8 mm screw",
+                    "kind": "purchased",
+                    "quantity": 4,
+                    "part_number": "M3-8",
+                    "status": "verified",
+                    "verified": {"by": "A. Reviewer", "date": "2026-12-13"},
+                    "properties": {"length": {"value": 8, "unit": "mm", "source": "bench"}},
+                },
+            ],
+        }
+        (self.project / "components.json").write_text(json.dumps(records), encoding="utf-8")
+        self.generate.side_effect = [response()]
+        await self.resume()
+        prompt = self.generate.await_args.args[1]
+        kept = prompt.split("COMPONENT RECORDS")[1].split("REPAIR DIAGNOSTIC")[0]
+        self.assertIn('"part_number": "M3-8"', kept)
+        self.assertIn('"verified": {"date": "2026-12-13"}', kept)
+        self.assertIn("Calipers, log in PROJECT", kept)
+        for private in ("A. Reviewer", str(self.project)):
+            self.assertNotIn(private, prompt)
+        report = json.loads((self.project / "runs/001/report.json").read_text())
+        self.assertEqual(report["status"], "review")
+        rows = {row["id"]: row["status"] for row in report["checks"]}
+        self.assertEqual((rows["component_plate"], rows["components"]), ("pass", "pass"))
+
     async def test_kernel_failure_repair_prompt_is_concise_and_private(self):
         # Declarative validation passes. Only the CAD kernel finds that this cut misses the plate.
         missed = json.loads(response())
