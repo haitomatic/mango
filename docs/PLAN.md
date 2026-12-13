@@ -1,7 +1,7 @@
 # Mango development plan and engineering handoff
 
 **Baseline** — 0.1.0, reviewed 12 December 2026  
-**Milestones** — M1.1 (reproducible baseline) and M1.2 (project integrity) passed their exit tests locally. CI awaits the first push. See the [M1.1](milestones/M1.1.md) and [M1.2](milestones/M1.2.md) records.  
+**Milestones** — M1.1 (reproducible baseline) and M1.2 (project integrity) passed their exit tests locally and in CI on Linux and macOS ([pull request #1](https://github.com/keivalya/mango/pull/1)). See the [M1.1](milestones/M1.1.md) and [M1.2](milestones/M1.2.md) records.  
 **First new capability** — M2.1, a motion specification that can be checked against the exported assembly
 
 Mango should let a hobbyist describe a robot, see what it will do, discover problems before buying parts and build a working prototype with understandable instructions. Use one robot to prove that sequence end to end before expanding the range of machines. Start with **Doodle**, the two-wheel marker robot already in the repository.
@@ -135,7 +135,7 @@ Assign each role to a named person in the milestone tracker. One contributor can
 
 **Exit test.** A contributor with a clean checkout and no provider login follows section 3. Capture the jobs, versions, run report and any skipped tests. Break one packaged resource deliberately in a test fixture and verify that the smoke test detects it.
 
-**Status.** `tools/smoke.py`, `tests/test_smoke.py` and `.github/workflows/ci.yml` implement this milestone. The exit test passed on macOS with Python 3.11, 3.12 and 3.13. Linux and Windows results await the first CI run. Details and fixed defects are in [the M1.1 record](milestones/M1.1.md).
+**Status.** `tools/smoke.py`, `tests/test_smoke.py` and `.github/workflows/ci.yml` implement this milestone. The exit test passed on macOS with Python 3.11, 3.12 and 3.13. CI passed on Linux and macOS. Windows awaits its first run on `main`. Details and fixed defects are in [the M1.1 record](milestones/M1.1.md).
 
 **M1.2 — Project integrity.** Give plans, geometry, reports and session state explicit format versions. Read today's unversioned fixtures as legacy data. Migrate a copy, retain the original and refuse unknown future versions with a recovery message. Extract the provider contract into a maintained resource so changing a documentation heading cannot break generation. Record compiler version and digest separately from hand-edited source.
 
@@ -276,4 +276,4 @@ First task for the next contributor
 | What physical tolerances and stop conditions are acceptable? | Before M5 trials | User intent, available measurement equipment and engineering review |
 | What distribution and support model should the beta use? | M6.2 | Licensing review, packaging evidence, usability results and maintainer capacity |
 
-**Next contributor's first change.** Commit and push the transfer so CI runs. Attach the first CI run to the M1.1 record, including the Linux and experimental Windows results. Then start M2.1 or M3.1. Both may proceed now that M1.2 has passed.
+**Next contributor's first change.** Review and merge pull request #1. Attach the first experimental Windows run to the M1.1 record. Then start M2.1 or M3.1. Both may proceed now that M1.2 has passed.
