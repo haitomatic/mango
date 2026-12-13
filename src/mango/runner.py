@@ -132,6 +132,44 @@ def attempt_id(run: Path) -> str | None:
     return f"{run.name}-{hashlib.sha256(data).hexdigest()[:12]}"
 
 
+def recorded_failure(project: Path, attempt: str, check: str) -> dict:
+    """One failed check of the project's newest run, read through that run's attempt record.
+
+    The run must be the newest, its record must still have this attempt ID and each file read must
+    match the record. Returns the run, the job that built it, the check's evidence row as the shared
+    summary shows it, and the first failure its replay recorded, if any. ValueError otherwise.
+    """
+    rows = history(project)
+    if not rows or rows[0]["attempt"] != attempt:
+        raise ValueError("Only the newest failed run, unchanged, can be corrected")
+    run = project / "runs" / rows[0]["run"]
+
+    def load(name):
+        path = run / name
+        if any(p.is_symlink() for p in (run, path.parent, path)) or not path.is_file():
+            raise ValueError(f"{name} is missing")
+        data = path.read_bytes()
+        if hashlib.sha256(data).hexdigest() != files[name]:
+            raise ValueError(f"{name} differs from the attempt record")
+        return json.loads(data)
+
+    record = (run / ATTEMPT).read_bytes()
+    if f"{run.name}-{hashlib.sha256(record).hexdigest()[:12]}" != attempt:
+        raise ValueError("The failed run changed")
+    files = attempt_files(record, run.name)
+    report = load("report.json")
+    plan = load("source/plan.json") if "source/plan.json" in files else {}
+    studies = {"simulation": load("simulation.json")} if "simulation.json" in files else {}
+    rows = decision.evidence_rows(report.get("checks") or [], plan, studies)
+    row = next((r for r in rows if r["id"] == check and r["status"] == "fail"), None)
+    if report.get("status") != "failed" or row is None:
+        raise ValueError("That check did not fail in this run")
+    failure = None
+    if row["at_s"] is not None:
+        failure = studies["simulation"]["metrics"][check].get("failure")
+    return {"run": run.name, "job": report.get("attempt"), "row": row, "failure": failure}
+
+
 def pending(project: Path) -> str:
     """Describe the change a session is still working on. Read as data, never executed."""
     with suppress(OSError, ValueError, TypeError):

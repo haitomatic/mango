@@ -73,7 +73,7 @@ class Transport:
             raise KeyError
         target, operation = match.groups()
         fields = {"request"}
-        prompt, base, part = "", "", ""
+        prompt, base, part, attempt, check = "", "", "", "", ""
         if not isinstance(body, dict):
             raise ValueError
         if self.design and not operation:
@@ -89,6 +89,12 @@ class Transport:
                 if not isinstance(target, str) or not re.fullmatch(ID, target):
                     raise ValueError
                 operation = "correct"
+                if "attempt" in body:  # A failure shown in Studio, answered for one part
+                    fields.update(("attempt", "check", "part"))
+                    attempt, check, part = body["attempt"], body.get("check"), body.get("part")
+                    if (not isinstance(attempt, str) or not re.fullmatch(r"[0-9]{3,}-[a-f0-9]{12}", attempt)
+                            or not workflow.schema.identifier(check) or not workflow.schema.identifier(part)):
+                        raise ValueError
             elif "base" in body:
                 fields.add("base")
                 base = body["base"]
@@ -109,7 +115,7 @@ class Transport:
             raise ValueError
         command = Command(
             self.workspace.name, request, operation or "create",
-            prompt=prompt, base=base, target=target or "", part=part,
+            prompt=prompt, base=base, target=target or "", part=part, attempt=attempt, check=check,
         )
         return {"job": self.jobs.submit(command)}
 
