@@ -343,9 +343,8 @@ class Studio(App):
             mark, color = {"fail": ("×", RED), "state": ("!", GOLD)}.get(finding["status"], ("◇", GOLD))
             outcome.append(f"\n{mark}  {finding['title']}  ", color)
             outcome.append(finding["detail"], PAPER)
-            others = len(decision["findings"]) - (finding.get("tier", 0) > 0)
-            if others > 0:
-                outcome.append(f"\n\n{others} more in Review", MUTED)
+            if decision["more"]:
+                outcome.append(f"\n\n{decision['more']} more in Review", MUTED)
         self.outcome = outcome
         self.query_one("#outcome", Static).update(outcome)
         report = Text()

@@ -6,8 +6,9 @@
 <title>Mango assembly</title>
 <style>
 * { box-sizing:border-box }
+[hidden] { display:none !important }
 body { --line:#dddcd4; margin:0; color:#222925; background:#fffefa; font:15px/1.4 system-ui,sans-serif;
-  height:100dvh; display:grid; grid-template: auto minmax(0,1fr) / minmax(0,1fr) clamp(270px,24vw,340px) }
+  height:100dvh; display:grid; grid-template: auto minmax(0,1fr) / minmax(0,1fr) auto }
 header,section,button,label,nav { display:flex; align-items:center }
 header { grid-column:1/-1; padding:18px 24px; gap:20px; border-bottom:1px solid var(--line) }
 strong { display:flex; align-items:center; gap:9px; font-size:21px; letter-spacing:-.05em }
@@ -15,53 +16,96 @@ strong::before { content:""; background:#ffab24; width:20px; height:25px; border
 h1,h2 { margin:0; font-size:16px; font-weight:600; letter-spacing:-.02em }
 h1 { border-left:1px solid var(--line); padding-left:20px; text-overflow:ellipsis; white-space:nowrap; overflow:hidden }
 output { margin-left:auto; font:13px ui-monospace,monospace; white-space:nowrap }
-main { position:relative; background:radial-gradient(#dedfd6 .8px,transparent 1px) center/18px 18px #f4f4ee }
+main { grid-area:2/1; position:relative; background:radial-gradient(#dedfd6 .8px,transparent 1px) center/18px 18px #f4f4ee }
 canvas { display:block; width:100%; height:100%; position:absolute; cursor:grab; touch-action:none }
 canvas:active { cursor:grabbing }
-small { position:absolute; top:18px; left:22px; color:#535852; pointer-events:none }
+small { position:absolute; top:18px; right:22px; color:#535852; pointer-events:none }
+#result { grid-area:2/1; z-index:1; align-self:start; justify-self:start; margin:18px 22px; max-width:min(420px,calc(100% - 44px));
+  background:#fffefa; border:1px solid var(--line); border-radius:12px; box-shadow:0 3px 8px #39362c10; padding:14px 16px }
+#result p { margin:0 }
+#result p + p { margin-top:8px }
+#state { color:#535852; font-size:13px }
+#headline { font-weight:600 }
+#finding b::before { content:var(--mark,"◇") "\2002"; color:var(--tone,#8a5a00) }
+#finding[data-status="fail"] { --mark:"×"; --tone:#b3261e }
+#finding[data-status="state"] { --mark:"!" }
+#more { color:#535852; font-size:13px }
+a { color:inherit; text-underline-offset:3px }
 nav { position:absolute; bottom:18px; left:50%; transform:translateX(-50%); background:#fffefa; border:1px solid var(--line);
   box-shadow:0 3px 8px #39362c10; border-radius:12px; padding:3px }
 button { cursor:pointer; justify-content:center; background:transparent; border:0; color:inherit; white-space:nowrap;
   padding:0 12px; border-radius:8px; font:600 13px system-ui; min-width:44px; min-height:44px }
 button:hover,label:hover { background:#f1f0e8 }
 button:active { transform:scale(.96) }
-nav button:nth-child(-n+2) { font-size:21px; font-weight:400 }
-aside { min-height:0; overflow:auto; border-left:1px solid var(--line) }
+button[aria-expanded="true"] { background:#26342e; color:#fffefa }
+#minus,#plus { font-size:21px; font-weight:400 }
+aside { grid-area:2/2; width:clamp(270px,24vw,340px); min-height:0; overflow:auto; border-left:1px solid var(--line) }
 section { position:sticky; top:0; background:#fffefa; justify-content:space-between; padding:10px 12px 10px 22px; border-bottom:1px solid var(--line) }
 label { gap:10px; min-height:46px; padding:10px 22px; cursor:pointer; font-size:14px; overflow-wrap:anywhere }
 i { width:12px; height:12px; border-radius:4px; border:1px solid #0002; flex:none }
 input { margin:0 0 0 auto; accent-color:#26342e; width:17px; height:17px; flex:none }
 :focus-visible { outline:3px solid #b96800; outline-offset:-3px }
+@media (max-width:1100px) { small { display:none } }
 @media (max-width:740px) {
-  body { grid-template:auto minmax(0,1.8fr) minmax(0,1fr) / minmax(0,1fr) }
+  body { grid-template:auto auto minmax(0,1fr) auto / minmax(0,1fr) }
   header { flex-wrap:wrap; gap:6px 12px; padding:12px 18px }
   h1 { padding-left:12px; flex:1 }
   output { width:100% }
-  small { display:none }
-  aside { border:0; border-top:1px solid var(--line) }
+  #result { grid-area:2/1; margin:0; max-width:none; width:100%; border:0; border-bottom:1px solid var(--line);
+    border-radius:0; box-shadow:none; padding:12px 18px }
+  main { grid-area:3/1 }
+  aside { grid-area:4/1; width:auto; max-height:40dvh; border:0; border-top:1px solid var(--line) }
   nav { bottom:10px }
 }
+@media (prefers-reduced-motion:reduce) { button:active { transform:none } }
 </style>
 <header><strong>Mango</strong><h1></h1><output aria-label="Assembly size, X by Y by Z"></output></header>
+<div id="result" role="region" aria-label="Result" hidden>
+  <p id="state"></p>
+  <p id="headline"></p>
+  <p id="finding"><b></b> <span></span></p>
+  <p id="more"><span></span><a href="review.md">Full review</a></p>
+</div>
 <main>
   <canvas tabindex="0" aria-label="Assembly. Drag or use arrow keys to rotate. Scroll or use plus and minus to zoom."></canvas>
   <small>Drag to orbit · Shift-drag to pan · Scroll to zoom</small>
   <nav aria-label="View controls">
-    <button aria-label="Zoom out">−</button><button aria-label="Zoom in">+</button>
-    <button>Top view</button><button>Reset view</button>
+    <button id="minus" aria-label="Zoom out">−</button><button id="plus" aria-label="Zoom in">+</button>
+    <button id="top">Top view</button><button id="reset">Reset view</button>
+    <button id="toggle" aria-expanded="false" aria-controls="parts">Parts</button>
   </nav>
 </main>
-<aside><section><h2>Parts</h2><button>Show all</button></section></aside>
+<aside id="parts" aria-label="Parts" hidden><section><h2>Parts</h2><button id="all">Show all</button></section></aside>
+<script type="application/json" id="summary">__SUMMARY__</script>
 <script type="application/json" id="model">__MODEL__</script>
 <script>
 "use strict";
 const {name: title, size, meshes} = JSON.parse(document.querySelector("#model").textContent);
+const summary = JSON.parse(document.querySelector("#summary").textContent);
+const $ = selector => document.querySelector(selector);
 document.title = title + " · Mango";
-document.querySelector("h1").textContent = title;
-document.querySelector("output").textContent = size.join(" × ") + " mm";
-const canvas = document.querySelector("canvas"), ctx = canvas.getContext("2d");
-const [minus, plus, topView, reset, all] = document.querySelectorAll("button");
+$("h1").textContent = title;
+$("output").textContent = size.join(" × ") + " mm";
+const canvas = $("canvas"), ctx = canvas.getContext("2d");
+const [minus, plus, topView, reset, toggle, all] = ["#minus", "#plus", "#top", "#reset", "#toggle", "#all"].map($);
 let yaw, tilt, zoom, drag, panX, panY, radius = 0, pending = false;
+
+// The outcome as the build recorded it. The live state of the project is in the terminal and Studio.
+if (summary) {
+  const words = {ready: "Ready for design review", failed: "Repair needed"};
+  $("#state").textContent = summary.revision + (words[summary.state] ? " · " + words[summary.state] : "");
+  $("#headline").textContent = summary.headline;
+  const finding = $("#finding");
+  finding.hidden = !summary.finding;
+  if (summary.finding) {
+    finding.dataset.status = summary.finding.status;
+    finding.querySelector("b").textContent = summary.finding.title;
+    finding.querySelector("span").textContent = summary.finding.detail;
+  }
+  const more = summary.more;
+  $("#more span").textContent = more ? `${more} more open item${more === 1 ? "" : "s"} · ` : "";
+  $("#result").hidden = false;
+}
 
 for (const mesh of meshes) {
   const row = document.createElement("label"), dot = document.createElement("i");
@@ -72,7 +116,7 @@ for (const mesh of meshes) {
   mesh.input.onchange = redraw;
   row.title = mesh.id;
   row.append(dot, mesh.name, mesh.input);
-  document.querySelector("aside").append(row);
+  $("aside").append(row);
   mesh.rgb = mesh.color.slice(1).match(/../g).map(c => parseInt(c,16));
   for (const point of mesh.points) radius = Math.max(radius, Math.hypot(...point));
 }
@@ -118,6 +162,19 @@ plus.onclick = () => magnify(1.25);
 topView.onclick = () => { yaw=0; tilt=Math.PI/2; zoom=1; panX=panY=0; redraw(); };
 reset.onclick = () => { yaw=.65; tilt=.58; zoom=1; panX=panY=0; redraw(); };
 all.onclick = () => { for (const m of meshes) m.input.checked=true; redraw(); };
+// The parts list opens on request and keeps any parts that were hidden
+function parts(open) {
+  $("aside").hidden = !open;
+  toggle.setAttribute("aria-expanded", String(open));
+}
+toggle.onclick = () => {
+  const open = $("aside").hidden;
+  parts(open);
+  if (open) all.focus();
+};
+document.onkeydown = e => {
+  if (e.key === "Escape" && !$("aside").hidden) { parts(false); toggle.focus(); }
+};
 canvas.onkeydown = e => {
   const keys = {ArrowLeft:[-.1,0], ArrowRight:[.1,0], ArrowUp:[0,.1], ArrowDown:[0,-.1]};
   if (Object.hasOwn(keys,e.key)) { e.preventDefault(); orbit(...keys[e.key]); }

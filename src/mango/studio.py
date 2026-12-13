@@ -3,6 +3,7 @@
 import hashlib
 import json
 import secrets
+import threading
 import webbrowser
 from contextlib import suppress
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -109,8 +110,15 @@ def approved(project, number, candidate):
     return False
 
 
+def discover(project, runs):
+    """Add reviewable runs built since the last look. A listed run keeps its first candidate."""
+    for row in runner.history(project):
+        if row["candidate"] and row["run"] not in runs:
+            runs[row["run"]] = row["candidate"]
+
+
 def contexts(project, runs):
-    """Pin each run's freshness when the session starts. Only the newest run can be current."""
+    """Check each run's freshness now. Only the newest run can be current."""
     latest = runner.snapshot(project)
     newest = latest.run.name if latest.run else None
     found = {}
@@ -127,15 +135,28 @@ def contexts(project, runs):
 
 
 def server(project):
-    runs = {row["run"]: row["candidate"] for row in runner.history(project) if row["candidate"]}
+    runs = {}
+    discover(project, runs)
     if not runs:
         raise ValueError("Build a reviewable run before opening Studio.")
-    pinned = contexts(project, runs)
-    listing = [
-        {"id": k, "candidate": v, "approved": pinned[k]["approved"],
-         "current": pinned[k].get("freshness") == "current"}
-        for k, v in runs.items()
-    ]
+    # Request threads share the run map. Each reads it under the lock and never sees a half update.
+    guard = threading.Lock()
+
+    def current():
+        """Every known run, newest first, with freshness checked at the time of the request."""
+        with guard:
+            discover(project, runs)
+            known = dict(sorted(runs.items(), key=lambda item: int(item[0]), reverse=True))
+        return known, contexts(project, known)
+
+    def listing():
+        known, found = current()
+        return [
+            {"id": k, "candidate": v, "approved": found[k]["approved"],
+             "current": found[k].get("freshness") == "current"}
+            for k, v in known.items()
+        ]
+
     prefix = "/" + secrets.token_urlsafe(24) + "/"
 
     class Handler(BaseHTTPRequestHandler):
@@ -162,12 +183,16 @@ def server(project):
                     data = (SKILL / "scripts/raster.js").read_bytes()
                     mime = "text/javascript"
                 elif route == "runs":
-                    data = encode(listing)
+                    data = encode(listing())
                 else:
                     number, _, name = route.partition("/")
-                    if number not in runs:
+                    with guard:
+                        candidate = runs.get(number)
+                    if candidate is None:
                         raise ValueError("Unknown run")
-                    data = artifact(project / "runs" / number, name, runs[number], pinned[number])
+                    # Only the summary describes freshness, so only it pays for a fresh check.
+                    context = current()[1][number] if name == "summary" else None
+                    data = artifact(project / "runs" / number, name, candidate, context)
                     if name in DOWNLOADS or name == "manifest.json":
                         mime = "application/octet-stream"
                         download = name

@@ -255,6 +255,29 @@ class ReviewTests(unittest.TestCase):
         self.assertIn("## Motion simulation", review)
         self.assertIn("Surface friction, wheel slip and traction", review)
 
+    def test_review_and_preview_lead_with_the_shared_summary(self):
+        from mango import runner
+
+        # The terminal and Studio derive this later from the same evidence. The build must agree.
+        expected = runner.summarize(runner.snapshot(self.project))
+        notes = (self.run / "review.md").read_text(encoding="utf-8")
+        opening, _, verification = notes.partition("## Verification")
+        self.assertIn(f"**Ready for design review.** {expected['headline']}", opening)
+        self.assertIn(f"**{expected['finding']['title']}.** ", opening)
+        self.assertIn(f"{expected['more']} more open items below.", opening)
+        self.assertIn("| Simulated · [simulation.json](simulation.json) |", opening)
+        first = verification.strip().splitlines()[0]
+        self.assertTrue(first.startswith("- **MANUAL**") and first.endswith(")*"), first)
+        preview = (self.run / "preview.html").read_text(encoding="utf-8")
+        tag = '<script type="application/json" id="summary">'
+        card = json.loads(preview.partition(tag)[2].partition("</script>")[0])
+        self.assertEqual(
+            (card["revision"], card["state"], card["headline"], card["finding"]["title"], card["more"]),
+            ("Run 001", "ready", expected["headline"], expected["finding"]["title"], expected["more"]),
+        )
+        # Studio still reads the model from the one tag older builds used.
+        self.assertEqual(preview.count('<script type="application/json" id="model">'), 1)
+
     def test_detect_interference_then_repair(self):
         plan = read_plan()
         plan["parameters"]["track"] = 82
@@ -263,6 +286,9 @@ class ReviewTests(unittest.TestCase):
         failed = mango.load(self.project / "runs/002/report.json")
         failures = {c["id"] for c in failed["checks"] if c["status"] == "fail"}
         self.assertTrue({"interference", "left_clearance", "right_clearance"} <= failures)
+        notes = (self.project / "runs/002/review.md").read_text(encoding="utf-8")
+        self.assertIn(f"**Repair needed.** {len(failures)} of ", notes)
+        self.assertIn("- **FAIL**", notes.partition("## Verification")[2].strip().splitlines()[0])
         with self.assertRaises(ValueError):
             mango.inspect_candidate(self.project)
         plan["parameters"]["track"] = 92

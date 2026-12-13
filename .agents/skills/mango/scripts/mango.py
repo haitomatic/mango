@@ -19,6 +19,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from zipfile import ZIP_DEFLATED, ZipFile
 
+import decision
 import lock
 from plan import PLAN_FORMAT, REPORT_FORMAT, format_version, require, validate
 
@@ -107,7 +108,37 @@ def write_csv(path, rows):
         csv.writer(out).writerows([literal(cell) for cell in row] for row in rows)
 
 
-def review(run, plan, report, simulation=None, records=None, electrical=None, motion_energy=None):
+def cell(text):
+    """One Markdown table cell on one line."""
+    return " ".join(str(text).split()).replace("|", "\\|")
+
+
+def lead(summary, error=None):
+    """The opening of review.md: the outcome, the leading finding and up to three results."""
+    state = "**Ready for design review.**" if summary["state"] == "ready" else "**Repair needed.**"
+    lines = [f"{state} {summary['headline']}", ""]
+    finding = summary["finding"]
+    if finding and not finding.get("tier") and error:
+        finding = {**finding, "detail": error}  # The whole message, not only its first sentence
+    if finding:
+        others = summary["more"]
+        more = f" {others} more open item{'s' if others != 1 else ''} below." if others else ""
+        lines.extend([f"**{finding['title']}.** {finding['detail']}{more}", ""])
+    if summary["facts"]:
+        lines.extend(["| Requirement | Result | Evidence |", "| --- | --- | --- |"])
+        for fact in summary["facts"]:
+            requirement, source = fact["requirement"], fact["sources"][0]
+            if fact["requirement_text"]:
+                requirement += " · " + fact["requirement_text"]
+            evidence = f"{fact['evidence']} · [{source}]({source})"
+            lines.append(f"| {cell(requirement)} | {cell(fact['shown'])} | {evidence} |")
+        lines.append("")
+    return lines
+
+
+def review(
+    run, plan, report, summary, simulation=None, records=None, electrical=None, motion_energy=None
+):
     fields = ("id", "name", "material", "process")
     rows = [fields, *([part[k] for k in fields] for part in plan["parts"])]
     write_csv(run / "BOM.csv", rows)
@@ -124,9 +155,7 @@ def review(run, plan, report, simulation=None, records=None, electrical=None, mo
     lines = [
         f"# {plan['name']} · Run {run.name}",
         "",
-        "**Ready for design review**" if report["status"] == "review" else "**Repair needed**",
-        "",
-        *([report["error"], ""] if report.get("error") else []),
+        *lead(summary, report.get("error")),
         (
             "[Explore in 3D](preview.html) · "
             + ("[Trajectory](trajectory.svg) · " if simulation else "")
@@ -151,9 +180,13 @@ def review(run, plan, report, simulation=None, records=None, electrical=None, mo
         "## Verification",
         "",
     ]
-    for row in report["checks"]:
-        key = row.get("requirement", "CAD")
-        lines.append(f"- **{row['status'].upper()}** · {key} / {row['id']} — {row['detail']}")
+    # Failures first, then open checks, each with the kind of evidence behind it
+    order = {"fail": 0, "manual": 1}
+    for row in sorted(summary["checks"], key=lambda r: order.get(r["status"], 2)):
+        key = row["requirement"] or "CAD"
+        lines.append(
+            f"- **{row['status'].upper()}** · {key} / {row['id']} — {row['detail']} *({row['evidence']})*"
+        )
     if simulation:
         lines.extend(["", "## Motion simulation", "", *simulation.summary()])
     if electrical and "power_study" in electrical:
@@ -342,9 +375,6 @@ def build(project):
             "status": "failed" if failed else "review",
             "checks": checks,
         }
-        write_preview(
-            run / "preview.html", plan["name"], parts, {p["id"]: p["name"] for p in plan["parts"]}
-        )
         if simulation:
             names = ("source/plan.json", "assembly.step")
             simulation.write(run, {name: digest((run / name).read_bytes()) for name in names})
@@ -354,7 +384,19 @@ def build(project):
             # A candidate must describe the files the reviewer will approve. Never issue a stale one.
             failed = True
             report.update(status="failed", error="Design files changed during the build. Rebuild them.")
-        review(run, plan, report, simulation, records, electrical, motion_energy)
+        # The same summary the terminal and Studio show, as it stands when the build finishes
+        studies = {"energy": motion_energy}
+        for name, path in (("balance", run / "balance.json"), ("components", source / "components.json")):
+            if path.exists():
+                studies[name] = load(path)
+        summary = decision.decide(
+            {"run": run.name, "building": True, "status": report["status"], "checks": checks,
+             "error": report.get("error")},
+            plan, studies, frozenset(),
+        )
+        labels = {p["id"]: p["name"] for p in plan["parts"]}
+        write_preview(run / "preview.html", plan["name"], parts, labels, summary)
+        review(run, plan, report, summary, simulation, records, electrical, motion_energy)
         dump(run / "report.json", report)
         if not failed:
             dump(run / "manifest.json", manifest(run, files(run)))

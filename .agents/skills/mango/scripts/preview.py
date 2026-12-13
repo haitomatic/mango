@@ -1,6 +1,7 @@
 """Bundle the engineering meshes into a portable, offline review page."""
 
 import json
+import re
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -8,8 +9,28 @@ if TYPE_CHECKING:
     from build123d import Shape
 
 
-def write_preview(path: Path, name: str, parts: dict[str, "Shape"], labels: dict[str, str]) -> None:
-    """Write an orthographic viewer with all parts in assembly coordinates (mm)."""
+def card(summary: dict | None) -> dict | None:
+    """What the page shows first: the run, its outcome and the finding to look at."""
+    if not summary:
+        return None
+    finding = summary["finding"]
+    return {
+        "revision": summary["revision"],
+        "state": summary["state"],
+        "headline": summary["headline"],
+        "finding": finding and {key: finding[key] for key in ("title", "detail", "status")},
+        "more": summary["more"],
+    }
+
+
+def write_preview(
+    path: Path, name: str, parts: dict[str, "Shape"], labels: dict[str, str], summary: dict | None = None
+) -> None:
+    """Write an orthographic viewer with all parts in assembly coordinates (mm).
+
+    summary is the shared decision for this run as the build recorded it. Without one the page
+    opens on the model alone.
+    """
     palette = ("#ffab30", "#415454", "#659e91", "#c45a39", "#a8b7bf", "#e5d5b7")
     bounds = [part.bounding_box() for part in parts.values()]
     low = [min(axis) for axis in zip(*(box.min for box in bounds))]
@@ -35,8 +56,14 @@ def write_preview(path: Path, name: str, parts: dict[str, "Shape"], labels: dict
     data = json.dumps(
         {"name": name, "size": size, "meshes": meshes}, separators=(",", ":"), allow_nan=False
     )
-    # Prevent names and labels from closing the script element.
+    result = json.dumps(card(summary), ensure_ascii=False, separators=(",", ":"), allow_nan=False)
     template = Path(__file__).with_suffix(".html").read_text(encoding="utf-8")
-    raster = Path(__file__).with_name("raster.js").read_text(encoding="utf-8")
-    template = template.replace("__RASTER__", raster)
-    path.write_text(template.replace("__MODEL__", data.replace("<", r"\u003c")), encoding="utf-8")
+    values = {
+        "RASTER": Path(__file__).with_name("raster.js").read_text(encoding="utf-8"),
+        # Prevent names, labels and details from closing the script element.
+        "MODEL": data.replace("<", r"\u003c"),
+        "SUMMARY": result.replace("<", r"\u003c"),
+    }
+    # One pass, so text inside one value is never taken for another placeholder
+    page = re.sub(r"__(RASTER|MODEL|SUMMARY)__", lambda match: values[match[1]], template)
+    path.write_text(page, encoding="utf-8")

@@ -111,6 +111,22 @@ class StateTests(unittest.TestCase):
         self.assertIn("did not reach review", broken["headline"])
         self.assertNotIn("latest", [a["id"] for a in broken["actions"]])
 
+    def test_a_build_summarizes_itself_before_its_candidate_exists(self):
+        # review.md and preview.html are written before the manifest that names the candidate.
+        building = snapshot(candidate=None, building=True)
+        self.assertEqual(decision.decide(building, PLAN)["state"], "ready")
+        self.assertEqual(decision.decide(snapshot(candidate=None), PLAN)["state"], "failed")
+        failed = snapshot(candidate=None, building=True, status="failed", checks=failing("width"))
+        self.assertEqual(decision.decide(failed, PLAN)["state"], "failed")
+
+    def test_the_count_of_other_findings(self):
+        # Every surface says how many findings wait behind the one it shows.
+        found = decision.decide(snapshot(), PLAN)
+        self.assertEqual(found["more"], len(found["findings"]) - 1)
+        stale = decision.decide(snapshot(freshness="changed"), PLAN)
+        self.assertEqual(stale["more"], len(stale["findings"]))
+        self.assertEqual(decision.decide(snapshot(checks=[]), PLAN)["more"], 0)
+
     def test_a_build_that_stopped_before_checking(self):
         stopped = snapshot(status="failed", candidate=None, checks=[], error="Model raised. Line 4.")
         found = decision.decide(stopped, PLAN)

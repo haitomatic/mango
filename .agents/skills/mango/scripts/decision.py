@@ -267,7 +267,9 @@ def state_of(snapshot):
     if snapshot.get("freshness") == "previous":
         return "previous"
     failed = any(isinstance(c, dict) and c.get("status") == "fail" for c in snapshot.get("checks", []))
-    if failed or snapshot.get("status") != "review" or not snapshot.get("candidate"):
+    # A build summarizes itself before writing the manifest, so its candidate ID does not exist yet.
+    issued = snapshot.get("candidate") or snapshot.get("building")
+    if failed or snapshot.get("status") != "review" or not issued:
         return "failed"
     return "approved" if snapshot.get("approved") else "ready"
 
@@ -329,7 +331,8 @@ def decide(snapshot, plan=None, studies=None, surface=TERMINAL):
     """Summarize one snapshot for one surface.
 
     snapshot: run, candidate, status (the report's), checks, error, pending, approved,
-    freshness ("current", "changed" or "previous"), latest and missing artifact names.
+    freshness ("current", "changed" or "previous"), latest and missing artifact names. building is
+    true while a build writes review.md and preview.html, before its candidate ID exists.
     plan: the run's plan, for requirements and declared checks. studies: optional balance,
     costs, energy and components data from the same run. surface: the actions it can show.
     """
@@ -370,6 +373,7 @@ def decide(snapshot, plan=None, studies=None, surface=TERMINAL):
         "revision": label,
         "headline": headline(state, snapshot, rows, lead_facts),
         "finding": finding,
+        "more": len(groups) - bool(finding and finding["tier"]),  # Findings not shown first
         "facts": lead_facts,
         "actions": actions,
         "approval": {

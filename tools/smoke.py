@@ -99,7 +99,10 @@ def _json_with(data, key):
 
 
 CONTENT = {
-    "mango/skill/scripts/preview.html": ("the __MODEL__ placeholder", lambda b: b"__MODEL__" in b),
+    "mango/skill/scripts/preview.html": (
+        "the __MODEL__ and __SUMMARY__ placeholders",
+        lambda b: b"__MODEL__" in b and b"__SUMMARY__" in b,
+    ),
     "mango/contract.md": (
         "the plan format example",
         lambda b: b'"build_volume_mm"' in b and b'"format_version"' in b,
