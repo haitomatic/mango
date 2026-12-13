@@ -136,6 +136,22 @@ def history(project: Path) -> list[dict]:
     return rows
 
 
+def approved_archive(project: Path, number: str, candidate: str) -> Path | None:
+    """Read the local receipt. An invalid archive must never grant approval."""
+    archive = project / "releases" / f"v{number}.zip"
+    if archive.parent.is_symlink() or archive.is_symlink():
+        raise ValueError("Use a local releases folder")
+    if archive.exists():
+        with ZipFile(archive) as z:
+            receipt = json.loads(z.read("approval.json"))
+        if not isinstance(receipt, dict) or receipt.get("candidate") != candidate:
+            raise EvidenceChanged(
+                "Release belongs to a different candidate. Rebuild.", [f"releases/{archive.name}"]
+            )
+        return archive
+    return None
+
+
 def snapshot(project: Path) -> Snapshot:
     """Read the most recent run, including incomplete attempts. Never run model.py."""
     project = project.resolve()
@@ -173,17 +189,7 @@ def snapshot(project: Path) -> Snapshot:
             return result
         result.status = "stale"
         candidate = _candidate(project, latest)
-        archive = project / "releases" / f"v{latest.name}.zip"
-        if archive.parent.is_symlink() or archive.is_symlink():
-            raise ValueError("Use a local releases folder")
-        if archive.exists():
-            with ZipFile(archive) as z:
-                receipt = json.loads(z.read("approval.json"))
-            if not isinstance(receipt, dict) or receipt.get("candidate") != candidate:
-                raise EvidenceChanged(
-                    "Release belongs to a different candidate. Rebuild.", [f"releases/{archive.name}"]
-                )
-            result.archive = archive
+        result.archive = approved_archive(project, latest.name, candidate)
         result.status = "approved" if result.archive else "review"
         result.candidate = candidate
     except DesignChanged as exc:

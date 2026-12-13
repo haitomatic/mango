@@ -8,7 +8,7 @@ import webbrowser
 from contextlib import suppress
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from zipfile import BadZipFile, ZipFile
+from zipfile import BadZipFile
 
 from . import SKILL, runner
 
@@ -56,7 +56,7 @@ def optional(run, name, hashes, missing):
         return None
 
 
-def artifact(run, name, candidate, context=None):
+def artifact(run, name, candidate, context=None, history=None):
     manifest = read(run, "manifest.json")
     if candidate != run.name + "-" + hashlib.sha256(manifest).hexdigest()[:12]:
         raise ValueError("Run changed. Restart Studio.")
@@ -74,6 +74,7 @@ def artifact(run, name, candidate, context=None):
     report = json.loads(read(run, "report.json", hashes))
     summary = {
         "candidate": candidate,
+        "history": history,
         "intent": read(run, "source/intent.txt", hashes).decode(),
         "checks": report["checks"],
         "downloads": sorted(DOWNLOADS.intersection(hashes)),
@@ -102,11 +103,8 @@ def artifact(run, name, candidate, context=None):
 
 def approved(project, number, candidate):
     """True only when the release receipt names this exact candidate."""
-    archive = project / "releases" / f"v{number}.zip"
     with suppress(OSError, ValueError, KeyError, BadZipFile):
-        if archive.is_file() and not archive.is_symlink():
-            with ZipFile(archive) as z:
-                return json.loads(z.read("approval.json")).get("candidate") == candidate
+        return runner.approved_archive(project, number, candidate) is not None
     return False
 
 
@@ -149,8 +147,7 @@ def server(project):
             known = dict(sorted(runs.items(), key=lambda item: int(item[0]), reverse=True))
         return known, contexts(project, known)
 
-    def listing():
-        known, found = current()
+    def listing(known, found):
         return [
             {"id": k, "candidate": v, "approved": found[k]["approved"],
              "current": found[k].get("freshness") == "current"}
@@ -183,16 +180,22 @@ def server(project):
                     data = (SKILL / "scripts/raster.js").read_bytes()
                     mime = "text/javascript"
                 elif route == "runs":
-                    data = encode(listing())
+                    data = encode(listing(*current()))
                 else:
                     number, _, name = route.partition("/")
-                    with guard:
-                        candidate = runs.get(number)
-                    if candidate is None:
-                        raise ValueError("Unknown run")
-                    # Only the summary describes freshness, so only it pays for a fresh check.
-                    context = current()[1][number] if name == "summary" else None
-                    data = artifact(project / "runs" / number, name, candidate, context)
+                    context = history = None
+                    if name == "summary":
+                        # One freshness check supplies both the active decision and its history.
+                        known, found = current()
+                        if number == "latest":
+                            number = next(iter(known))
+                        candidate = known[number]
+                        context = found[number]
+                        history = listing(known, found)
+                    else:
+                        with guard:
+                            candidate = runs[number]
+                    data = artifact(project / "runs" / number, name, candidate, context, history)
                     if name in DOWNLOADS or name == "manifest.json":
                         mime = "application/octet-stream"
                         download = name
