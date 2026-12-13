@@ -4,20 +4,29 @@ import hashlib
 import json
 from runpy import run_path
 
-from . import DOODLE, skill_module
-from .drive import catalog, driver, vendor_bytes
+from . import DOODLE, interfaces, skill_module
+from .drive import catalog, driver, drivers, vendor_bytes
 
 
 def board_file(number):
     return "driver.step" if number == "2130" else "driver-2135.step"
 
 
-def board_origin(dimensions):
-    """Centre a bottom-left STEP datum in the existing clear deck rectangle."""
-    width, depth, height = dimensions
-    if not (0 < width <= 12.7 and 0 < depth <= 20.32 and 0 < height <= 3.375):
-        raise ValueError("Driver exceeds the available deck space")
-    return round(29.35 - width / 2, 4), round(24.16 - depth / 2, 4)
+def placement(record):
+    """Resolve a catalog driver in the Doodle Drive deck slot. Raises if it cannot fit."""
+    return interfaces.resolve(interfaces.doodle()["driver"], interfaces.part(record))
+
+
+def offered():
+    """Catalog drivers that fit the slot, in catalog order."""
+    result = []
+    for record in drivers():
+        try:
+            placement(record)
+        except interfaces.Incompatible:
+            continue
+        result.append(record)
+    return result
 
 
 def load_models(directory, *, power=False, board="2130"):
@@ -35,11 +44,15 @@ def load_models(directory, *, power=False, board="2130"):
 def layout(plan, parts, commands):
     motor = parts["motor"]
     scale = round(motor["gear_ratio"] * motor["encoder_counts_motor_rev"], 4)
-    x, y = board_origin(parts["driver"]["step_mm"])
+    board = placement(parts["driver"])
+    # The 2130 resolves to the model's default origin. Its plans have never named an origin
+    # or a clearance check, and existing projects must still validate unchanged.
     if parts["driver"]["number"] != "2130":
+        x, y = board.origin
         plan["parameters"].update(driver_x=x, driver_y=y)
-        plan["checks"].append({"id": "driver_clearance", "kind": "gap", "requirement": "R2",
-                               "a": "driver", "b": "controller", "min": 3.5})
+        for other, gap, requirement in board.clearances:
+            plan["checks"].append({"id": f"{board.instance}_clearance", "kind": "gap", "requirement": requirement,
+                                   "a": board.instance, "b": other, "min": gap})
     plan["name"] = "Doodle Drive"
     params = plan["parameters"]
     params.update(track=104, deck_width=90, deck_rise=5.2, shaft_tip_offset=4.5, counts_per_rev=scale)
@@ -60,7 +73,7 @@ def layout(plan, parts, commands):
     items["controller"].update(name="Raspberry Pi Pico SC0915", process="Estimated clearance")
     plan["parts"].append(
         {
-            "id": "driver",
+            "id": board.instance,
             "name": parts["driver"]["name"],
             "material": "Populated PCB",
             "process": "Vendor STEP",
@@ -150,14 +163,15 @@ def components(data, parts, scale, roles):
     )
     pico["properties"]["size"] = value([55, 22, 8], "mm", "envelope")
     low, high = driver["supply_v"]
+    board = placement(driver)
     data["components"].append(
         {
             "id": "motor_driver",
             "name": driver["name"],
             "kind": "purchased",
-            "parts": ["driver"],
+            "parts": [board.instance],
             "part_number": driver["number"],
-            "pins": electrical.pins("driver", driver=driver["number"]),
+            "pins": [{"id": terminal, "function": net} for terminal, net in board.pins],
             "revision": None,
             "status": "proposed",
             "properties": {

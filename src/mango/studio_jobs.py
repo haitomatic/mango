@@ -76,7 +76,7 @@ class Transport:
             elif workflow.session(self.project).get("motor"):
                 session["motors"] = drive.choices()
                 if (self.workspace / "boards").is_dir():
-                    session["drivers"] = [drive.driver(number) for number in ("2130", "2135")]
+                    session["drivers"] = reference_drive.offered()
             return session
         match = re.fullmatch(f"jobs/({ID})", route)
         if not match:
@@ -243,10 +243,11 @@ def managed(identifier=None, root=None, *, design=None, cad_dir=None, power=Fals
     workspace = root / (identifier or secrets.token_hex(16))
     if identifier is None:
         models = {}
-        if cad_dir and all((cad_dir / reference_drive.board_file(n)).is_file() for n in ("2130", "2135")):
+        boards = reference_drive.offered() if cad_dir else []
+        if boards and all((cad_dir / reference_drive.board_file(b["number"])).is_file() for b in boards):
             # Inactive geometry stays outside the project and its release ZIP.
-            models = {reference_drive.board_file(n): drive.vendor_bytes(
-                cad_dir / reference_drive.board_file(n), drive.driver(n)) for n in ("2130", "2135")}
+            models = {reference_drive.board_file(b["number"]): drive.vendor_bytes(
+                cad_dir / reference_drive.board_file(b["number"]), b) for b in boards}
         workspace.mkdir(mode=0o700, parents=True)
         if design:
             (workspace / "project").mkdir()

@@ -94,8 +94,8 @@ class MotorChangeTests(unittest.TestCase):
         from mango.jobs import Conflict
 
         before = self.read("plan.json")
-        with self.assertRaisesRegex(ValueError, "deck space"):
-            reference_drive.board_origin((13, 18, 3))
+        with self.assertRaisesRegex(ValueError, "does not fit slot driver"):
+            reference_drive.placement({**catalog(board="2135")["driver"], "step_mm": [13, 18, 3]})
         command = replace(self.command, part="driver", prompt="2135")
         cache = self.project.parent / "boards" / "driver-2135.step"
         cache.parent.mkdir()

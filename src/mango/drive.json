@@ -22,12 +22,20 @@
     "cad": "https://www.pololu.com/file/0J1537/drv8835-dual-motor-driver-carrier.step",
     "step_sha256": "100acac934e7feabbd427fce66058720c5a03dab084998ee794a8544f8f3cc38",
     "step_mm": [10.16, 17.78, 2.816],
+    "step_datum": "min_corner",
+    "mounting_holes": null,
     "mass_g": 0.5,
     "supply_v": [1.5, 11],
     "logic_v": [1.8, 7],
     "channels": 2,
     "continuous_a_per_channel": 1.2,
-    "peak_a_per_channel": 1.5
+    "peak_a_per_channel": 1.5,
+    "control": "phase_enable",
+    "terminals": {
+      "GND": "return", "VIN": "motor_supply", "VCC": "logic_supply", "MODE": "logic_supply",
+      "APHASE": "a.control_1", "AOUT1": "a.output_1", "AENABLE": "a.control_2", "AOUT2": "a.output_2",
+      "BPHASE": "b.control_1", "BOUT1": "b.output_1", "BENABLE": "b.control_2", "BOUT2": "b.output_2"
+    }
   },
   "driver": {
     "number": "2130",
@@ -36,11 +44,19 @@
     "cad": "https://www.pololu.com/file/0J1616/drv8833-dual-motor-driver-carrier-step.step",
     "step_sha256": "90960797d0f972d87bd07ec43d6adeec8bd4145686464896cd7f93a45d6bd70a",
     "step_mm": [12.7, 20.32, 3.3748],
+    "step_datum": "min_corner",
+    "mounting_holes": null,
     "mass_g": 1,
     "supply_v": [2.7, 10.8],
     "channels": 2,
     "continuous_a_per_channel": 1.2,
-    "peak_a_per_channel": 2
+    "peak_a_per_channel": 2,
+    "control": "in_in",
+    "terminals": {
+      "GND": "return", "VIN": "motor_supply",
+      "AIN1": "a.control_1", "AOUT1": "a.output_1", "AIN2": "a.control_2", "AOUT2": "a.output_2",
+      "BIN1": "b.control_1", "BOUT1": "b.output_1", "BIN2": "b.control_2", "BOUT2": "b.output_2"
+    }
   },
   "battery": {
     "name": "Spektrum SPMX8001S30",

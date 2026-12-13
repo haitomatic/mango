@@ -1,0 +1,33 @@
+{
+  "format_version": 1,
+  "units": "mm",
+  "frames": {
+    "deck_top": "Marker axis on the deck top face. +X right, +Y forward, +Z up."
+  },
+  "slots": [
+    {
+      "id": "driver",
+      "accepts": "motor_driver",
+      "frame": "deck_top",
+      "datum": [29.35, 24.16],
+      "volume": [12.7, 20.32, 3.375],
+      "rotations": [0],
+      "clearances": [{"to": "controller", "min": 3.5, "requirement": "R2"}],
+      "mounting_holes": null,
+      "signals": {
+        "return": "return",
+        "motor_supply": "motor_supply",
+        "logic_supply": "encoder_supply",
+        "a.control_1": "left_control_1",
+        "a.output_1": "left_winding_1",
+        "a.control_2": "left_control_2",
+        "a.output_2": "left_winding_2",
+        "b.control_1": "right_control_1",
+        "b.output_1": "right_winding_1",
+        "b.control_2": "right_control_2",
+        "b.output_2": "right_winding_2"
+      },
+      "optional": ["logic_supply"]
+    }
+  ]
+}
