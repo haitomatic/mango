@@ -20,7 +20,7 @@ class Conflict(ValueError):
 
 
 class Paused(RuntimeError):
-    """The adapter retained a checkpoint for explicit retry."""
+    """The adapter retained a checkpoint for explicit retry. A message says what the retry finishes."""
 
 
 class Stage(StrEnum):
@@ -139,6 +139,9 @@ class Jobs:
         if op in {"resume", "stop"}:
             if not command.target or command.prompt or command.base:
                 raise Conflict("Expected only a target job")
+        elif op == "undo":
+            if not command.target or not command.base or command.prompt:
+                raise Conflict("An undo names a change and the current candidate")
         elif op == "correct":
             if not command.target or not command.prompt.strip() or command.base:
                 raise Conflict("Expected a correction and failed job")
@@ -237,6 +240,10 @@ class Jobs:
             ):
                 raise Conflict("No matching checkpoint")
             return
+        if command.operation == "undo":
+            if self.adapter.candidate(self.project) != command.base:
+                raise Conflict("Refresh the candidate before undoing")
+            return
         if command.operation not in {"create", "revise"} or not command.prompt.strip():
             raise Conflict("Expected a design prompt")
         current = self.adapter.candidate(self.project)
@@ -261,9 +268,9 @@ class Jobs:
                 run = await self.adapter.execute(self.project, job, command, progress)
                 if not run.isascii() or not run.isdigit():
                     raise ValueError("Invalid run number")
-        except Paused:
+        except Paused as exc:
             with self.db:
-                self._record(job, "interrupted", "Provider unavailable. Resume to retry.")
+                self._record(job, "interrupted", str(exc) or "Provider unavailable. Resume to retry.")
         except asyncio.CancelledError:
             with self.db:
                 self._record(job, "interrupted", "Interrupted")

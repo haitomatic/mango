@@ -296,14 +296,14 @@ class WorkflowTests(unittest.IsolatedAsyncioTestCase):
         task.cancel()  # The helper is still importing the kernel to read back the STEP file.
         with self.assertRaises(asyncio.CancelledError):
             await task
-        interrupted = self.project / "runs/001"
-        self.assertFalse((interrupted / "manifest.json").exists())
+        # The killed helper recorded nothing, so nothing was published as a run.
+        self.assertEqual([p.name for p in (self.project / "runs").iterdir()], [".staging"])
         self.assertIsNone(workflow.runner.snapshot(self.project).candidate)
         self.assertEqual(workflow.session(self.project)["phase"], "build")
         result = await self.resume()
-        self.assertEqual((result.status, result.run.name), ("review", "002"))
+        self.assertEqual((result.status, result.run.name), ("review", "001"))
         self.generate.assert_awaited_once()
-        self.assertFalse((interrupted / "manifest.json").exists())  # Kept as evidence, never a candidate
+        self.assertEqual([p.name for p in (self.project / "runs").iterdir()], ["001"])
 
     async def test_custom_model_revision_preserves_source(self):
         original = workflow.demo(destination=self.root / "original")

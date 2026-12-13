@@ -368,6 +368,42 @@ def validate_drive(project, state):
     return target
 
 
+def selection(state):
+    """The catalog parts a drive session selects. Every generated input follows from these."""
+    return {"motor": state["motor"], "driver": state.get("driver", "2130"), "power": state["power"]}
+
+
+def requirements(plan):
+    """Digest of what no part change may alter: the brief's requirements, build volume and target path."""
+    kept = {"requirements": plan["requirements"], "build_volume_mm": plan.get("build_volume_mm"),
+            "target": plan["motion"]["target"]}
+    return hashlib.sha256(json.dumps(kept, sort_keys=True).encode()).hexdigest()
+
+
+def models(chosen):
+    """The pinned STEP hashes a selection writes into the project."""
+    parts = catalog(chosen["motor"], board=chosen["driver"])
+    roles = ("motor", "driver", "regulator") if chosen["power"] else ("motor", "driver")
+    return {f"extras/{role}.step": parts[role]["step_sha256"] for role in roles}
+
+
+def preserved(before, after, part):
+    """The plan fields a change of one part would alter but must keep. Empty when it keeps them all."""
+    keep = {
+        "requirements": lambda plan: plan["requirements"],
+        "build volume": lambda plan: plan.get("build_volume_mm"),
+        "target and tolerance": lambda plan: plan["motion"]["target"],
+    }
+    if part == "driver":
+        keep["motor selection"] = lambda plan: [p["name"] for p in plan["parts"] if p["id"].endswith("_motor")]
+        keep["wheel commands"] = lambda plan: plan["motion"]["commands"]
+    else:
+        keep["driver selection"] = lambda plan: (
+            [p["name"] for p in plan["parts"] if p["id"] == "driver"],
+            plan["parameters"].get("driver_x"), plan["parameters"].get("driver_y"))
+    return [name for name, read in keep.items() if read(before) != read(after)]
+
+
 def cached_driver(project, number):
     part = driver(number)
     path = project.parent / "boards" / board_file(number)

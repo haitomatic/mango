@@ -73,10 +73,19 @@ class Transport:
                     session["provider"] = workflow.provider_name(self.design.provider or state.get("provider"))
                 except RuntimeError:
                     session["provider"] = None
-            elif workflow.session(self.project).get("motor"):
+            elif (state := workflow.session(self.project)).get("motor"):
                 session["motors"] = drive.choices()
                 if (self.workspace / "boards").is_dir():
                     session["drivers"] = reference_drive.offered()
+                if state.get("changes"):
+                    last = state["changes"][-1]
+                    session["change"] = {key: last[key] for key in ("job", "part", "from", "to", "run", "status")}
+                    try:  # The candidate an undo starts from, when this change can still be undone
+                        Doodle.undoable(state, last["job"])
+                        session["change"]["undo"] = None if state.get("phase") != "done" else Doodle().candidate(
+                            self.project)
+                    except Conflict:
+                        session["change"]["undo"] = None
             return session
         match = re.fullmatch(r"jobs/proposal/driver/([0-9A-Za-z_-]{1,64})", route)
         if match:
@@ -148,6 +157,14 @@ class Transport:
                     part = body["part"]
                     if not workflow.schema.identifier(part):
                         raise ValueError
+        elif not operation and "undo" in body:
+            fields.update(("undo", "base"))
+            target, base = body["undo"], body.get("base")
+            if not isinstance(target, str) or not re.fullmatch(ID, target):
+                raise ValueError
+            if not isinstance(base, str) or not re.fullmatch(r"[0-9]{3,}-[a-f0-9]{12}", base):
+                raise ValueError
+            operation = "undo"
         elif not operation and ("motor" in body or "driver" in body):
             field = "driver" if "driver" in body else "motor"
             fields.update((field, "base"))
