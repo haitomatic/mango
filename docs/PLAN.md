@@ -1,6 +1,6 @@
 # Mango development plan and engineering handoff
 
-**Handoff · 13 December 2026.** The checkout declares 0.3.0 and supports plan format 3. Distinguish it from older installed distributions. M1 through M3.1 are implemented. M3.2 is underway. The first read-only browser workspace is available. Simplify the review experience before adding browser design jobs. Cross-platform desktop follows later.
+**Handoff · 13 December 2026.** The checkout declares 0.3.0 and supports plan format 3. Distinguish it from older installed distributions. M1 through M3.1 are implemented. M3.2 is underway. The read-only browser workspace and its simplified W1.1 review are implemented. Browser design jobs (W2) come next. Cross-platform desktop follows later.
 
 ## 1. Start here
 
@@ -10,10 +10,16 @@
 
 ### What works today
 
+[Quick start](../README.md) · [User guide](GUIDE.md) · [Studio walkthrough](milestones/M3.3.md)
+
+**Current checkout · 0.3.0 · 13 December 2026.** The terminal is the creation and revision workspace. Studio W1.1 is available for read-only review. The W2 browser design jobs below are planned. The screenshots in the guide still show W1.
+
 | Area | Working behavior | Boundary |
 | --- | --- | --- |
 | Phase 0 skill | A host agent can interpret a brief, sketches or CAD, author a plan and custom model, run checks and revise it | Host capabilities determine what inputs can be read. Custom Python executes locally with the user's permissions. |
-| Phase 1 terminal | `mango` opens Textual. A quoted prompt starts a design. Plain mode, project history, cancellation, resume, revision, preview and explicit approval are available. | The standalone CLI accepts text. Recent projects are scoped to the working directory. |
+| Phase 1 terminal | `mango` opens Textual. A quoted prompt starts a design. Plain mode, project history, cancellation, resume, revision, preview and explicit approval are available. A result shows one finding and up to three actions. Approval sits in Review. | The standalone CLI accepts text. Recent projects are scoped to the working directory. |
+| Studio W1.1 | Open a saved run on the model and a one-finding summary. Reach its evidence, inspect, isolate, explode and section parts, review checks, costs and history, export STEP. | Local read-only session. Restart to discover new runs. Prompt entry and approval remain in the terminal. |
+| Doodle studies | Doodle Drive adds proposed wiring. Doodle Power adds supply, motion energy, cost and balance studies. | Require local vendor CAD. The powered fixture has 27 passing checks and 16 manual items. Stability remains unresolved. Results depend on the selected fixture. |
 | Provider integration | Codex, Claude Code and Gemini CLI adapters use native sign-in and subprocesses. A live Codex timer design reached review. | Claude and Gemini were tested with simulated responses and installed command options. Live generation is still unverified for those two. PATH discovery does not prove authentication. |
 | Engineering | Validated JSON becomes local build123d geometry. The verifier reimports STEP, checks solids, interference and designated measurements, and produces a report. | Motion replay checks the ideal trajectory during builds. Component estimates, electrical interfaces and loaded behavior still require independent evidence. |
 | Release | A reviewed ID and matching file hashes allow a versioned ZIP. | A design approval leaves physical checks open. No automatic purchasing, fabrication, firmware upload or hardware operation exists. |
@@ -30,7 +36,7 @@
 
 **Next product priority · simplify the existing review before adding browser editing.** Someone opening Mango should be able to describe a product, see what it would do, resolve the most important uncertainty and leave with a reproducible digital design. A returning engineer should be able to reopen the exact revision and reach the evidence behind any claim. Use the same experience for both. Doodle is the working example inside Mango.
 
-This section specifies proposed changes. Today the terminal starts and revises designs, Studio W1 inspects saved runs, and the portable viewer opens offline. Browser generation, interactive playback and browser approval belong to later increments. The [Studio handoff](milestones/M3.3.md) describes the current interface.
+This section specifies the product direction. UX0 through UX2 are implemented. Today the terminal starts and revises designs, Studio W1.1 inspects saved runs, and the portable viewer opens offline. Browser generation, interactive playback and browser approval belong to later increments. The [Studio handoff](milestones/M3.3.md) describes the current interface.
 
 ### How much to show
 
@@ -115,9 +121,9 @@ Repeat the tasks on an articulated mechanism before accepting the interaction mo
 
 | Order | Owner and files | Deliverable and exit condition |
 | --- | --- | --- |
-| UX0 · Baseline | Product and verification, [Studio](../src/mango/web/), [terminal](../src/mango/ui.py) | Capture the existing task paths, default screenshots, keyboard steps, time and misunderstandings for all three Doodle fixtures. Preserve these before changing defaults. |
-| UX1 · Shared result | Engineering core, [runner](../src/mango/runner.py), [Studio service](../src/mango/studio.py), [report writer](../.agents/skills/mango/scripts/mango.py) | Define a small read-only summary derived from existing evidence. Return the same priority finding, revision and allowed actions across surfaces. Test pending, missing, failed, ready, approved and stale snapshots. |
-| UX2 · W1.1 and terminal | Product engineering, [browser client](../src/mango/web/studio.js), [viewport](../src/mango/web/viewport.js), [terminal styles](../src/mango/studio.tcss) | Ship the simpler default workspace, contextual inspection and compact terminal output together. Retain a route to every existing action. Prove keyboard and touch parity and pass the review tasks below before adding write controls. |
+| UX0 · Baseline | Product and verification, [Studio](../src/mango/web/), [terminal](../src/mango/ui.py) | Capture the existing task paths, default screenshots, keyboard steps, time and misunderstandings for all three Doodle fixtures. Preserve these before changing defaults. **Implemented** for task paths, screenshots, controls and keyboard steps ([results](milestones/M3.3.md#baseline-and-results)). Time and misunderstandings need the participant sessions below. |
+| UX1 · Shared result | Engineering core, [runner](../src/mango/runner.py), [Studio service](../src/mango/studio.py), [report writer](../.agents/skills/mango/scripts/mango.py) | Define a small read-only summary derived from existing evidence. Return the same priority finding, revision and allowed actions across surfaces. Test pending, missing, failed, ready, approved and stale snapshots. **Implemented** for the terminal and Studio in [decision.py](../.agents/skills/mango/scripts/decision.py). `review.md` and the portable viewer do not use it yet. |
+| UX2 · W1.1 and terminal | Product engineering, [browser client](../src/mango/web/studio.js), [viewport](../src/mango/web/viewport.js), [terminal styles](../src/mango/studio.tcss) | Ship the simpler default workspace, contextual inspection and compact terminal output together. Retain a route to every existing action. Prove keyboard and touch parity and pass the review tasks below before adding write controls. **Implemented.** Layout, keyboard, touch and claim-to-source checks pass on all three fixtures with [studio_check.py](../tools/studio_check.py). The participant tasks below have not been run. |
 | UX3 · W2 | Workflow and browser leads, [workflow](../src/mango/workflow.py) and Studio service | Reuse the prompt for create and revise. Add stop, resume, reconnection and preserved drafts. Introduce authenticated write access separately. A double submission must produce one job. |
 | UX4 · W3 and W4 | Verification and release leads | Link a failure to its evidence, compare versions and approve an exact candidate. A stale, interrupted or failed run cannot receive approval. Verify the same archive from CLI and browser. |
 | UX5 · M4–M6 | Domain and desktop owners | Add new evidence through existing decisions. Repeat the usability tasks on another mechanism and desktop before adding permanent navigation. |
@@ -149,7 +155,8 @@ The terminal and skill share one build pipeline. Keep engineering decisions in t
 
 | If changing… | Start in | Check alongside |
 | --- | --- | --- |
-| Browser review and local session | [Studio service](../src/mango/studio.py), [browser client](../src/mango/web/), [shared renderer](../.agents/skills/mango/scripts/raster.js) | [Studio tests](../tests/test_web_studio.py), portable preview and [usability acceptance](#usability-acceptance) |
+| Browser review and local session | [Studio service](../src/mango/studio.py), [browser client](../src/mango/web/), [shared renderer](../.agents/skills/mango/scripts/raster.js) | [Studio tests](../tests/test_web_studio.py), portable preview, [studio_check.py](../tools/studio_check.py) and [usability acceptance](#usability-acceptance) |
+| Result state, leading finding, summary facts and actions | [decision.py](../.agents/skills/mango/scripts/decision.py), `summarize` in [runner.py](../src/mango/runner.py) | [Decision tests](../tests/test_decision.py), terminal and Studio wording |
 | Commands, flags, project lookup | [cli.py](../src/mango/cli.py) | [CLI tests](../tests/test_cli.py), redirected stdin and exit codes |
 | Screens, progress, keyboard shortcuts | [ui.py](../src/mango/ui.py), [studio.tcss](../src/mango/studio.tcss) | [Terminal tests](../tests/test_studio.py), real terminal |
 | Provider launch, login, timeout, cancellation | [providers.py](../src/mango/providers.py) | [Adapter tests](../tests/test_providers.py) |
@@ -169,7 +176,7 @@ The terminal and skill share one build pipeline. Keep engineering decisions in t
 4. The helper snapshots inputs, including any `components.json`, into `runs/NNN/source/`, executes synthesis separately and verifies `assembly.step`. It replays any motion commands and checks any component records. A successful run includes `report.json`, `review.md`, `BOM.csv`, `preview.html`, `manifest.json`, the replay's files and STLs for designated print parts. A failed run may contain only a report and partial evidence.
 5. The candidate ID combines the run number and the first 12 hexadecimal characters of the SHA-256 digest of the manifest. Approval rechecks the latest run, original sources and archived bytes, then creates `releases/vNNN.zip` with `approval.json`. Never modify an approved run to add new evidence.
 
-**Change hazards.** The provider contract and the skill's project contract share one example plan, and a test keeps them identical. The browser for project history and the helper independently compute candidate validity. The wheel remaps skill and demo directories, and the smoke test lists every runtime resource. Changing a released compiler requires adding its digest to `LEGACY_COMPILERS`. Changing a format requires a version increase, a legacy reader and a fixture made by the released code.
+**Change hazards.** The provider contract and the skill's project contract share one example plan, and a test keeps them identical. The browser for project history and the helper independently compute candidate validity. The terminal and Studio take result wording and action order from `decision.py`, so change them there rather than in one surface. The wheel remaps skill and demo directories, and the smoke test lists every runtime resource. Changing a released compiler requires adding its digest to `LEGACY_COMPILERS`. Changing a format requires a version increase, a legacy reader and a fixture made by the released code.
 
 ## 3. Reproduce the baseline
 
@@ -248,13 +255,13 @@ Restore the saved plan and rebuild. Confirm that the failed run remains readable
 
 **Exit test.** Rebuild both fixtures from a clean wheel without network access. Verify the original mismatch, then independently reproduce one current calculation, one dimensional check and one trajectory on the variant. Break a pin assignment and require a diagnostic that links the exact component, net and requirement. Replacing a part must leave the earlier candidate intact.
 
-### M3.3 · Browser workspace, W1 implemented
+### M3.3 · Browser workspace, W1 and W1.1 implemented
 
 **Owner:** product and application engineering. See the [Studio handoff](milestones/M3.3.md) for commands, local API and acceptance checks. The first interactive release depends on stable project, job and evidence interfaces. Use a thin local Python service and a typed browser client. Keep the terminal and browser on the same build and review functions.
 
 - **W1 — Open a project, shipped.** The read-only local workspace serves recorded runs, actual preview meshes, an inspector, checks, saved costs and selected exports. Preserve the existing offline viewer, keyboard controls and STEP access.
-- **W1.1 — Simplify review, next.** Complete [UX0 through UX2](#implementation-sequence-and-ownership) before introducing browser editing. Replace simultaneous panels with a decision summary and contextual inspection. Keep open evidence visible. Use the [surface plan](#simplify-the-current-surfaces) for control placement.
-- **W2 — Design from a prompt.** Stream ordered job events for requirements, CAD, electronics, verification and repair. Support cancellation, reconnection from the last event, retry and resume. Show the last valid assembly while a revision builds and clearly mark it as previous. No optimistic pass badges. Use a mobile inspector sheet and a reduced-motion mode.
+- **W1.1 — Simplify review, implemented.** [UX0 through UX2](#implementation-sequence-and-ownership) are complete. Studio opens on the model with **Review**, **Inspect** and **Export**. One shared decision summary leads both surfaces with the highest-priority finding. Parts, view tools and evidence open in context, one panel at a time. Open evidence stays visible, and approval stays in the terminal. The [Studio handoff](milestones/M3.3.md) records the baseline, results and open items.
+- **W2 — Design from a prompt, next.** Stream ordered job events for requirements, CAD, electronics, verification and repair. Support cancellation, reconnection from the last event, retry and resume. Show the last valid assembly while a revision builds and clearly mark it as previous. No optimistic pass badges. Use a mobile inspector sheet and a reduced-motion mode.
 - **W3 — Investigate failures.** Link mesh, feature, BOM line, pin, check and trace by stable ID. Scrub simulation time and highlight the first failure at its pose. Compare revisions using geometry overlays, dimension deltas, signal changes, price and code diffs. Let the user request a targeted revision with the selected part as context.
 - **W4 — Review.** Show assumptions and open evidence before approval. Submit the exact displayed candidate ID, revalidate on the server and reject a stale tab. Export the same archive as the CLI. Never expose provider credentials, arbitrary filesystem paths or generic command execution to browser requests. Bind locally by default, authenticate the session and restrict origins and artifact access.
 
@@ -361,6 +368,6 @@ First task for the next contributor
 ### First assignments
 
 - Engineering core — preserve all three Doodle fixtures and the original missing supply case. Compare the static mass scenario to motion assumptions. Add explicit selection of inertia inputs and load sensitivity before changing energy defaults.
-- Product lead — baseline the existing terminal and browser journeys before changing controls. Record the top three sources of hesitation and the evidence people missed.
-- Browser and terminal leads — implement the shared result summary and W1.1 first. Keep read-only Studio available. Prepare the W2 job contract separately from visible editing controls.
+- Product lead — the automated W1 baseline is recorded. Run the participant sessions on W1 and W1.1 with the same saved evidence. Record the top three sources of hesitation and the evidence people missed.
+- Browser and terminal leads — the shared result summary and W1.1 are implemented. Use the summary in `review.md` and the portable viewer. Keep read-only Studio available. Prepare the W2 job contract separately from visible editing controls.
 - Verification lead — prepare the missing-rating, incompatible-pin and stale-revision cases before enabling edits. Choose the first firmware target only after reviewing its interface data.
