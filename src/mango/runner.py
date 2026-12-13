@@ -247,6 +247,8 @@ def studies(run: Path) -> dict:
             found[name] = _read(run / f"{name}.json")
     with suppress(OSError, ValueError, TypeError):
         found["components"] = _read(run / "source" / "components.json")
+    with suppress(OSError, ValueError, TypeError):
+        found["simulation"] = _read(run / "simulation.json")
     return found
 
 

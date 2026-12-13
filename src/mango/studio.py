@@ -102,6 +102,9 @@ def artifact(run, name, identity, context=None, history=None, failed=None, attem
     records = optional(run, "source/components.json", hashes, missing)
     if records is not None:
         studies["components"] = records
+    replay = optional(run, "simulation.json", hashes, missing)
+    if replay is not None:
+        studies["simulation"] = replay  # For when each motion check first failed, not served whole
     summary["requirements"] = plan.get("requirements", [])
     summary["name"] = plan.get("name")
     state = {

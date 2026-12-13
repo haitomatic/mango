@@ -153,6 +153,32 @@ class FindingTests(unittest.TestCase):
         found = decision.decide(snapshot(status="failed", candidate=None, checks=rows), PLAN)
         self.assertEqual([g["title"] for g in found["findings"][:2]], ["Width failed", "Interference failed"])
 
+    def test_a_motion_failure_names_its_time_and_parts_from_the_replay(self):
+        corners = {"id": "motion_corners", "status": "fail", "requirement": "R3", "value": 4.2, "unit": "mm",
+                   "detail": "The tool misses corner 3 of 5."}
+        rows = [*failing("motion_path"), corners]
+        simulation = {"metrics": {
+            "motion_path": {"failed_at_s": 2.154219, "failure": {"parts": ["marker"], "measure": "path_error"}},
+            "motion_corners": {"failed_at_s": 3.0, "failure": {"parts": ["marker"], "measure": "corner_error"}},
+        }}
+        failed = snapshot(status="failed", candidate=None, checks=rows)
+        found = decision.decide(failed, PLAN, {"simulation": simulation})
+        lead = found["finding"]
+        self.assertEqual((lead["title"], lead["checks"]), ("R3 failed 2 checks", ["motion_path", "motion_corners"]))
+        # The group opens at its earliest failure, never the worst one.
+        self.assertEqual((lead["parts"], lead["at_s"]), (["marker"], 2.154219))
+        by_id = {row["id"]: row for row in found["checks"]}
+        self.assertEqual((by_id["motion_corners"]["at_s"], by_id["motion_corners"]["parts"]), (3.0, ["marker"]))
+        self.assertEqual(found["facts"][0]["at_s"], 2.154219)
+        # Untimed and passing checks have no time, and an older or unreadable record adds nothing.
+        self.assertIsNone(by_id["width"]["at_s"])
+        for studies in ({}, {"simulation": {"metrics": []}}, {"simulation": {"metrics": {"motion_path": 5}}}):
+            with self.subTest(studies=studies):
+                lead = decision.decide(failed, PLAN, studies)["finding"]
+                self.assertEqual((lead["parts"], lead["at_s"]), ([], None))
+        nan = {"metrics": {"motion_path": {"failed_at_s": float("nan")}, "motion_corners": {"failed_at_s": True}}}
+        self.assertIsNone(decision.decide(failed, PLAN, {"simulation": nan})["finding"]["at_s"])
+
     def test_uncertain_balance_outranks_ordinary_open_checks(self):
         found = decision.decide(snapshot(checks=[*PASSING, BALANCE_ROW]), PLAN, {"balance": BALANCE})
         lead = found["finding"]

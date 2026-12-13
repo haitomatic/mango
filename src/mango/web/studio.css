@@ -329,6 +329,12 @@ canvas:active {
 #ticks i.failure {
   background: var(--fail);
 }
+#ticks i.first {
+  width: 4px;
+  height: 10px;
+  margin-left: -2px;
+  bottom: 0;
+}
 #clock {
   min-width: 112px;
   text-align: center;
@@ -355,6 +361,15 @@ canvas:active {
 #play-status b {
   font-weight: 620;
 }
+#play-failure {
+  margin-top: 4px !important;
+  color: var(--ink);
+}
+#play-failure small {
+  display: block;
+  color: var(--soft);
+  font-size: 13px;
+}
 #play-legend {
   display: flex;
   flex-wrap: wrap;
@@ -371,6 +386,9 @@ canvas:active {
 }
 #play-legend .dashed {
   border-top: 2px dashed #272824;
+}
+#play-legend .wall {
+  border-top: 2px solid #66655e;
 }
 #play-legend .solid {
   border-top: 3px solid #c86e00;

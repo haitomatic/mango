@@ -404,7 +404,9 @@ def build(project):
             report.update(status="failed", error="Design files changed during the build. Rebuild them.")
         # The same summary the terminal and Studio show, as it stands when the build finishes
         studies = {"energy": motion_energy}
-        for name, path in (("balance", run / "balance.json"), ("components", source / "components.json")):
+        optional = (("balance", run / "balance.json"), ("components", source / "components.json"),
+                    ("simulation", run / "simulation.json"))
+        for name, path in optional:
             if path.exists():
                 studies[name] = load(path)
         summary = decision.decide(

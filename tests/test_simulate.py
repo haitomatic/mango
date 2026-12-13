@@ -206,6 +206,84 @@ class ExitFixtureTests(unittest.TestCase):
                     self.assertAlmostEqual(row["value"], other["value"], delta=0.5)
 
 
+class FirstFailureTests(unittest.TestCase):
+    """Each failing check records its first failing instant: the limit, the value, the parts and the
+    exact pose then. That instant can fall between trace samples, and it is never the worst one."""
+
+    def sample_at(self, result, t):
+        r = result.replay
+        return dict(zip(simulate.columns(r), simulate.row(r, r.at(t), t)))
+
+    def test_a_path_failure_between_samples(self):
+        plan = doodle()
+        for command in plan["motion"]["commands"][::2]:
+            command["counts"] = {"left_drive": 172, "right_drive": 172}  # 60 mm strokes
+        result = simulate.simulate(plan, {})
+        metrics = result.metrics["motion_path"]
+        failure, at = metrics["failure"], metrics["failed_at_s"]
+        self.assertEqual(
+            {k: failure[k] for k in ("measure", "parts", "limit", "unit")},
+            {"measure": "path_error", "parts": ["marker"], "limit": 1, "unit": "mm"},
+        )
+        steps = at / simulate.TIMESTEP
+        self.assertGreater(abs(steps - round(steps)), 0.01, "This failure should fall between samples")
+        self.assertEqual(failure["sample"], self.sample_at(result, at))
+        self.assertEqual(failure["sample"]["time_s"], at)
+        self.assertEqual(failure["sample"]["path_error_mm"], failure["observed"])
+        # Just beyond the corridor, within the refinement, and long before the worst deviation
+        self.assertTrue(1 < failure["observed"] <= 1 + simulate.REFINE, failure["observed"])
+        self.assertLess(at, metrics["worst_s"])
+        self.assertLess(failure["observed"], metrics["worst_mm"])
+        tool = result.replay.spec["tool"]
+        x, y = simulate.tool_at(result.replay, tool, at)
+        self.assertEqual((failure["sample"]["tool_x_mm"], failure["sample"]["tool_y_mm"]), (x, y))
+        # The pose lies on the straight stroke between the two samples around it.
+        before, after = (self.sample_at(result, n * simulate.TIMESTEP) for n in (int(steps), int(steps) + 1))
+        self.assertTrue(before["tool_y_mm"] < failure["sample"]["tool_y_mm"] < after["tool_y_mm"])
+
+        corners = result.metrics["motion_corners"]
+        self.assertEqual(corners["failure"]["measure"], "corner_error")
+        self.assertEqual(corners["failure"]["corner"], 3)
+        self.assertEqual(corners["failure"]["observed"], corners["corners"][2]["error_mm"])
+        self.assertEqual(corners["failure"]["sample"]["time_s"], corners["failed_at_s"])
+        self.assertEqual(result.failure(), (at, "motion_path"))
+
+    def test_a_contact_and_a_clearance(self):
+        plan = add_obstacle(doodle(), id="block", box={"min": [-10, 70, 0], "max": [10, 80, 30]})
+        result = simulate.simulate(plan, deck())
+        metrics = result.metrics["motion_clear_block"]
+        failure = metrics["failure"]
+        self.assertEqual(
+            {k: failure[k] for k in ("measure", "obstacle", "parts", "observed", "limit", "unit")},
+            {"measure": "gap", "obstacle": "block", "parts": ["deck"], "observed": 0, "limit": 0, "unit": "mm"},
+        )
+        self.assertEqual(failure["sample"], self.sample_at(result, metrics["failed_at_s"]))
+
+        post = add_obstacle(doodle(), id="post", clearance=3, box={"min": [60, 40, 0], "max": [70, 60, 30]})
+        result = simulate.simulate(post, deck())
+        metrics = result.metrics["motion_clear_post"]
+        failure = metrics["failure"]
+        self.assertEqual((failure["parts"], failure["limit"]), (["deck"], 3))
+        # The gap when it first drops under 3 mm, not the closest approach later in the pivot
+        self.assertTrue(metrics["mm"] < failure["observed"] < 3, (metrics["mm"], failure["observed"]))
+        for key in ("motion_path", "motion_corners"):
+            self.assertIsNone(result.metrics[key]["failure"])
+
+    def test_a_joint_limit(self):
+        result = simulate.simulate(flag_plan(counts=120, obstacle=False), flag_parts())
+        failure = result.metrics["motion_limits"]["failure"]
+        self.assertEqual(
+            {k: failure[k] for k in ("measure", "joint", "parts", "limit", "unit")},
+            {"measure": "joint_angle", "joint": "hinge", "parts": ["flag"], "limit": 95, "unit": "deg"},
+        )
+        self.assertAlmostEqual(failure["observed"], 95, places=9)
+        self.assertAlmostEqual(failure["sample"]["hinge_deg"], 95, places=9)
+        self.assertAlmostEqual(failure["sample"]["time_s"], 95 / 120)
+        record = simulate.rounded(result.record({}))
+        self.assertEqual(record["metrics"]["motion_limits"]["failure"]["sample"]["hinge_deg"], 95)
+        json.dumps(record, allow_nan=False)
+
+
 def flag_plan(counts=90, obstacle=True):
     """A base with a flag on a hinge. The flag swings from upright to flat towards +x."""
     plan = {
