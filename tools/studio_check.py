@@ -496,7 +496,8 @@ CAPTURE = """(() => {
   const draw = window.raster, main = document.querySelector("main canvas");
   window.raster = (canvas, ctx, meshes, options) => {
     if (canvas === main) window.__drawn = { meshes: meshes.map((m) => ({ id: m.id, pose: m.pose, offset: m.offset,
-      shown: m.input.checked })), dots: options.dots, lines: options.lines };
+      shown: m.input.checked })), dots: options.dots, lines: options.lines,
+      selected: options.selected ? [...options.selected] : [] };
     return draw(canvas, ctx, meshes, options);
   };
   return true;
@@ -630,8 +631,10 @@ def motion_playback(page, url, out, label, project):
 def failed_run(page, url, out, label, project):
     """Open the newest failed run from the reviewable one, review it and return, keyboard only.
 
-    The failed run must say it failed and offer no approval. When it kept a replay, Page Up on its
-    timeline must reach the first recorded failure. Nothing in the project may change.
+    The failed run must say it failed and offer no approval. When it kept a replay, Show the failure
+    must open playback at the earliest timed failure. There the readout, the dot and the drawn tool
+    must match the pose the simulator recorded at that instant, and the parts it names must be
+    highlighted. Nothing in the project may change.
     """
     emulate(page, "desktop-1440")
     page.send("Page.navigate", url=url)
@@ -642,11 +645,12 @@ def failed_run(page, url, out, label, project):
         return {"skipped": "no failed run newer than the reviewable one"}
     failed, back = attempts[0]["id"], reviewable[0]["id"]
     record = project / "runs" / failed / "simulation.json"
-    timed = []
+    timed, metrics = [], {}
     if record.is_file():
         metrics = json.loads(record.read_text(encoding="utf-8")).get("metrics", {})
         timed = sorted((m["failed_at_s"], key) for key, m in metrics.items() if m.get("failed_at_s") is not None)
     before = files_state(project)
+    page.evaluate(CAPTURE)
     s = Steps(page)
     s.tab_to("a.dataset.action === 'attempt'")
     s.key("Enter")
@@ -661,20 +665,51 @@ def failed_run(page, url, out, label, project):
     s.expect("Review says a failed run cannot be approved",
              "/A failed run cannot be approved/.test(document.getElementById('body').innerText)")
     if timed:
-        s.tab_to("a.dataset.action === 'motion'")
-        s.key("Enter")
-        page.wait("!document.getElementById('playbar').hidden")
-        s.tab_to("a.id === 'time'")
         first, key = timed[0]
         name = key.replace("_", " ").capitalize()
-        for _ in range(12):
-            if page.evaluate(f"/{name} fails/.test(document.getElementById('time').getAttribute('aria-valuetext'))"):
-                break
-            s.key("PageUp")
-        s.expect(f"Page Up reaches the first failure, {key} at {first} s",
-                 f"/{name} fails/.test(document.getElementById('time').getAttribute('aria-valuetext'))")
+        panel = page.evaluate("document.getElementById('panel-title').textContent")
+        s.tab_to("a.dataset.action === 'failure'")
+        s.key("Enter")
+        page.wait("!document.getElementById('playbar').hidden")
+        page.evaluate(FRAME)
+        s.expect(f"Show the failure opens at {key}, {first:.3f} s, with focus on the timeline",
+                 f"document.activeElement.id === 'time' && document.getElementById('clock').textContent.startsWith('{first:.3f} s')"
+                 f" && /{name} fails first/.test(document.activeElement.getAttribute('aria-valuetext'))")
+        detail = metrics[key].get("failure")
+        if detail:
+            sample = detail["sample"]
+            origin = page.evaluate(f"fetch('{failed}/model').then((r) => r.json()).then((m) => m.origin_mm)")
+            tool = page.evaluate(f"fetch('{failed}/motion').then((r) => r.json()).then((m) => m.tool)")
+            drawn = page.evaluate("window.__drawn")
+            expected = [sample["tool_x_mm"] - origin[0], sample["tool_y_mm"] - origin[1], tool["at"][2] - origin[2]]
+            pen = {m["id"]: m["pose"] for m in drawn["meshes"]}[tool["part"]]
+            local = [a - o for a, o in zip(tool["at"], origin)]
+            placed = [sum(pen[3 * i + j] * local[j] for j in range(3)) + pen[9 + i] for i in range(3)]
+            dot = drawn["dots"][0]["at"]
+            s.checks.append({"check": f"The dot is the recorded tool position at {first} s, not a sample's",
+                             "ok": max(abs(a - b) for a, b in zip(dot, expected)) < 1e-9})
+            s.checks.append({"check": "The drawn tool tip sits on the dot",
+                             "ok": max(abs(a - b) for a, b in zip(placed, dot)) < 1e-3})
+            s.expect("The readout gives the recorded position",
+                     f"document.getElementById('play-status').textContent.includes("
+                     f"'({sample['tool_x_mm']:.2f}, {sample['tool_y_mm']:.2f}) mm')")
+            touching = detail["measure"] == "gap" and detail["limit"] == 0
+            value = "touches" if touching else f"{detail['observed']:.3f}".rstrip("0").rstrip(".")
+            s.expect(f"It states {value} against the limit and says the pose is exact",
+                     f"document.getElementById('play-failure').textContent.includes({json.dumps(value)})"
+                     " && /beyond the|its limit|clearance|touches/.test(document.getElementById('play-failure').textContent)"
+                     " && /Exact pose at the failing instant/.test(document.getElementById('play-failure').textContent)")
+            s.checks.append({"check": f"Highlights {', '.join(detail['parts'])}",
+                             "ok": sorted(drawn["selected"]) == sorted(detail["parts"])})
         page.screenshot(out / f"{label}-failed-motion.png")
+        s.key("PageUp")
+        s.expect("Page Up moves on and clears the failure card",
+                 "document.getElementById('play-failure').hidden || !/fails first/.test("
+                 "document.getElementById('time').getAttribute('aria-valuetext'))")
         s.key("Escape")
+        s.expect("Escape returns to the panel it started from",
+                 f"document.getElementById('panel-title').textContent === {json.dumps(panel)}")
+        s.expect("Focus returns to Show the failure", "document.activeElement.dataset.action === 'failure'")
     s.key("Escape")
     s.tab_to("a.dataset.action === 'reviewable'")
     s.key("Enter")

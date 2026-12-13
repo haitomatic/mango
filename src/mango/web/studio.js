@@ -7,9 +7,10 @@ import { viewport } from "./viewport.js";
 /** @typedef {{name:string,instances:string[],part_number:string|null,quantity:number,unit:string,
  * quote:{unit_cents:number,seller:string,date:string,url:string}|null,extended_cents:number|null}} Cost */
 /** @typedef {{id:string,status:string,detail:string,requirement:string|null,requirement_text:string|null,
- * shown:string|null,evidence:string,sources:string[],topic:string,parts:string[]}} Row */
+ * shown:string|null,evidence:string,sources:string[],topic:string,parts:string[],at_s?:number|null}} Row */
 /** @typedef {{title:string,detail:string,status:string,tier:number,requirement?:string|null,
- * requirement_text?:string|null,checks:string[],parts:string[],evidence?:string,sources:string[],action:string}} Finding */
+ * requirement_text?:string|null,checks:string[],parts:string[],evidence?:string,sources:string[],action:string,
+ * at_s?:number|null}} Finding */
 /** @typedef {{state:string,revision:string,headline:string,finding:Finding|null,facts:Row[],
  * actions:{id:string,label:string,run?:string}[],approval:{allowed:boolean,reason:string},counts:Record<string,number>,
  * findings:Finding[],checks:Row[],candidate:string,run:string}} Decision */
@@ -18,12 +19,16 @@ import { viewport } from "./viewport.js";
  * decision:Decision,balance?:Balance,costs?:{lines:Cost[],known_subtotal_cents:number|null,basis:string,unpriced:string[]},
  * energy?:{duration_s:number,peak_rpm:number,energy_wh:number[]|null,repeat_runtime_h:number[]|null,auxiliary_a:number|null},
  * motion?:boolean,attempt?:string|null,attempts?:{id:string,attempt:string}[],geometry?:boolean,name?:string|null}} Summary */
-/** @typedef {{at_s:number,label:string,kind:string,check?:string}} Moment */
+/** @typedef {{measure:string,corner?:number,joint?:string,obstacle?:string,parts:string[],observed:number,limit:number,
+ * unit:string,sample:Record<string,number>}} Failure */
+/** @typedef {{at_s:number,label:string,kind:string,check?:string,first?:boolean,failure?:Failure|null}} Moment */
 /** @typedef {{available:boolean,reason?:string,duration_s:number,timestep_s:number,samples:number,
  * trace:Record<string,number[]>,tool:{part:string,at:number[]}|null,
  * target:{requirement:string,tolerance_mm:number,path:number[][]}|null,
  * chains:Record<string,{joint:string,axis:number[],origin:number[]}[]>,
- * placement:{status:string,worst_mm:number|null},marks:Moment[]}} Motion */
+ * placement:{status:string,worst_mm:number|null},marks:Moment[],obstacles?:Obstacle[]}} Motion */
+/** @typedef {{id:string,requirement:string,clearance_mm:number,box?:{min:number[],max:number[]},
+ * cylinder?:{at:number[],radius:number,height:number}}} Obstacle */
 /** @typedef {{title:string, render:(body:HTMLElement)=>void, scroll?:number, restore?:number}} View */
 
 const get = (id) => document.getElementById(id);
@@ -416,6 +421,8 @@ function evidenceView(row) {
       pair(block, "Evidence", row.evidence);
       pair(block, "Revision", info.decision.revision.split(" · ")[0], info.candidate);
       if (row.parts.length) pair(block, "Parts", row.parts.map(named).join(", "));
+      if (info.motion && row.at_s != null)
+        button(`Show first failure, ${row.at_s.toFixed(3)} s`, block, (e) => play(e, row.at_s)).dataset.action = "failure";
       study(body, row.id);
       files(body, row.sources);
     },
@@ -507,11 +514,16 @@ function technicalView() {
         if (finding.parts.length) node("p", "Parts: " + finding.parts.map(named).join(", "), block, "quiet");
         view.highlight(finding.parts.filter((id) => parts.some((m) => m.id === id)));
         const lead = finding.checks.length === 1 && finding.checks[0] === "static_balance" && info.balance;
+        const replay = info.motion && finding.at_s != null;
+        if (replay) {
+          const show = button("Show the failure", block, (e) => play(e, finding.at_s), "primary");
+          show.dataset.action = "failure";
+        }
         if (lead) button("Review mass inputs", block, () => push(massView()), "primary");
         else if (finding.checks.length) {
           const rows = d.checks.filter((row) => finding.checks.includes(row.id));
           const open = () => push(rows.length === 1 ? evidenceView(rows[0]) : groupView(finding));
-          button("See evidence", block, open, "primary");
+          button("See evidence", block, open, replay ? "" : "primary");
         }
       }
       if (d.facts.length) evidenceList(body, "Results", d.facts);
@@ -736,12 +748,37 @@ function support(block, balance) {
 // Nothing is simulated, rebuilt or written. Parts move only when the saved joints reproduce the
 // recorded tool position, and only in a preview that records its origin; otherwise paths only.
 const INK = [39, 40, 36],
-  TRACE = [200, 110, 0];
+  TRACE = [200, 110, 0],
+  WALL = [102, 101, 94],
+  FAIL = [168, 50, 31];
 let playback = null,
   motionTicket = 0;
 const clock = (s) => s.toFixed(2) + " s";
 const mm = (n) => n.toFixed(2);
-const moment = (m) => (m.kind === "failure" ? human(m.check) + " fails" : m.label);
+const moment = (m) => (m.kind === "failure" ? human(m.check) + " fails" + (m.first ? " first" : "") : m.label);
+// The same instant as a recorded mark. Both come from simulation.json, so they agree exactly.
+const same = (a, b) => Math.abs(a - b) < 1e-9;
+const limit = (n, unit) => (unit === "deg" ? n + "°" : n + " mm");
+/** A value beside its limit, with enough decimals to show which side of it the value lies. @param {Failure} f */
+function reading(f) {
+  const digits = f.unit === "deg" ? 1 : 3;
+  const close = Math.abs(f.observed - f.limit) < 0.5 * 10 ** -digits && f.observed !== f.limit;
+  const text = f.observed.toFixed(close ? 6 : digits).replace(/0+$/, "").replace(/\.$/, "");
+  return text + (f.unit === "deg" ? "°" : " mm");
+}
+/** What a check measured at its first failure, in words. @param {Failure} f */
+function measured(f) {
+  const who = f.parts.map(named).join(", ");
+  const value = reading(f),
+    bound = limit(f.limit, f.unit);
+  if (f.measure === "path_error") return `${who} is ${value} from the requested path, beyond the ${bound} limit.`;
+  if (f.measure === "corner_error")
+    return `${who} misses corner ${f.corner}. At its closest it is ${value} away, beyond the ${bound} limit.`;
+  if (f.measure === "closure") return `${who} ends ${value} from the last point, beyond the ${bound} limit.`;
+  if (f.measure === "joint_angle") return `${human(f.joint)} reaches ${value}, its limit, moving ${who}.`;
+  if (f.measure === "gap" && f.limit === 0) return `${who} touches obstacle ${human(f.obstacle)}.`;
+  return `${who} comes within ${value} of obstacle ${human(f.obstacle)}, inside the ${bound} clearance.`;
+}
 
 // Rigid transforms as a 3x3 rotation then a translation, the same rule simulate.py replays.
 function turn(axis, angle, origin) {
@@ -784,6 +821,9 @@ function sample(t) {
     times = trace.time_s;
   const index = locate(times, t),
     next = Math.min(index + 1, times.length - 1);
+  // At a failing instant the simulator recorded the exact pose, which can fall between samples.
+  const exact = playback.record.marks.find((m) => m.failure && same(m.at_s, t))?.failure?.sample;
+  if (exact) return { index, value: (name) => exact[name] };
   const f = next > index ? Math.min(1, Math.max(0, (t - times[index]) / (times[next] - times[index]))) : 0;
   return { index, value: (name) => trace[name][index] + f * (trace[name][next] - trace[name][index]) };
 }
@@ -814,6 +854,25 @@ function tracked(value) {
 }
 const at = (index) => (name) => playback.record.trace[name][index];
 
+// An obstacle's edges in the preview frame: a box's twelve, or a cylinder's two rims and four sides.
+/** @param {Obstacle} o @param {number[]} origin @returns {number[][][]} */
+function outline(o, origin) {
+  const at = (x, y, z) => [x - origin[0], y - origin[1], z - origin[2]];
+  if (o.box) {
+    const [a, b] = [o.box.min, o.box.max];
+    const ring = (z) => [at(a[0], a[1], z), at(b[0], a[1], z), at(b[0], b[1], z), at(a[0], b[1], z), at(a[0], a[1], z)];
+    const corners = [[a[0], a[1]], [b[0], a[1]], [b[0], b[1]], [a[0], b[1]]];
+    const sides = corners.map(([x, y]) => [at(x, y, a[2]), at(x, y, b[2])]);
+    return [ring(a[2]), ring(b[2]), ...sides];
+  }
+  const { at: [cx, cy], radius, height } = o.cylinder;
+  const round = (z) => Array.from({ length: 49 }, (_, i) =>
+    at(cx + radius * Math.cos((i * Math.PI) / 24), cy + radius * Math.sin((i * Math.PI) / 24), z));
+  const sides = [0, 1, 2, 3].map((k) => [0, height].map((z) =>
+    at(cx + radius * Math.cos((k * Math.PI) / 2), cy + radius * Math.sin((k * Math.PI) / 2), z)));
+  return [round(0), round(height), ...sides];
+}
+
 // Fix the camera once around everything the run reaches, so playback never rescales the view.
 function scene(record, showParts) {
   const samples = record.trace.time_s.length,
@@ -831,6 +890,7 @@ function scene(record, showParts) {
     }
   }
   for (const point of playback.requested) reach.push([point, 0]);
+  for (const wall of playback.walls) for (const edge of wall.edges) for (const point of edge) reach.push([point, 0]);
   const low = [0, 1, 2].map((k) => Math.min(...reach.map(([p, r]) => p[k] - r)));
   const high = [0, 1, 2].map((k) => Math.max(...reach.map(([p, r]) => p[k] + r)));
   const center = low.map((v, k) => (v + high[k]) / 2);
@@ -839,7 +899,8 @@ function scene(record, showParts) {
   return { center, radius: showParts ? radius : 1.3 * radius };
 }
 
-async function play(e) {
+/** @param {Event} e @param {number} [when] seconds to open at, such as a check's first failure */
+async function play(e, when) {
   const from = /** @type {HTMLElement} */ (e.currentTarget);
   const ticket = ++motionTicket,
     id = run;
@@ -868,10 +929,10 @@ async function play(e) {
       },
     });
   }
-  enter(record, showParts, drives);
+  enter(record, showParts, drives, when);
 }
 
-function enter(record, showParts, drives) {
+function enter(record, showParts, drives, when) {
   const top = stack.at(-1);
   if (top) {
     top.scroll = get("body").scrollTop;
@@ -892,11 +953,13 @@ function enter(record, showParts, drives) {
     frame: 0,
     last: 0,
     requested: (record.target?.path ?? []).map(([x, y]) => [x - origin[0], y - origin[1], z - origin[2]]),
+    walls: (record.obstacles ?? []).map((o) => ({ id: o.id, edges: outline(o, origin) })),
     track: [],
     stack,
     opener,
     camera: view.save(),
     hidden: parts.filter((m) => !m.input.checked),
+    lit: "",
   };
   for (let i = 0; i < samples; i += stride) playback.track.push(tracked(at(i)));
   stack = [];
@@ -916,13 +979,14 @@ function enter(record, showParts, drives) {
   const ticks = get("ticks");
   ticks.replaceChildren();
   for (const m of record.marks) {
-    const tick = node("i", "", ticks, m.kind);
+    const tick = node("i", "", ticks, m.kind + (m.first ? " first" : ""));
     tick.style.left = (100 * m.at_s) / record.duration_s + "%";
     tick.title = moment(m);
   }
   const legend = get("play-legend");
   legend.replaceChildren();
   const keys = playback.requested.length ? [["dashed", "Requested path"]] : [];
+  if (playback.walls.length) keys.push(["wall", playback.walls.length === 1 ? "Obstacle" : "Obstacles"]);
   for (const [css, text] of [...keys, ["solid", "Simulated path"]]) {
     const item = node("span", "", legend);
     node("i", "", item, css);
@@ -938,10 +1002,15 @@ function enter(record, showParts, drives) {
   get("play-note").textContent = note;
   get("play-note").hidden = !note;
   get("play").textContent = "Play";
-  seek(0);
+  const opening = when == null ? undefined : record.marks.find((m) => m.kind === "failure" && same(m.at_s, when));
+  seek(opening ? opening.at_s : 0);
   get("playinfo").hidden = get("playbar").hidden = false;
-  get("play").focus();
-  say(`Motion ready, ${clock(record.duration_s)}, paused at the start.`);
+  if (!opening) {
+    get("play").focus();
+    return say(`Motion ready, ${clock(record.duration_s)}, paused at the start.`);
+  }
+  get("time").focus(); // Page Up and Page Down then move on to the other marked moments
+  say(`Motion paused where ${human(opening.check)} first fails, at ${opening.at_s.toFixed(3)} s.`);
 }
 
 function seek(time) {
@@ -954,15 +1023,24 @@ function seek(time) {
   /** @type {import("./viewport.js").Line[]} */
   const lines = [];
   if (p.requested.length) lines.push({ points: p.requested, rgb: INK, width: 1.5, dash: [6, 5] });
+  // The obstacle a failure ran into is drawn in the failure colour while that instant is shown.
+  const struck = record.marks.find((m) => m.failure?.obstacle && same(m.at_s, p.time))?.failure?.obstacle;
+  for (const wall of p.walls)
+    for (const points of wall.edges)
+      lines.push(wall.id === struck ? { points, rgb: FAIL, width: 2.5 } : { points, rgb: WALL, width: 1.5 });
   lines.push({ points: [...p.track.slice(0, Math.floor(index / p.stride) + 1), now], rgb: TRACE, width: 2.5 });
   view.pose(p.showParts ? poses(value) : new Map(), { lines, dots: [{ at: now, rgb: TRACE }], moving: p.playing });
 
   const times = record.trace.time_s;
-  const here = record.marks.find((m) => Math.abs(m.at_s - p.time) < ((times[1] ?? 1) - times[0]) / 2);
+  const exact = record.marks.find((m) => same(m.at_s, p.time));
+  const here = exact ?? record.marks.find((m) => Math.abs(m.at_s - p.time) < ((times[1] ?? 1) - times[0]) / 2);
+  failed(exact?.kind === "failure" ? exact : null);
   let status;
   if (tool) {
     status = `${named(tool.part)} at (${mm(value("tool_x_mm"))}, ${mm(value("tool_y_mm"))}) mm`;
-    if (record.target) status += ` · ${mm(value("path_error_mm"))} mm from the requested path`;
+    // At a path failure the card below gives the exact distance, so the rounded one is left out.
+    if (record.target && exact?.failure?.measure !== "path_error")
+      status += ` · ${mm(value("path_error_mm"))} mm from the requested path`;
   } else if (p.drives) {
     status = `Drive centre at (${mm(value("x_mm"))}, ${mm(value("y_mm"))}) mm`;
   } else {
@@ -975,9 +1053,34 @@ function seek(time) {
   line.append(status);
   const slider = /** @type {HTMLInputElement} */ (get("time"));
   slider.value = String(p.time);
-  get("clock").textContent = `${clock(p.time)} / ${clock(record.duration_s)}`;
-  if (!p.playing)
-    slider.setAttribute("aria-valuetext", `${clock(p.time)} of ${clock(record.duration_s)}${here ? ", " + moment(here) : ""}`);
+  const shown = exact?.kind === "failure" ? p.time.toFixed(3) + " s" : clock(p.time); // To the millisecond
+  get("clock").textContent = `${shown} / ${clock(record.duration_s)}`;
+  if (!p.playing) {
+    const words = exact?.failure ? ". " + measured(exact.failure) : "";
+    const marked = here ? ", " + moment(here) : "";
+    slider.setAttribute("aria-valuetext", `${shown} of ${clock(record.duration_s)}${marked}${words}`);
+  }
+}
+// At a failing instant: what failed against its limit, the parts it concerns and how exact the pose is.
+/** @param {Moment|null} mark */
+function failed(mark) {
+  const box = get("play-failure"),
+    p = playback;
+  box.hidden = !mark;
+  const lit = mark?.failure ? mark.failure.parts.filter((id) => parts.some((m) => m.id === id)) : [];
+  if (lit.join() !== p.lit) view.highlight(lit);
+  p.lit = lit.join();
+  if (!mark) return;
+  box.replaceChildren();
+  if (mark.failure) {
+    box.append(measured(mark.failure));
+    const between = !p.record.trace.time_s.some((t) => same(t, mark.at_s));
+    const how = "Exact pose at the failing instant" + (between ? ", between two saved samples." : ".");
+    node("small", how, box);
+  } else {
+    box.append(human(mark.check) + " fails here.");
+    node("small", "Pose interpolated from the saved samples. Rebuild to record the exact pose and parts.", box);
+  }
 }
 
 function tick(now) {
