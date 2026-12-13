@@ -135,7 +135,7 @@ Assign each role to a named person in the milestone tracker. One contributor can
 
 **Exit test.** A contributor with a clean checkout and no provider login follows section 3. Capture the jobs, versions, run report and any skipped tests. Break one packaged resource deliberately in a test fixture and verify that the smoke test detects it.
 
-**Status.** `tools/smoke.py`, `tests/test_smoke.py` and `.github/workflows/ci.yml` implement this milestone. The exit test passed on macOS with Python 3.11, 3.12 and 3.13. CI passed on Linux and macOS. The first experimental Windows run found three defects, listed in the record. Details and fixed defects are in [the M1.1 record](milestones/M1.1.md).
+**Status.** `tools/smoke.py`, `tests/test_smoke.py` and `.github/workflows/ci.yml` implement this milestone. The exit test passed on macOS with Python 3.11, 3.12 and 3.13. CI passed on Linux and macOS. The first experimental Windows run found three defects. With them fixed, Windows passes the suite and the smoke test but stays experimental until cancellation is tested. Details and fixed defects are in [the M1.1 record](milestones/M1.1.md).
 
 **M1.2 — Project integrity.** Give plans, geometry, reports and session state explicit format versions. Read today's unversioned fixtures as legacy data. Migrate a copy, retain the original and refuse unknown future versions with a recovery message. Extract the provider contract into a maintained resource so changing a documentation heading cannot break generation. Record compiler version and digest separately from hand-edited source.
 
@@ -278,4 +278,4 @@ First task for the next contributor
 | What physical tolerances and stop conditions are acceptable? | Before M5 trials | User intent, available measurement equipment and engineering review |
 | What distribution and support model should the beta use? | M6.2 | Licensing review, packaging evidence, usability results and maintainer capacity |
 
-**Next contributor's first change.** Review and merge the CI speed-up and M2.1. Fix the three Windows defects in the M1.1 record. Then start M2.2 or M3.1. Both may proceed now that M1.2 has passed.
+**Next contributor's first change.** Merge the Windows fixes. Then start M2.2 or M3.1. Both may proceed now that M1.2 has passed.
