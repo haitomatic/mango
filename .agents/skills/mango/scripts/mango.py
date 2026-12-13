@@ -24,6 +24,7 @@ from plan import PLAN_FORMAT, REPORT_FORMAT, format_version, require, validate
 
 SCRIPTS = Path(__file__).resolve().parent
 SOURCES = ("intent.txt", "plan.json", "model.py", "guide.md")
+OPTIONAL = ("components.json",)  # Kept by people. Every build snapshots it when present.
 
 
 def say(label, detail):
@@ -68,6 +69,11 @@ def inputs(project):
             f"Missing or empty design file: {path}",
         )
         yield path
+    for name in OPTIONAL:
+        path = project / name
+        if path.exists() or path.is_symlink():
+            require(path.is_file() and not path.is_symlink(), f"Expected a regular file at {path}")
+            yield path
     extras = project / "extras"
     require(not extras.is_symlink(), "extras must be a local directory")
     if extras.exists():
@@ -90,7 +96,7 @@ def latest(project):
     return max((int(p.name) for p in runs.iterdir() if p.name.isdecimal()), default=0)
 
 
-def review(run, plan, report, simulation=None):
+def review(run, plan, report, simulation=None, records=None):
     with (run / "BOM.csv").open("w", encoding="utf-8", newline="") as out:
         writer = csv.writer(out)
         fields = ("id", "name", "material", "process")
@@ -113,7 +119,8 @@ def review(run, plan, report, simulation=None):
         "",
         (
             "Automatic checks cover the modeled pose"
-            + (" and an ideal replay of the motion commands" if simulation else "")
+            + (", an ideal replay of the motion commands" if simulation else "")
+            + (", the component records" if records else "")
             + ". Manual checks remain open, even after design approval."
         ),
         "",
@@ -125,6 +132,10 @@ def review(run, plan, report, simulation=None):
         lines.append(f"- **{row['status'].upper()}** · {key} / {row['id']} — {row['detail']}")
     if simulation:
         lines.extend(["", "## Motion simulation", "", *simulation.summary()])
+    if records:
+        from components import summary
+
+        lines.extend(["", "## Components", "", *summary(records)])
     meshes = sorted((run / "print").glob("*.stl"))
     if meshes:
         lines.extend(
@@ -197,6 +208,17 @@ def build(project):
             f"{plan['name']}  ·  {len(plan['requirements'])} requirements  ·  "
             f"{len(plan['parts'])} parts",
         )
+        records = None
+        if (source / "components.json").exists():
+            import components
+
+            records = components.validate(load(source / "components.json"), plan)
+            kinds = [record["kind"] for record in records["components"]]
+            verified = sum(record["status"] == "verified" for record in records["components"])
+            say(
+                "Components",
+                f"{len(kinds)} records  ·  {verified} of {kinds.count('purchased')} purchased verified",
+            )
         before = manifest(source, files(source))
         step = run / "assembly.step"
         say("Build", "Generating assembly.step")
@@ -214,6 +236,13 @@ def build(project):
             # After the motion rows measured on the solids, before the plan's own checks
             after = 1 + max(i for i, row in enumerate(checks) if row["id"].startswith("motion_"))
             checks[after:after] = simulation.rows
+        if records:
+            rows = components.checks(records, plan, parts)
+            taken = {row["id"] for row in checks} & {row["id"] for row in rows}
+            require(not taken, f"Rename check {', '.join(sorted(taken))}. Component rows use that ID")
+            # Before the plan's own checks, which verify lists last
+            at = len(checks) - len(plan["checks"])
+            checks[at:at] = rows
         for row in sorted(checks, key=lambda row: row["status"] == "manual"):
             say(row["status"], f"{row['id']}  ·  {row['detail']}")
         counts = Counter(row["status"] for row in checks)
@@ -239,7 +268,7 @@ def build(project):
             # A candidate must describe the files the reviewer will approve. Never issue a stale one.
             failed = True
             report.update(status="failed", error="Design files changed during the build. Rebuild them.")
-        review(run, plan, report, simulation)
+        review(run, plan, report, simulation, records)
         dump(run / "report.json", report)
         if not failed:
             dump(run / "manifest.json", manifest(run, files(run)))

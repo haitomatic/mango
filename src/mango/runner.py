@@ -61,8 +61,9 @@ def _candidate(project: Path, latest: Path) -> str:
     if artifacts != json.loads(listing):
         raise ValueError("Candidate contents changed. Rebuild before approval.")
     inputs = ["intent.txt", "plan.json", "model.py", "guide.md"]
-    if (project / "extras").exists() or (project / "extras").is_symlink():
-        inputs.append("extras")
+    for optional in ("components.json", "extras"):
+        if (project / optional).exists() or (project / optional).is_symlink():
+            inputs.append(optional)
     source = {
         f"source/{p.relative_to(project).as_posix()}": _digest(p)
         for name in inputs

@@ -49,6 +49,7 @@ WHEEL_REQUIRED = (
     "mango/workflow.py",
     "mango/skill/SKILL.md",
     "mango/skill/references/project.md",
+    "mango/skill/scripts/components.py",
     "mango/skill/scripts/lock.py",
     "mango/skill/scripts/mango.py",
     "mango/skill/scripts/plan.py",
@@ -61,6 +62,7 @@ WHEEL_REQUIRED = (
     "mango/doodle/plan.json",
     "mango/doodle/model.py",
     "mango/doodle/guide.md",
+    "mango/doodle/components.json",
     "mango/doodle/extras/square.py",
 )
 # Wheel prefix -> checkout folder. Order matters: the package root comes last.
@@ -87,6 +89,7 @@ CONTENT = {
     ),
     "mango/geometry.md": ("a JSON geometry example", lambda b: b"```json" in b),
     "mango/doodle/plan.json": ("a JSON plan with parts", lambda b: _json_with(b, "parts")),
+    "mango/doodle/components.json": ("JSON component records", lambda b: _json_with(b, "components")),
 }
 
 # Private projects, approvals, caches, environments and credentials never ship.
@@ -388,6 +391,7 @@ class Smoke:
             "assembly.step", "preview.html", "BOM.csv", "review.md", "report.json", "manifest.json",
             "print/deck.stl", "source/intent.txt", "source/plan.json", "source/model.py",
             "source/guide.md", "source/extras/square.py", "simulation.json", "trace.csv", "trajectory.svg",
+            "source/components.json",
         }
         expect(required <= present, f"Run 001 lacks {sorted(required - present)}")
         prints = sorted(p for p in present if p.startswith("print/"))
@@ -396,7 +400,7 @@ class Smoke:
         report = json.loads((run / "report.json").read_text(encoding="utf-8"))
         expect(report.get("status") == "review", f"Report status {report.get('status')}")
         counts = Counter(c["status"] for c in report["checks"])
-        wanted = {"pass": 17, "manual": 3}
+        wanted = {"pass": 19, "manual": 9}
         expect(counts == Counter(wanted), f"Check counts {dict(counts)}, expected {wanted}")
         rows = {c["id"]: c for c in report["checks"]}
         expect(rows["topology"]["detail"] == "9 valid solids", rows["topology"]["detail"])
@@ -410,6 +414,13 @@ class Smoke:
         rest = ["motion_ground", "motion_path", "motion_tool", "motion_track"]
         expect(motion == [*wheels, *rest], f"Motion checks {motion}")
         expect("92.000 mm apart" in rows["motion_track"]["detail"], rows["motion_track"]["detail"])
+        parts = sorted(key for key in rows if key.startswith("component_"))
+        records = ["battery_pack", "controller", "deck", "drive_motor", "drive_wheel", "glide", "marker"]
+        expect(parts == [f"component_{key}" for key in records], f"Component checks {parts}")
+        opened = sorted(key for key in parts if rows[key]["status"] == "manual")
+        expect(opened == [key for key in parts if key != "component_deck"], f"Open records {opened}")
+        coverage = rows["components"]["detail"]
+        expect(coverage.endswith("0 of 6 purchased verified. Every plan part has a record."), coverage)
 
         listing = (run / "manifest.json").read_bytes()
         manifest = json.loads(listing)
@@ -437,7 +448,10 @@ class Smoke:
         expect(not absent, f"preview.html lacks parts {absent}")
         self.facts["assembly_mm"] = bounds
         self.facts["measurements"] = {key: rows[key]["value"] for key in targets}
-        return "17 pass (8 motion), 3 manual, 100 × 84 × 92 mm, deck.stl 78 × 84 × 17.5 mm, no release"
+        return (
+            "19 pass (8 motion), 9 manual (6 open records), 100 × 84 × 92 mm, "
+            "deck.stl 78 × 84 × 17.5 mm, no release"
+        )
 
     def review(self):
         status = self.mango("status", "status", "doodle")

@@ -226,7 +226,9 @@ class ReviewTests(unittest.TestCase):
     def test_changed_design_or_output(self):
         for filename in (
             "guide.md",
+            "components.json",
             "extras/square.py",
+            "runs/001/source/components.json",
             "runs/001/assembly.step",
             "runs/001/source/model.py",
             "runs/001/preview.html",

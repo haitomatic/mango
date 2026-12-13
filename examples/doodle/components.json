@@ -1,0 +1,178 @@
+{
+  "format_version": 1,
+  "sources": [
+    {"id": "envelope", "kind": "estimate", "date": "2026-12-13", "note": "Space reserved in model.py. Replace with the selected part's datasheet or a measurement"},
+    {"id": "plan", "kind": "estimate", "date": "2026-12-13", "note": "Doodle's plan.json parameters, chosen before any part was selected"}
+  ],
+  "components": [
+    {
+      "id": "drive_motor",
+      "name": "Encoded micro gearmotor",
+      "kind": "purchased",
+      "parts": ["left_motor", "right_motor"],
+      "part_number": null,
+      "revision": null,
+      "status": "proposed",
+      "properties": {
+        "size": {"value": [36, 12, 10], "unit": "mm", "source": "envelope"},
+        "shaft_diameter": {"value": 3, "unit": "mm", "source": "envelope"},
+        "counts_per_rev": {"value": 360, "unit": "count", "source": "plan"},
+        "voltage": null,
+        "no_load_speed": null,
+        "stall_current": null,
+        "stall_torque": null,
+        "mass": null
+      },
+      "mounting": "Two cable ties per motor through the deck's slot pairs, shaft facing out",
+      "pins": [
+        {"id": "M1", "function": "motor terminal"},
+        {"id": "M2", "function": "motor terminal"},
+        {"id": "VCC", "function": "encoder supply"},
+        {"id": "GND", "function": "encoder return"},
+        {"id": "A", "function": "encoder channel A"},
+        {"id": "B", "function": "encoder channel B"}
+      ],
+      "notes": "The size includes the encoder and 10 mm of shaft. Positive counts must roll the robot forward"
+    },
+    {
+      "id": "drive_wheel",
+      "name": "Wheel with rubber tread and retained hub",
+      "kind": "purchased",
+      "parts": ["left_wheel", "right_wheel"],
+      "part_number": null,
+      "revision": null,
+      "status": "proposed",
+      "properties": {
+        "diameter": {"value": 40, "unit": "mm", "source": "plan"},
+        "width": {"value": 8, "unit": "mm", "source": "envelope"},
+        "shaft_diameter": {"value": 3, "unit": "mm", "source": "envelope"}
+      },
+      "mounting": "Pressed or set-screwed onto the motor shaft, 7 mm of engagement"
+    },
+    {
+      "id": "glide",
+      "name": "Trailing glide",
+      "kind": "purchased",
+      "parts": ["skid"],
+      "part_number": null,
+      "revision": null,
+      "status": "proposed",
+      "properties": {
+        "size": {"value": [12, 12, 25], "unit": "mm", "source": "envelope"}
+      },
+      "mounting": "Bonded under the deck, 31 mm behind the axle. The 25 mm installed height includes the adhesive"
+    },
+    {
+      "id": "battery_pack",
+      "name": "Protected battery pack with switch",
+      "kind": "purchased",
+      "parts": ["battery"],
+      "part_number": null,
+      "revision": null,
+      "status": "proposed",
+      "properties": {
+        "size": {"value": [48, 24, 12], "unit": "mm", "source": "envelope"},
+        "voltage": null,
+        "capacity": null,
+        "continuous_current": null,
+        "mass": null
+      },
+      "mounting": "Removable pad on the deck behind the collar",
+      "pins": [
+        {"id": "VOUT", "function": "switched supply"},
+        {"id": "GND", "function": "supply return"}
+      ]
+    },
+    {
+      "id": "controller",
+      "name": "Controller with dual motor driver",
+      "kind": "purchased",
+      "parts": ["controller"],
+      "part_number": null,
+      "revision": null,
+      "status": "proposed",
+      "properties": {
+        "size": {"value": [40, 22, 8], "unit": "mm", "source": "envelope"},
+        "voltage": null,
+        "logic_voltage": null,
+        "continuous_current": null,
+        "mass": null
+      },
+      "mounting": "Removable pad on the deck in front of the collar",
+      "pins": [
+        {"id": "VIN", "function": "supply input"},
+        {"id": "GND", "function": "supply return"},
+        {"id": "M1A", "function": "left motor output"},
+        {"id": "M1B", "function": "left motor output"},
+        {"id": "M2A", "function": "right motor output"},
+        {"id": "M2B", "function": "right motor output"},
+        {"id": "E1A", "function": "left encoder A input"},
+        {"id": "E1B", "function": "left encoder B input"},
+        {"id": "E2A", "function": "right encoder A input"},
+        {"id": "E2B", "function": "right encoder B input"}
+      ],
+      "notes": "A separate driver board is fine if the controller lacks one. Record it as its own component"
+    },
+    {
+      "id": "marker",
+      "name": "Fine felt-tip marker",
+      "kind": "consumable",
+      "parts": ["marker"],
+      "properties": {
+        "diameter": {"value": 10, "unit": "mm", "source": "plan"},
+        "length": {"value": 92, "unit": "mm", "source": "envelope"}
+      },
+      "mounting": "Slides into the 10.5 mm collar, shimmed until the tip just touches paper"
+    },
+    {
+      "id": "deck",
+      "name": "Deck with marker collar",
+      "kind": "printed",
+      "parts": ["deck"]
+    },
+    {
+      "id": "cable_tie",
+      "name": "Cable tie, at most 2.5 mm wide",
+      "kind": "purchased",
+      "quantity": 4,
+      "properties": {
+        "width": {"max": 2.5, "unit": "mm", "source": "envelope"}
+      },
+      "notes": "Two per motor through the 3.5 × 2.5 mm deck slots"
+    },
+    {
+      "id": "mounting_pad",
+      "name": "Removable double-sided mounting pad",
+      "kind": "consumable",
+      "quantity": 2,
+      "notes": "One under the battery pack, one under the controller"
+    },
+    {
+      "id": "glide_adhesive",
+      "name": "Adhesive for the glide",
+      "kind": "consumable"
+    },
+    {
+      "id": "barrel_shim",
+      "name": "Thin removable shim for the marker barrel",
+      "kind": "consumable"
+    },
+    {
+      "id": "hookup_wire",
+      "name": "Stranded hookup wire",
+      "kind": "consumable",
+      "quantity": {"value": 600, "unit": "mm"},
+      "notes": "Motor and encoder leads, kept clear of the wheels"
+    },
+    {
+      "id": "side_cutters",
+      "name": "Flush side cutters for the cable ties",
+      "kind": "tool"
+    },
+    {
+      "id": "calipers",
+      "name": "Calipers to measure the motor, barrel and drawn square",
+      "kind": "tool"
+    }
+  ]
+}

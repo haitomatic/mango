@@ -17,6 +17,8 @@ With 40 mm wheels and 360 counts per wheel revolution, one count moves the tread
 - Print a short test collar first. The 10.5 mm bore leaves 0.25 mm per side on a 10 mm barrel. Tune the bore for the printer and test a thin removable shim. The full collar has a 3.25 mm radial wall. Print the deck flat, collar up, and check that all eight 3.5 × 2.5 mm strap slots are open.
 - Have four 2.5 mm wide cable ties, removable mounting pads, a glide attachment and a thin barrel shim on hand in addition to the modeled parts.
 
+`components.json` lists every part Doodle needs, including the ties, pads, adhesive, shim, wire and tools the model omits. Its sizes are the space the model reserves and its ratings are unknown, so each purchased part is only a proposal. When you choose one, record its part number, revision and datasheet or measured values, then mark it verified with your name and the date. The build fails if a chosen part is larger than its space, a wheel differs from the plan's 40 mm or an encoder differs from its 360 counts per revolution.
+
 ## Assemble and check balance
 
 1. Strap the motors under the deck with shafts facing out. Center each body between its slots. Set the wheels 92 mm apart at the tread centers and check both spin freely. Each inner face should clear the deck by 3 mm.

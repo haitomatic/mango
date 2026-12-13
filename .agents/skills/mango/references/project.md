@@ -1,6 +1,6 @@
 # Project contract
 
-Each project contains four editable files. Put any additional inputs, simulations, drawings or firmware in `extras/`. The runner snapshots these files at each build. Keep secrets, caches, symlinks and unrelated material out of the project. Mango keeps its lock and any retained legacy files in `.mango/`, which is never a design input.
+Each project contains four editable files and, once real parts are chosen, `components.json`. Put any additional inputs, simulations, drawings or firmware in `extras/`. The runner snapshots these files at each build. Keep secrets, caches, symlinks and unrelated material out of the project. Mango keeps its lock and any retained legacy files in `.mango/`, which is never a design input.
 
 | File | Contents |
 | --- | --- |
@@ -8,6 +8,7 @@ Each project contains four editable files. Put any additional inputs, simulation
 | `plan.json` | Requirements, parts, interfaces, feature dependencies and checks |
 | `model.py` | Trusted Python defining `build(params)`, returning a dictionary of placed solids |
 | `guide.md` | Build instructions, calculations, test evidence, open decisions and limitations |
+| `components.json` | Optional. What each part is, the evidence behind its numbers and who verified it |
 
 ## Plan format
 
@@ -89,6 +90,47 @@ Add `motion` to the plan when the robot moves. This two-wheel example assumes pa
 - `obstacles` are things in the robot's way, from the request or its surroundings. Each one has an `id`, a `requirement` and either a `box` with `min` and `max` corners or an upright `cylinder` with `at` [x, y], `radius` and `height`. Both stand on or above Z = 0. `clearance` is the gap in millimetres every part must keep, 0 by default, which still forbids contact. A repair cannot move or remove an obstacle.
 - Mango replays the commands in every build, in an ideal kinematic model with wheels that never slip. It fails the build when the tool leaves the target's tolerance, misses a point of the path in order or ends away from the last one, when a joint passes its limits, or when a part comes within an obstacle's clearance. It checks the exact solids and refines between samples, so a fast move cannot skip a collision. The `motion_*` results name the first failing time, parts and margin. The replay cannot show slip, motor load, friction or balance, so keep a `review` check for the physical test of each motion requirement.
 
+## Component records
+
+`components.json` says what each part actually is. People keep it, never a provider reply. Mango sends it to a provider as read-only data, without reviewers' names. Every build snapshots it, so editing it invalidates the candidate.
+
+```json
+{
+  "format_version": 1,
+  "sources": [
+    {"id": "maker", "kind": "datasheet", "date": "2026-12-13", "url": "https://example.com/gearmotor.pdf", "rights": "Link only"},
+    {"id": "bench", "kind": "measurement", "date": "2026-12-13", "method": "Calipers on the delivered motor, three readings"},
+    {"id": "class", "kind": "estimate", "date": "2026-12-13", "note": "Typical of this motor size"}
+  ],
+  "components": [
+    {
+      "id": "drive_motor", "name": "Encoded gearmotor", "kind": "purchased", "parts": ["left_motor", "right_motor"],
+      "part_number": "GM-12-100", "revision": "B", "status": "verified", "verified": {"by": "A. Reviewer", "date": "2026-12-13"},
+      "properties": {
+        "size": {"value": [34, 12, 10], "unit": "mm", "tolerance": 0.2, "source": "bench"},
+        "voltage": {"min": 3, "max": 6, "unit": "V", "source": "maker"},
+        "stall_current": {"value": 1.6, "unit": "A", "source": "maker"},
+        "counts_per_rev": {"value": 360, "unit": "count", "source": "maker"},
+        "mass": {"value": 10, "unit": "g", "source": "class"}
+      },
+      "mounting": "Two M2 screws into the gearbox face",
+      "pins": [{"id": "M1", "function": "motor terminal"}, {"id": "M2", "function": "motor terminal"}, {"id": "A", "function": "encoder channel A"}]
+    },
+    {"id": "base", "name": "Base plate", "kind": "printed", "parts": ["base"]},
+    {"id": "m2_screw", "name": "M2 × 6 mm screw", "kind": "purchased", "quantity": 4},
+    {"id": "wire", "name": "Hookup wire", "kind": "consumable", "quantity": {"value": 400, "unit": "mm"}},
+    {"id": "hex_driver", "name": "1.5 mm hex driver", "kind": "tool"}
+  ]
+}
+```
+
+- `kind` is `purchased`, `printed`, `consumable` or `tool`. Record what the CAD leaves out too: fasteners, wire, adhesive, shims and tools.
+- `parts` links a record to plan part IDs, and its quantity is the number of parts. Each plan part belongs to at most one record. A printed record links parts with `print_rotation_deg` and the other kinds link parts without. A record outside the CAD gives a whole `quantity`. A consumable may give a length or mass instead, or nothing for "as needed". A tool counts as one.
+- `properties` use these names: `size`, `diameter`, `width`, `length`, `shaft_diameter`, `mass`, `voltage`, `logic_voltage`, `no_load_current`, `rated_current`, `stall_current`, `continuous_current`, `peak_current`, `capacity`, `no_load_speed`, `rated_speed`, `rated_torque`, `stall_torque`, `power`, `counts_per_rev` and `gear_ratio`. Write `null` when nobody has evidence. Otherwise cite a `source` and give a `value`, or a `min`, a `max` or both, with a `unit` and an optional `tolerance`. `size` gives the envelope's three sides in any order. Mango refuses a unit of the wrong kind, such as `mA` for a voltage, and a `min` above its `max`.
+- `sources` are a `datasheet` with its `url` and redistribution `rights`, a `measurement` with its `method`, or an `estimate` with a `note`. Each gives the date it was read, measured or estimated.
+- A purchased record is `proposed` until a person checks the part. Only that person sets `status` to `verified`, with `verified.by`, `verified.date` and a `part_number`. Give the `revision` when the maker has one. `pins` list each connection's `id` and `function`, and `mounting` says how the part is held.
+- Each build compares the records with the plan and the exported solids. Each linked part's solid must be at least as large as the record's envelope, comparing sides in size order. A drive wheel's `diameter` must match `motion.drive.wheel_diameter`, and a motor's `counts_per_rev` its actuators'. A contradiction fails the build. Row `component_<id>` passes only for a settled record: verified if purchased, with every value from a datasheet or a measurement. Otherwise it stays open and lists what is estimated or unknown. Row `components` lists plan parts without a record. Plan checks cannot reuse these IDs.
+
 ## Geometry
 
 ```python
@@ -113,7 +155,7 @@ uv run "$SKILL/scripts/mango.py" status "$PROJECT"
 
 The helper holds `.mango/lock` while it builds or approves. A second writer stops at once with a conflict, and the operating system releases the lock if a process dies. A plan or report from a newer Mango is refused before anything is written.
 
-A build creates a new `runs/NNN/` containing `source/`, `assembly.step`, `preview.html`, `BOM.csv`, `review.md` and `report.json`. A plan with motion commands adds `simulation.json`, `trace.csv` and `trajectory.svg` from the replay. Successful builds also export designated print parts as separate `print/*.stl` files centered on the bed at Z = 0. On failure, inspect the report, terminal diagnostics and any partial artifacts. A build issues a candidate only if the project files still match its snapshot when verification ends. Edit project files only. Changes under `runs/` invalidate the candidate.
+A build creates a new `runs/NNN/` containing `source/` (every project file, including `components.json`), `assembly.step`, `preview.html`, `BOM.csv`, `review.md` and `report.json`. A plan with motion commands adds `simulation.json`, `trace.csv` and `trajectory.svg` from the replay. Successful builds also export designated print parts as separate `print/*.stl` files centered on the bed at Z = 0. On failure, inspect the report, terminal diagnostics and any partial artifacts. A build issues a candidate only if the project files still match its snapshot when verification ends. Edit project files only. Changes under `runs/` invalidate the candidate.
 
 Only after explicit user approval of the reviewed candidate, substitute its ID in this command.
 
