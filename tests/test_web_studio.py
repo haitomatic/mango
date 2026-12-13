@@ -428,6 +428,95 @@ class MotionTests(unittest.TestCase):
                 self.assertFalse(found["available"])
                 self.assertIn(reason, found["reason"])
 
+    def test_the_first_failure_comes_with_its_exact_pose(self):
+        plan = doodle()
+        for command in plan["motion"]["commands"][::2]:
+            command["counts"] = {"left_drive": 172, "right_drive": 172}  # 60 mm strokes overshoot
+        found = self.motion(recorded(plan))
+        failures = [m for m in found["marks"] if m["kind"] == "failure"]
+        self.assertEqual([m["check"] for m in failures], ["motion_path", "motion_corners"])
+        self.assertEqual([m["first"] for m in failures], [True, False])
+        path, corners = failures
+        detail = path["failure"]
+        self.assertEqual(
+            {k: detail[k] for k in ("measure", "parts", "limit", "unit")},
+            {"measure": "path_error", "parts": ["marker"], "limit": 1, "unit": "mm"},
+        )
+        self.assertGreater(detail["observed"], 1)
+        # The pose is recorded at the failing instant, between two samples, with every channel.
+        self.assertEqual(list(detail["sample"]), found["channels"])
+        self.assertEqual(detail["sample"]["time_s"], path["at_s"])
+        self.assertNotIn(path["at_s"], found["trace"]["time_s"])
+        self.assertEqual(detail["sample"]["path_error_mm"], detail["observed"])
+        self.assertEqual((corners["failure"]["measure"], corners["failure"]["corner"]), ("corner_error", 3))
+        # Placement reproduces the recorded tool at the exact poses as well as at every sample.
+        self.assertEqual(found["placement"]["status"], "checked")
+
+        limited = flag()
+        limited["motion"]["commands"][0]["counts"]["servo"] = 120
+        found = self.motion(recorded(limited))
+        (mark,) = [m for m in found["marks"] if m["kind"] == "failure"]
+        self.assertEqual((mark["check"], mark["first"]), ("motion_limits", True))
+        self.assertEqual(
+            {k: mark["failure"][k] for k in ("measure", "joint", "parts", "limit", "unit")},
+            {"measure": "joint_angle", "joint": "hinge", "parts": ["flag"], "limit": 95, "unit": "deg"},
+        )
+        self.assertAlmostEqual(mark["failure"]["sample"]["hinge_deg"], 95)
+
+    def test_obstacles_are_served_for_drawing(self):
+        plan = doodle()
+        plan["format_version"] = 3
+        plan["motion"]["obstacles"] = [
+            {"id": "block", "requirement": "R4", "box": {"min": [-10, 70, 0], "max": [10, 80, 30]}},
+            {"id": "post", "requirement": "R4", "clearance": 3, "cylinder": {"at": [60, 50], "radius": 5, "height": 40}},
+        ]
+        found = self.motion(recorded(plan))
+        self.assertEqual(found["obstacles"], [
+            {"id": "block", "requirement": "R4", "clearance_mm": 0, "box": {"min": [-10, 70, 0], "max": [10, 80, 30]}},
+            {"id": "post", "requirement": "R4", "clearance_mm": 3, "cylinder": {"at": [60, 50], "radius": 5, "height": 40}},
+        ])
+        self.assertEqual(self.motion(recorded(doodle()))["obstacles"], [])
+
+    def test_failure_records_are_checked_like_the_trace(self):
+        plan = doodle()
+        for command in plan["motion"]["commands"][::2]:
+            command["counts"] = {"left_drive": 172, "right_drive": 172}
+
+        def edit(change):
+            files = recorded(plan)
+            record = json.loads(files["simulation.json"])
+            change(record["metrics"]["motion_path"])
+            files["simulation.json"] = json.dumps(record).encode()
+            return files
+
+        # A record from before failures were described marks the time and says nothing more.
+        found = self.motion(edit(lambda m: m.pop("failure")))
+        mark = next(m for m in found["marks"] if m["kind"] == "failure")
+        self.assertEqual((mark["check"], mark["first"], mark["failure"]), ("motion_path", True, None))
+        # A recorded pose the placement rule cannot reproduce offers paths only.
+        def nudge(metrics, name, by):
+            metrics["failure"]["sample"][name] += by
+
+        found = self.motion(edit(lambda m: nudge(m, "tool_x_mm", 0.5)))
+        self.assertEqual(found["placement"]["status"], "mismatch")
+
+        unsupported = "unsupported failure for motion_path"
+        cases = {
+            "another check's measure": (lambda m: m["failure"].update(measure="gap"), unsupported),
+            "another unit": (lambda m: m["failure"].update(unit="deg"), unsupported),
+            "an unknown part": (lambda m: m["failure"].update(parts=["ghost"]), unsupported),
+            "no parts": (lambda m: m["failure"].update(parts=[]), unsupported),
+            "a value that is not a number": (lambda m: m["failure"].update(observed="1.2"), unsupported),
+            "a missing channel": (lambda m: m["failure"]["sample"].pop("left_axle_deg"), unsupported),
+            "a pose at another time": (lambda m: nudge(m, "time_s", 0.01), unsupported),
+            "a failure after the end": (lambda m: m.update(failed_at_s=99), "failing outside the replay"),
+        }
+        for name, (change, reason) in cases.items():
+            with self.subTest(name):
+                found = self.motion(edit(change))
+                self.assertFalse(found["available"])
+                self.assertIn(reason, found["reason"])
+
     def test_changed_oversized_or_absent_evidence(self):
         files = recorded(doodle())
         project, get = self.serve(files)

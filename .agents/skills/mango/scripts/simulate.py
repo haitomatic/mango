@@ -276,7 +276,7 @@ def check_path(replay, tool, target):
     """The tool stays within tolerance of the target path the whole time."""
     tol, path = target["tolerance"], target["path"]
     reach = replay.reach(tool["part"], tool["at"], 0.0)
-    worst, when, first = -1.0, 0.0, None
+    worst, when, first, observed = -1.0, 0.0, None, None
 
     def value(segment, t):
         return path_distance(replay.place(tool["part"], segment, t)(tool["at"])[:2], path)
@@ -288,8 +288,10 @@ def check_path(replay, tool, target):
         if v > worst:
             worst, when = v, t
         if first is None and v > tol:
-            first = t
-    metrics = {"worst_mm": worst, "worst_s": when, "tolerance_mm": tol, "failed_at_s": first}
+            first, observed = t, v
+    metrics = {"worst_mm": worst, "worst_s": when, "tolerance_mm": tol, "failed_at_s": first, "failure": None}
+    if first is not None:
+        metrics["failure"] = failure(replay, first, [tool["part"]], observed, tol, "mm", "path_error")
     where = tool_at(replay, tool, when)
     if first is None:
         detail = (
@@ -303,6 +305,20 @@ def check_path(replay, tool, target):
             f"at {coords(where)}, {worst - tol:.3f} mm outside."
         )
     return first is None, worst, detail, metrics
+
+
+def failure(replay, t, parts, observed, limit, unit, measure, **subject):
+    """The first failing instant of one check: what it measured against which limit, the parts it
+    concerns and the exact pose then, as one trace row. It can fall between two trace samples."""
+    return {
+        "measure": measure,
+        **subject,
+        "parts": parts,
+        "observed": observed,
+        "limit": limit,
+        "unit": unit,
+        "sample": dict(zip(columns(replay), row(replay, replay.at(t), t))),
+    }
 
 
 def tool_at(replay, tool, t):
@@ -360,7 +376,15 @@ def check_corners(replay, tool, target):
         "end": list(end),
         "tolerance_mm": tol,
         "failed_at_s": failed,
+        "failure": None,
     }
+    if missed is not None:
+        c = corners[missed]
+        metrics["failure"] = failure(
+            replay, c["at_s"], [tool["part"]], c["error_mm"], tol, "mm", "corner_error", corner=missed + 1
+        )
+    elif not passed:
+        metrics["failure"] = failure(replay, replay.end, [tool["part"]], closure, tol, "mm", "closure")
     return passed, max(worst["error_mm"], closure), detail, metrics
 
 
@@ -403,7 +427,13 @@ def check_limits(replay):
         )
     else:
         detail = "Joints stay within their limits: " + ", ".join(parts) + "."
-    metrics = {"joints": results, "failed_at_s": min(failures)[0] if failures else None}
+    metrics = {"joints": results, "failed_at_s": min(failures)[0] if failures else None, "failure": None}
+    if failures:
+        when, key = min(failures)
+        angle = math.degrees(replay.angles(replay.at(when), when)[key])  # On the limit it just reached
+        bound = results[key]["first_outside"][1]
+        child = [joints[key]["child"]]
+        metrics["failure"] = failure(replay, when, child, angle, bound, "deg", "joint_angle", joint=key)
     return not failures, min(margins), detail, metrics
 
 
@@ -440,6 +470,7 @@ class Gap:
             total += self.speeds[id(segment)] * (segment.end - segment.start)
         self.known = None  # Travel and gap at the last exact measurement
         self.first = None  # When the gap first fell below the clearance
+        self.first_mm = None  # The gap then, measured exactly
         self.measured = 0
 
     def speed(self, segment):
@@ -501,16 +532,18 @@ def check_clearance(replay, parts, key, obstacle):
                 best.update(mm=v, at_s=t, part=gap.name)
             if gap.first is None and v < need and t < earliest:
                 gap.first = earliest = t
+                gap.first_mm = v
             if settled(t):
                 break
-    contacts = [(g.first, g.name) for g in gaps if g.first is not None]
+    contacts = [(g.first, g.name, g.first_mm) for g in gaps if g.first is not None]
     clearance = obstacle["clearance"]
-    metrics = {**best, "clearance_mm": clearance, "first_contact": None, "failed_at_s": None}
+    metrics = {**best, "clearance_mm": clearance, "first_contact": None, "failed_at_s": None, "failure": None}
     closest = f"{best['mm']:.3f} mm, by {best['part']} at {best['at_s']:.3f} s"
     if contacts:
-        when, name = min(contacts)
+        when, name, gap_mm = min(contacts)
         metrics["first_contact"] = {"at_s": when, "part": name}
         metrics["failed_at_s"] = when
+        metrics["failure"] = failure(replay, when, [name], gap_mm, clearance, "mm", "gap", obstacle=key)
         if clearance:
             detail = (
                 f"{name} comes within {clearance:g} mm of obstacle {key} at {when:.3f} s. Closest "
@@ -658,29 +691,37 @@ def number(value):
     return "0.000000" if text == "-0.000000" else text
 
 
-def trace(replay):
-    spec = replay.spec
-    tool, target = spec["tool"], spec["target"]
-    header = ["time_s", "x_mm", "y_mm", "heading_deg"]
+def columns(replay):
+    """The trace header: time, drive centre and heading, then the tool and each revolute joint."""
+    tool, target = replay.spec["tool"], replay.spec["target"]
+    names = ["time_s", "x_mm", "y_mm", "heading_deg"]
     if tool:
-        header += ["tool_x_mm", "tool_y_mm"]
-    if target:
-        header.append("path_error_mm")
-    header += [f"{key}_deg" for key in replay.revolute]
+        names += ["tool_x_mm", "tool_y_mm"]
+        if target:
+            names.append("path_error_mm")
+    return names + [f"{key}_deg" for key in replay.revolute]
+
+
+def row(replay, segment, t):
+    """The values of every trace column at t, which lies in segment."""
+    tool, target = replay.spec["tool"], replay.spec["target"]
+    x, y, yaw = replay.pose(segment, t)
+    values = [t, x, y, math.degrees(replay.heading + yaw)]
+    if tool:
+        point = replay.place(tool["part"], segment, t)(tool["at"])[:2]
+        values += list(point)
+        if target:
+            values.append(path_distance(point, target["path"]))
+    angles = replay.angles(segment, t)
+    return values + [math.degrees(angles[key]) for key in replay.revolute]
+
+
+def trace(replay):
     out = io.StringIO()
     writer = csv.writer(out, lineterminator="\n")
-    writer.writerow(header)
+    writer.writerow(columns(replay))
     for t, segment in trace_times(replay):
-        x, y, yaw = replay.pose(segment, t)
-        row = [t, x, y, math.degrees(replay.heading + yaw)]
-        if tool:
-            point = replay.place(tool["part"], segment, t)(tool["at"])[:2]
-            row += list(point)
-            if target:
-                row.append(path_distance(point, target["path"]))
-        angles = replay.angles(segment, t)
-        row += [math.degrees(angles[key]) for key in replay.revolute]
-        writer.writerow([number(v) for v in row])
+        writer.writerow([number(v) for v in row(replay, segment, t)])
     return out.getvalue()
 
 

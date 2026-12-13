@@ -6,6 +6,8 @@ answer. It never hides a failure, never infers a pass from a missing file and ne
 action the workflow would refuse.
 """
 
+import math
+
 FORMAT = 1
 
 # Labels shown beside a value. A green status or an approval never stands in for these.
@@ -118,10 +120,31 @@ def classify(row, spec=None):
     return "unknown", []
 
 
+def replayed(key, studies):
+    """What the run's motion record says about one check, or an empty dict."""
+    metrics = (studies.get("simulation") or {}).get("metrics")
+    data = metrics.get(key) if isinstance(metrics, dict) else None
+    return data if isinstance(data, dict) else {}
+
+
+def first_failed(row, studies):
+    """When a failed motion check first failed, in seconds into the replay, or None if untimed."""
+    key = str(row.get("id", ""))
+    if row.get("status") != "fail" or not key.startswith(SIMULATED):
+        return None
+    at = replayed(key, studies).get("failed_at_s")
+    finite = isinstance(at, (int, float)) and not isinstance(at, bool) and math.isfinite(at)
+    return at if finite and at >= 0 else None
+
+
 def parts_of(row, spec, studies):
-    """Name the parts a check is about, from the plan, the records or the balance study."""
+    """Name the parts a check is about, from the plan, the records, the balance study or the parts
+    a motion check recorded at its first failure."""
     key = str(row.get("id", ""))
     found = [spec.get(k) for k in ("part", "a", "b")] if spec else []
+    if key.startswith(SIMULATED) and row.get("status") == "fail":
+        failure = replayed(key, studies).get("failure")
+        found.extend((failure.get("parts") if isinstance(failure, dict) else None) or [])
     if key.startswith("component_"):
         for record in (studies.get("components") or {}).get("components", []):
             if key == "component_" + str(record.get("id")):
@@ -159,6 +182,7 @@ def evidence_rows(checks, plan=None, studies=None):
                 "sources": [*sources, "report.json"],
                 "topic": topic(key, spec),
                 "parts": parts_of(row, spec, studies),
+                "at_s": first_failed(row, studies),
             }
         )
     return rows
@@ -228,6 +252,8 @@ def findings(rows, plan=None, studies=None):
                 "topic": lead["topic"],
                 "checks": [m["id"] for m in members],
                 "parts": list(dict.fromkeys(p for m in members for p in m["parts"])),
+                # The earliest timed failure in the group, where a replay can open
+                "at_s": min((m["at_s"] for m in members if m["at_s"] is not None), default=None),
                 "evidence": lead["evidence"],
                 "sources": lead["sources"],
                 "action": "Review " + lead["topic"] if consequential and lead["topic"] != "checks" else "Review",
@@ -255,7 +281,7 @@ def facts(rows, plan=None, limit=3):
         chosen.append((rank, row))
     chosen.sort(key=lambda item: item[0])
     keys = ("id", "status", "requirement", "requirement_text", "value", "unit", "shown", "evidence",
-            "sources", "detail", "topic", "parts")
+            "sources", "detail", "topic", "parts", "at_s")
     return [{k: row[k] for k in keys} for _, row in chosen[:limit]]
 
 
@@ -341,7 +367,9 @@ def decide(snapshot, plan=None, studies=None, surface=TERMINAL):
     snapshot is that failed run itself, with geometry false when it stopped before any, and
     reviewable naming the newest run that can be reviewed instead.
     plan: the run's plan, for requirements and declared checks. studies: optional balance,
-    costs, energy and components data from the same run. surface: the actions it can show.
+    costs, energy, components and simulation data from the same run. A failed motion check takes
+    its first failing time and the parts it concerns from the simulation record.
+    surface: the actions it can show.
     """
     studies = studies or {}
     state = state_of(snapshot)

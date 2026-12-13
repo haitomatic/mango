@@ -9,6 +9,10 @@ Placement uses the simulator's own rule: a part moves with the body, then with e
 it and the base. When the plan has a tool, placement must reproduce the recorded tool position at
 every sample, or the result offers paths only. Without a tool the trace offers nothing to check it
 against, and the result says so.
+
+A failing check marks its first failing instant. Builds since W3.2 also record what failed there:
+the parts, the value against its limit and the exact pose as one more trace row, which can fall
+between two samples. Older records mark the time only, and a viewer must say its pose is sampled.
 """
 
 import csv
@@ -25,6 +29,14 @@ MAX_SAMPLES = 200_000
 DIGITS = 6  # simulate.number() writes six decimals
 AGREE_MM = 2e-5  # Reconstruction against the recorded tool. Rounding alone stays below 1e-5.
 INPUTS = ("source/plan.json", "assembly.step")
+# What each check's first failure measures, in which unit
+MEASURES = {
+    "path_error": ("motion_path", "mm"),
+    "corner_error": ("motion_corners", "mm"),
+    "closure": ("motion_corners", "mm"),
+    "joint_angle": ("motion_limits", "deg"),
+    "gap": ("motion_clear_", "mm"),
+}
 
 
 class Unavailable(ValueError):
@@ -34,6 +46,10 @@ class Unavailable(ValueError):
 def require(condition, reason):
     if not condition:
         raise Unavailable(reason)
+
+
+def finite(value):
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
 
 
 def columns(spec):
@@ -112,48 +128,114 @@ def apply(transform, p):
     return tuple(sum(r[3 * i + j] * p[j] for j in range(3)) + t[i] for i in range(3))
 
 
-def place(trace, index, chain, point):
-    """Where point on a part is at one sample, in the assembly frame of the zero pose."""
+def place(trace, value, chain, point):
+    """Where point on a part is when the channels read value(name), in the zero pose's assembly frame."""
     for link in reversed(chain):  # The joint nearest the part turns it first
-        angle = math.radians(trace[link["joint"] + "_deg"][index])
+        angle = math.radians(value(link["joint"] + "_deg"))
         point = apply(turn(link["axis"], angle, link["origin"]), point)
-    yaw = math.radians(trace["heading_deg"][index] - trace["heading_deg"][0])
+    yaw = math.radians(value("heading_deg") - trace["heading_deg"][0])
     start = (trace["x_mm"][0], trace["y_mm"][0], 0.0)  # The drive centre at t = 0
     body = turn((0.0, 0.0, 1.0), yaw, start)
     moved = apply(body, point)
     return (
-        moved[0] + trace["x_mm"][index] - start[0],
-        moved[1] + trace["y_mm"][index] - start[1],
+        moved[0] + value("x_mm") - start[0],
+        moved[1] + value("y_mm") - start[1],
         moved[2],
     )
 
 
-def agreement(trace, spec, found):
-    """The largest distance between the reconstructed and the recorded tool position, in mm."""
+def agreement(trace, spec, found, extra=()):
+    """The largest distance between the reconstructed and the recorded tool position, in mm, over
+    every sample and any extra recorded rows."""
     tool = spec["tool"]
     chain = found.get(tool["part"], [])
+    rows = [lambda name, i=i: trace[name][i] for i in range(len(trace["time_s"]))]
     worst = 0.0
-    for i in range(len(trace["time_s"])):
-        x, y, _ = place(trace, i, chain, tool["at"])
-        worst = max(worst, math.hypot(x - trace["tool_x_mm"][i], y - trace["tool_y_mm"][i]))
+    for value in rows + [row.__getitem__ for row in extra]:
+        x, y, _ = place(trace, value, chain, tool["at"])
+        worst = max(worst, math.hypot(x - value("tool_x_mm"), y - value("tool_y_mm")))
     return worst
 
 
-def marks(record, spec):
-    """Labelled instants: target corners when the record has them, and each timed failure."""
+def failure(key, data, at, spec, names, parts):
+    """One check's recorded first failure, checked as strictly as the trace. None for older records."""
+    if data is None:
+        return None
+    unsupported = f"simulation.json records an unsupported failure for {key}"
+    require(isinstance(data, dict), unsupported)
+    measure = data.get("measure")
+    check, unit = MEASURES.get(measure, (None, None)) if isinstance(measure, str) else (None, None)
+    require(check is not None and key.startswith(check) and data.get("unit") == unit, unsupported)
+    require(finite(data.get("observed")) and finite(data.get("limit")), unsupported)
+    found = data.get("parts")
+    require(isinstance(found, list) and found and all(isinstance(p, str) and p in parts for p in found), unsupported)
+    subject = {}
+    if data["measure"] == "corner_error":
+        corner = data.get("corner")
+        count = len(spec["target"]["path"]) if spec["target"] else 0
+        require(isinstance(corner, int) and not isinstance(corner, bool) and 1 <= corner <= count, unsupported)
+        subject["corner"] = corner
+    elif data["measure"] == "joint_angle":
+        joint = data.get("joint")
+        require(isinstance(joint, str) and joint in spec["joints"] and f"{joint}_deg" in names, unsupported)
+        subject["joint"] = joint
+    elif data["measure"] == "gap":
+        obstacle = data.get("obstacle")
+        require(isinstance(obstacle, str) and key == f"motion_clear_{obstacle}", unsupported)
+        require(obstacle in spec["obstacles"], unsupported)
+        subject["obstacle"] = obstacle
+    sample = data.get("sample")
+    require(isinstance(sample, dict) and sorted(sample) == sorted(names), unsupported)
+    require(all(finite(sample[name]) for name in names), unsupported)
+    require(abs(sample["time_s"] - at) <= 10 ** -DIGITS, unsupported)
+    return {
+        "measure": data["measure"],
+        **subject,
+        "parts": found,
+        "observed": data["observed"],
+        "limit": data["limit"],
+        "unit": unit,
+        "sample": {name: sample[name] for name in names},
+    }
+
+
+def marks(record, spec, names, parts, duration):
+    """Labelled instants: target corners when the record has them, and each timed failure. The
+    earliest failure, ties broken by check ID as the simulator does, is marked first."""
     metrics = record.get("metrics") or {}
     found = []
     corners = (metrics.get("motion_corners") or {}).get("corners") or []
     for index, corner in enumerate(corners, 1):
         at = corner.get("at_s") if isinstance(corner, dict) else None
-        if isinstance(at, (int, float)) and math.isfinite(at):
+        if finite(at):
             label = f"Corner {index}" + ("" if corner.get("reached") else " (missed)")
             found.append({"at_s": at, "label": label, "kind": "corner"})
+    failures = []
     for key, data in metrics.items():
         at = data.get("failed_at_s") if isinstance(data, dict) else None
-        if isinstance(at, (int, float)) and math.isfinite(at):
-            found.append({"at_s": at, "label": f"{key} fails", "kind": "failure", "check": key})
-    return sorted(found, key=lambda m: (m["at_s"], m["kind"] != "failure"))
+        if finite(at):
+            require(0 <= at <= duration + 10**-DIGITS, f"simulation.json records {key} failing outside the replay")
+            detail = failure(key, data.get("failure"), at, spec, names, parts)
+            failures.append({"at_s": at, "label": f"{key} fails", "kind": "failure", "check": key,
+                             "first": False, "failure": detail})
+    if failures:
+        min(failures, key=lambda m: (m["at_s"], m["check"]))["first"] = True
+    return sorted(found + failures, key=lambda m: (m["at_s"], m["kind"] != "failure"))
+
+
+def obstacles(spec):
+    """Each obstacle's shape in the assembly frame, for drawing. The checks judged the exact solids."""
+    found = []
+    for key, obstacle in spec["obstacles"].items():
+        shape = {"id": key, "requirement": obstacle["requirement"], "clearance_mm": obstacle["clearance"]}
+        if "box" in obstacle:
+            low, high = obstacle["box"]
+            shape["box"] = {"min": list(low), "max": list(high)}
+        else:
+            (x, y), radius, height = obstacle["cylinder"]
+            shape["cylinder"] = {"at": [x, y], "radius": radius, "height": height}
+        found.append(shape)
+    return found
 
 
 def recorded(record, trace_data, plan, hashes):
@@ -182,10 +264,13 @@ def recorded(record, trace_data, plan, hashes):
         isinstance(duration, (int, float)) and abs(trace["time_s"][-1] - duration) <= 10 ** -DIGITS,
         "trace.csv does not end at the recorded duration",
     )
-    found = chains(spec, [part["id"] for part in plan["parts"]])
+    parts = [part["id"] for part in plan["parts"]]
+    found = chains(spec, parts)
+    moments = marks(record, spec, names, parts, duration)
+    exact = [m["failure"]["sample"] for m in moments if m["kind"] == "failure" and m["failure"]]
     placement = {"status": "unchecked", "worst_mm": None}
     if spec["tool"]:
-        worst = agreement(trace, spec, found)
+        worst = agreement(trace, spec, found, exact)
         # A mismatch means this module and the simulator disagree. Show paths only, never a guess.
         placement = {"status": "checked" if worst <= AGREE_MM else "mismatch", "worst_mm": round(worst, 9)}
     target = spec["target"]
@@ -206,7 +291,8 @@ def recorded(record, trace_data, plan, hashes):
             "path": [list(p) for p in target["path"]],
         } if target else None,
         "chains": found,
+        "obstacles": obstacles(spec),
         "placement": placement,
-        "marks": marks(record, spec),
+        "marks": moments,
         "assumptions": list(record.get("assumptions") or []),
     }
