@@ -125,6 +125,8 @@ class Design(WorkflowAdapter):
             if state.get("phase") in {"design", "build"}:
                 if state.get("inputs") != workflow.digests(project):
                     raise Conflict("Project changed since the request was saved")
+        elif command.operation == "undo":
+            raise Conflict("Undo applies to catalog part changes")
 
     def prepare(self, project, command):
         previous = workflow.session(project)

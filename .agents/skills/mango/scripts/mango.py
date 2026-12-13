@@ -29,6 +29,7 @@ SOURCES = ("intent.txt", "plan.json", "model.py", "guide.md")
 OPTIONAL = ("components.json",)  # Kept by people. Every build snapshots it when present.
 ATTEMPT = "attempt.json"  # A failed run's record, in place of manifest.json
 ATTEMPT_FORMAT = 1
+STAGING = ".staging"  # Under runs/. A run is built here and appears under runs/ only when recorded.
 
 
 def say(label, detail):
@@ -109,6 +110,25 @@ def latest(project):
     if not runs.exists():
         return 0
     return max((int(p.name) for p in runs.iterdir() if p.name.isdecimal()), default=0)
+
+
+def publish(run, final):
+    """Move a staged run into place with one rename, after checking every file against its record.
+
+    A run without a record (one holding links) is still published, so its report stays readable.
+    """
+    record = next((run / name for name in ("manifest.json", ATTEMPT) if (run / name).is_file()), None)
+    if record is not None:
+        listing = load(record)
+        expected = listing if record.name == "manifest.json" else listing["files"]
+        require(
+            expected == manifest(run, (p for p in files(run) if p != record)),
+            f"Run {final.name} changed before it was published",
+        )
+    require(not final.exists() and not final.is_symlink(), f"Run {final.name} already exists")
+    run.rename(final)
+    with suppress(OSError):
+        run.parent.rmdir()
 
 
 def write_csv(path, rows):
@@ -277,10 +297,15 @@ def refuse_newer(project):
 def build(project):
     project = project.resolve()
     refuse_newer(project)
-    run = project / "runs" / f"{latest(project) + 1:03d}"
+    final = project / "runs" / f"{latest(project) + 1:03d}"
+    staging = final.parent / STAGING
+    require(not staging.is_symlink(), "Use a local runs folder")
+    if staging.exists():
+        shutil.rmtree(staging)  # Left by a build that was killed before it recorded anything
+    run = staging / final.name
     source = run / "source"
     run.mkdir(parents=True)
-    say("MANGO", f"{project.name}  /  run {run.name}")
+    say("MANGO", f"{project.name}  /  run {final.name}")
     try:
         for path in inputs(project):
             target = source / path.relative_to(project)
@@ -424,16 +449,19 @@ def build(project):
         dump(run / "report.json", failure)
         with suppress(OSError, ValueError):  # A run holding links stays unrecorded. Keep the error.
             record_attempt(run)
+        with suppress(OSError, ValueError):  # Otherwise the next build clears it. Keep the error.
+            publish(run, final)
         raise
-    say("Review", run / "review.md")
-    say("3D view", run / "preview.html")
+    publish(run, final)
+    say("Review", final / "review.md")
+    say("3D view", final / "preview.html")
     if report.get("error"):
         say("Stopped", report["error"])
         return 1
     if failed:
         say("Repair", "Fix the failed checks in the project and build again.")
         return 1
-    say("Candidate", token(run))
+    say("Candidate", token(final))
     return 0
 
 

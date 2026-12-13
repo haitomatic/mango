@@ -232,6 +232,9 @@ function result() {
     fix.dataset.action = "correct";
     row.prepend(fix);
   }
+  // A failed part change can be undone: the rebuild returns to the part it replaced.
+  if (lastChange?.undo && lastChange.status === "failed" && lastChange.run === d.run && !trialActive)
+    button("Undo change", row, undoChange).title = `Rebuild with Pololu ${lastChange.from} again`;
   const answered = simple ? composer?.answered(run) : null;
   if (answered) confirmFix(answered);
   get("revision").textContent = simple && runs.length === 1 && d.state === "ready" ? "" : d.revision;
@@ -1339,6 +1342,24 @@ function disconnected() {
 let motors = [];
 let drivers = [];
 let priorDrive = null;
+/** @type {{job:string,part:string,from:string,to:string,run:string|null,status:string,undo:string|null}|null} */
+let lastChange = null;
+async function refreshChange() {
+  lastChange = (await read("jobs/session").catch(() => null))?.change ?? null;
+}
+
+function undoChange() {
+  const change = lastChange;
+  if (!change?.undo || trialActive) return;
+  priorDrive = null;
+  if (inspecting) leave();
+  else close();
+  trialActive = true;
+  get("result").hidden = true;
+  message.hidden = false;
+  card("Undoing the change…");
+  submitJob("jobs", crypto.randomUUID(), { undo: change.job, base: change.undo });
+}
 function canChangeMotors() {
   return !trialActive && simpleReview() && info.drive && motors.some(m => m.number === info.drive.number);
 }
@@ -1410,7 +1431,7 @@ async function watch(job) {
       delete document.body.dataset.trial;
       const before = priorDrive;
       priorDrive = null;
-      switchRun(update.run).then(() => {
+      refreshChange().then(() => switchRun(update.run)).then(() => {
         if (!before || !info || run !== update.run || !canChangeMotors()) return;
         const from = get("actions").querySelector("button");
         if (canChangeDriver() && before.drive.driver !== info.drive.driver)
@@ -1431,11 +1452,18 @@ async function watch(job) {
       stream?.close();
       card("Doodle couldn’t finish");
       // A rebuild that fails is kept as a failed run. Open it to show which check failed.
-      read("attempts").then(([failed]) => {
-        if (!failed || Number(failed.id) <= Number(run ?? 0)) return;
+      Promise.all([read("attempts"), refreshChange()]).then(([[failed]]) => {
+        const change = lastChange?.job === job && lastChange.status === "failed" ? lastChange : null;
+        const id = change ? change.run : failed && Number(failed.id) > Number(run ?? 0) ? failed.id : null;
+        if (change) trialActive = false;  // The change is over. Another change or an undo may start.
+        if (!id) {
+          if (change?.undo) card("Doodle couldn’t finish", "Undo change", undoChange);
+          else if (change) card("Doodle couldn’t finish", "Back to the robot", () => switchRun(run));
+          return;
+        }
         get("intro").hidden = true;
         delete document.body.dataset.trial;  // Show the failed run with its name and number, not the intro
-        return switchRun(failed.id);
+        return switchRun(id);
       }).catch(() => {});
     } else if (update.state === "stopping") {
       card("Stopping Doodle…");
@@ -1476,6 +1504,7 @@ async function connect() {
     token = session.token;
     motors = session.motors ?? [];
     drivers = session.drivers ?? [];
+    lastChange = session.change ?? null;
     if (session.job) return watch(session.job);
     preview();
     card(motors.length ? "Doodle with drive motors" : "Meet Doodle",

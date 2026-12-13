@@ -159,13 +159,46 @@ class ReviewTests(unittest.TestCase):
             for path, expected in json.loads(z.read("manifest.json")).items():
                 self.assertEqual(mango.digest(z.read(path)), expected)
 
+    def test_runs_appear_only_when_recorded(self):
+        runs = self.project / "runs"
+        seen = []
+        original = mango.run_model
+
+        def watched(source, step):
+            seen.append(sorted(p.name for p in runs.iterdir()))
+            return original(source, step)
+
+        def killed(source, step):
+            raise KeyboardInterrupt  # As a process that is killed: nothing handles it
+
+        with patch.object(mango, "run_model", killed), self.assertRaises(KeyboardInterrupt):
+            mango.build(self.project)
+        self.assertEqual(sorted(p.name for p in runs.iterdir()), [".staging", "001"])
+        self.assertEqual(runner.history(self.project)[0]["run"], "001")
+        with patch.object(mango, "run_model", watched):
+            self.assertEqual(mango.build(self.project), 0)
+        # The killed build's leftovers are cleared, and the next run takes the next number.
+        self.assertEqual(seen, [[".staging", "001"]])
+        self.assertEqual(sorted(p.name for p in runs.iterdir()), ["001", "002"])
+        self.assertTrue(mango.inspect_candidate(self.project).name == "002")
+
+    def test_publish_refuses_a_run_that_changed(self):
+        staging = self.project / "runs" / mango.STAGING
+        shutil.copytree(self.run, staging / "002")
+        (staging / "002/review.md").write_text("changed", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "changed before it was published"):
+            mango.publish(staging / "002", self.project / "runs/002")
+        self.assertFalse((self.project / "runs/002").exists())
+        with self.assertRaisesRegex(ValueError, "already exists"):
+            mango.publish(self.run, self.project / "runs/001")
+
     def test_inputs_changed_during_build_issue_no_candidate(self):
         model = self.project / "model.py"
         model.write_text(
             model.read_text()
             + "\n_build = build\n\n\ndef build(params):\n"
             + "    from pathlib import Path\n"
-            + "    guide = Path.cwd().parents[2] / 'guide.md'  # The project, not the snapshot\n"
+            + "    guide = Path.cwd().parents[3] / 'guide.md'  # The project, not the staged snapshot\n"
             + "    guide.write_text(guide.read_text() + 'Edited during the build.\\n')\n"
             + "    return _build(params)\n"
         )

@@ -83,7 +83,9 @@ class MotorChangeTests(unittest.TestCase):
         self.project = workflow.demo(root / "drive", cad_dir=root, power=True)
         workflow.write_session(self.project, {**workflow.session(self.project), "phase": "done"})
         self.adapter = Doodle()
-        self.command = Command("project", "first", "revise", "5135", "base")
+        from test_interfaces import record_base
+
+        self.command = Command("project", "first", "revise", "5135", record_base(self.project))
 
     def read(self, name):
         return json.loads((self.project / name).read_text(encoding="utf-8"))
@@ -96,9 +98,7 @@ class MotorChangeTests(unittest.TestCase):
         before = self.read("plan.json")
         with self.assertRaisesRegex(ValueError, "does not fit slot driver"):
             reference_drive.placement({**catalog(board="2135")["driver"], "step_mm": [13, 18, 3]})
-        from test_interfaces import record_base
-
-        command = replace(self.command, part="driver", prompt="2135", base=record_base(self.project))
+        command = replace(self.command, part="driver", prompt="2135")
         cache = self.project.parent / "boards" / "driver-2135.step"
         cache.parent.mkdir()
         cache.write_bytes(b"incorrect revision")
