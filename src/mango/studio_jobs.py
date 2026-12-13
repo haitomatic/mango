@@ -1,4 +1,4 @@
-"""Opt-in transport for one managed Doodle workspace, independent of review sessions."""
+"""Opt-in transport for one managed workspace, independent of review sessions."""
 
 import asyncio
 import json
@@ -20,7 +20,8 @@ LIMIT = 1024
 class Transport:
     """HTTP worker threads dispatch to the one loop that owns SQLite and the tasks."""
 
-    def __init__(self, loop, workspace):
+    def __init__(self, loop, workspace, design):
+        self.design = design
         self.loop = loop
         self.workspace = workspace
         self.project = workspace / "project"
@@ -39,7 +40,7 @@ class Transport:
         return asyncio.run_coroutine_threadsafe(dispatch(), self.loop).result(timeout=10)
 
     def start(self):
-        self.jobs = Jobs(self.workspace.name, self.project, self.workspace / "jobs.db", Doodle())
+        self.jobs = Jobs(self.workspace.name, self.project, self.workspace / "jobs.db", self.design or Doodle())
         self.jobs.recover()
 
     async def shutdown(self):
@@ -51,7 +52,16 @@ class Transport:
 
     def read(self, route):
         if route == "jobs/session":
-            return {"token": self.token, "job": self.jobs.latest_job()}
+            session = {"token": self.token, "job": self.jobs.latest_job()}
+            if self.design:
+                state = workflow.session(self.project)
+                session["turns"] = state.get("turns", [])
+                session["replies"] = state.get("replies", {})
+                try:
+                    session["provider"] = workflow.provider_name(self.design.provider or state.get("provider"))
+                except RuntimeError:
+                    session["provider"] = None
+            return session
         match = re.fullmatch(f"jobs/({ID})", route)
         if not match:
             raise KeyError
@@ -62,14 +72,39 @@ class Transport:
         if not match:
             raise KeyError
         target, operation = match.groups()
-        if not isinstance(body, dict) or set(body) != {"request"}:
+        fields = {"request"}
+        prompt, base = "", ""
+        if not isinstance(body, dict):
+            raise ValueError
+        if self.design and not operation:
+            fields.add("prompt")
+            prompt = body.get("prompt")
+            if (not isinstance(prompt, str) or not prompt.strip() or len(prompt) > 3000
+                    or "\0" in prompt):
+                raise ValueError
+            prompt.encode("utf-8")
+            if "correct" in body:
+                fields.add("correct")
+                target = body["correct"]
+                if not isinstance(target, str) or not re.fullmatch(ID, target):
+                    raise ValueError
+                operation = "correct"
+            elif "base" in body:
+                fields.add("base")
+                base = body["base"]
+                if not isinstance(base, str) or not re.fullmatch(r"[0-9]{3,}-[a-f0-9]{12}", base):
+                    raise ValueError
+                operation = "revise"
+        elif not operation:
+            prompt = Doodle.prompt
+        if set(body) != fields:
             raise ValueError
         request = body["request"]
         if not isinstance(request, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", request):
             raise ValueError
         command = Command(
             self.workspace.name, request, operation or "create",
-            prompt="" if operation else Doodle.prompt, target=target or "",
+            prompt=prompt, base=base, target=target or "",
         )
         return {"job": self.jobs.submit(command)}
 
@@ -85,7 +120,7 @@ class Transport:
             handler.send_error(400)
             return
         size = int(lengths[0])
-        if size > LIMIT:
+        if size > (16384 if self.design else LIMIT):
             handler.send_error(413)
             return
         try:
@@ -136,28 +171,33 @@ class Transport:
 
 
 @contextmanager
-def managed(identifier=None, root=None):
+def managed(identifier=None, root=None, *, design=None):
     root = root or Path.home() / ".mango" / "studio"
+    if design:
+        root = root / "designs"
     if identifier is not None and not re.fullmatch(ID, identifier):
-        raise ValueError("Expected a managed Doodle ID")
+        raise ValueError("Expected a managed workspace ID")
     workspace = root / (identifier or secrets.token_hex(16))
     if identifier is None:
         workspace.mkdir(mode=0o700, parents=True)
-        workflow.demo(workspace / "project")
+        if design:
+            (workspace / "project").mkdir()
+        else:
+            workflow.demo(workspace / "project")
     elif (workspace.is_symlink() or (workspace / "project").is_symlink()
           or (workspace / "jobs.db").is_symlink() or not (workspace / "jobs.db").is_file()
           or not (workspace / "project").is_dir()):
-        raise ValueError("Unknown Doodle workspace")
+        raise ValueError("Unknown Studio workspace")
 
     # Separate from the project writer lock, which each build acquires itself.
-    with workflow.locks.hold(workspace), _running(workspace) as transport:
+    with workflow.locks.hold(workspace), _running(workspace, design) as transport:
         yield transport
 
 
 @contextmanager
-def _running(workspace):
+def _running(workspace, design):
     loop = asyncio.new_event_loop()
-    transport = Transport(loop, workspace)
+    transport = Transport(loop, workspace, design)
     thread = threading.Thread(target=loop.run_forever, daemon=True)
     thread.start()
     try:

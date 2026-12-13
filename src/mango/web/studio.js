@@ -59,7 +59,21 @@ function pair(parent, title, value, note = "") {
 }
 const usd = (cents) => (cents == null ? "Unpriced" : "$" + (cents / 100).toFixed(2));
 const human = (key) => key.charAt(0).toUpperCase() + key.slice(1).replaceAll("_", " ");
-const named = (id) => parts.find((m) => m.id === id)?.name ?? id;
+const doodleParts = {
+  deck: "Body",
+  controller: "Controller",
+  battery: "Battery",
+  marker: "Pen",
+  skid: "Glide",
+  left_motor: "Left motor",
+  right_motor: "Right motor",
+  left_wheel: "Left wheel",
+  right_wheel: "Right wheel",
+};
+function named(id) {
+  if (demo && doodleParts[id]) return doodleParts[id];
+  return parts.find((m) => m.id === id)?.name ?? id;
+}
 const MARKS = { fail: ["×", "Failed"], manual: ["◇", "Open"], pass: ["✓", "Passed"], state: ["!", "Attention"] };
 function mark(status, parent) {
   const [symbol, word] = MARKS[status] ?? ["·", status];
@@ -126,6 +140,7 @@ get("close").onclick = close;
 
 /** @returns {boolean} true when Escape did something */
 function escape() {
+  if (trialActive) return choose(null), true;
   if (tool) return done(), true;
   if (!get("menu").hidden) return menu(false), true;
   if (stack.length > 1) return back(), true;
@@ -139,13 +154,29 @@ document.addEventListener("keydown", (e) => {
 });
 
 // The default state: the model, one sentence and up to three actions.
+function simpleReview() {
+  return ["ready", "approved"].includes(info.decision.state) && !info.decision.counts.fail;
+}
+
+function overview() {
+  const d = info.decision;
+  const traced = demo && d.checks.some(row => row.id === "motion_path" && row.status === "pass");
+  if (traced) return "Doodle traced the square in simulation.";
+  if (d.checks.some(row => row.id === "motion_path" && row.status === "pass"))
+    return "The robot followed its planned path in simulation.";
+  if (d.counts.manual) return "Some checks still need a person.";
+  if (!d.counts.pass) return "Open Review to see what’s been checked.";
+  return "The automatic checks passed.";
+}
+
 function result() {
   const d = info.decision;
-  get("headline").textContent = d.headline;
+  const simple = simpleReview();
+  get("headline").textContent = simple ? "Your 3D model is ready" : d.headline;
   const finding = d.finding;
-  get("finding").hidden = !finding;
+  get("finding").hidden = simple || !finding;
   get("mark").replaceChildren();
-  if (finding) {
+  if (!simple && finding) {
     mark(finding.status, get("mark"));
     get("finding-title").textContent = finding.title + ".";
     get("finding-detail").textContent = finding.detail.split(/(?<=\.) /)[0];
@@ -159,9 +190,10 @@ function result() {
       export: (e) => start(exportView(), e.currentTarget),
       latest: () => switchRun(runs[0].id),
     }[action.id];
-    if (handler) button(action.label, row, handler, index ? "" : "primary").dataset.action = action.id;
+    const label = {inspect: "Explore parts", export: "Files"}[action.id] || action.label;
+    if (handler) button(label, row, handler, index || document.body.dataset.design ? "" : "primary").dataset.action = action.id;
   });
-  get("revision").textContent = d.revision;
+  get("revision").textContent = simple && runs.length === 1 && d.state === "ready" ? "" : d.revision;
   get("context").textContent = "";
   get("result").hidden = false;
 }
@@ -194,7 +226,7 @@ function leave() {
 // While the result card is out of view, the header keeps the leading finding as context.
 function context() {
   const finding = info?.decision.finding;
-  get("context").textContent = finding ? finding.title : "";
+  get("context").textContent = finding && !simpleReview() ? finding.title : "";
 }
 get("fit").onclick = () => view.fit();
 get("partlist").onclick = (e) => start(partsView(), /** @type {HTMLElement} */ (e.currentTarget));
@@ -247,6 +279,12 @@ function done() {
 get("done").onclick = done;
 
 function choose(id, announce = true) {
+  if (trialActive && !demo) return;
+  if (trialActive) {
+    view.highlight(id ? [id] : []);
+    get("part-name").textContent = id ? named(id) : "";
+    return;
+  }
   selected = id;
   view.highlight(id ? [id] : []);
   if (announce) say(id ? "Selected " + named(id) : "Selection cleared");
@@ -280,7 +318,7 @@ function partsView() {
         });
         row.classList.toggle("selected", m.id === selected);
         node("i", "", row, "swatch").style.backgroundColor = m.color;
-        node("span", m.name, row);
+        node("span", named(m.id), row);
         if (!m.input.checked) node("small", "Hidden", row);
       }
       if (parts.some((m) => !m.input.checked)) button("Show all", body, () => (showAll(), render()), "wide");
@@ -291,12 +329,12 @@ function partsView() {
 function partView(id) {
   const part = parts.find((m) => m.id === id);
   return {
-    title: part.name,
+    title: named(id),
     render(body) {
       const actions = node("div", "", body, "inline");
       if (isolated) button("Show all", actions, () => (showAll(), view.highlight([id]), render()), "primary");
       else
-        button("Isolate", actions, () => {
+        button("Show only this part", actions, () => {
           isolated = view.save();
           for (const m of parts) m.input.checked = m === part;
           view.fit();
@@ -309,18 +347,21 @@ function partView(id) {
         render();
       });
       const block = node("section", "", body);
-      pair(block, "Part ID", part.id);
-      pair(block, "Size", part.high.map((v, k) => +(v - part.low[k]).toFixed(2)).join(" × ") + " mm", "Measured in CAD");
+      const details = node("details", "", block);
+      node("summary", "Technical details", details);
+      if (named(id) !== part.name) pair(details, "Name", part.name);
+      pair(details, "Part ID", part.id);
+      pair(details, "Size", part.high.map((v, k) => +(v - part.low[k]).toFixed(2)).join(" × ") + " mm", "Measured in CAD");
       const body_ = info.balance?.parts?.find((row) => row.id === id);
       if (body_)
-        pair(block, "Mass", body_.mass_g ? body_.mass_g + " g" : "Unknown",
+        pair(details, "Mass", body_.mass_g ? body_.mass_g + " g" : "Unknown",
           body_.mass_g == null ? "Missing" : body_.source === "estimated" ? "Estimated" : "From records");
       const line = info.costs?.lines.find((row) => row.instances.includes(id));
-      if (line?.part_number) pair(block, "Part number", line.part_number, "From records");
-      if (line) pair(block, "Unit price", line.quote ? usd(line.quote.unit_cents) : "Unpriced",
+      if (line?.part_number) pair(details, "Part number", line.part_number, "From records");
+      if (line) pair(details, "Unit price", line.quote ? usd(line.quote.unit_cents) : "Unpriced",
         line.quote ? `${line.quote.seller}, ${line.quote.date}` : "");
       const related = info.decision.checks.filter((row) => row.parts.includes(id));
-      if (related.length) evidenceList(body, "Checks about this part", related);
+      if (related.length) evidenceList(details, "Checks about this part", related);
     },
   };
 }
@@ -392,9 +433,42 @@ function files(body, names) {
 
 /** @returns {View} */
 function reviewView() {
-  const d = info.decision;
+  if (!simpleReview()) return technicalView();
   return {
     title: "Review",
+    render(body) {
+      const block = node("section", "", body, "lead");
+      node("h3", overview(), block);
+      if (demo) {
+        const notes = {
+          running_fit: "Can both wheels spin freely?",
+          retention: "Does the pen stay in place?",
+          trace: "Does the drawing match the square on paper?",
+        };
+        const open = info.decision.checks.filter(row => row.status === "manual");
+        if (open.length) {
+          node("h3", "Still to check in real life", block);
+          const list = node("ul", "", block);
+          const questions = new Set(open.map(row => notes[row.id] ||
+            (row.id.startsWith("component_") ? "Do the parts match the ones in the design?" : "See the remaining checks in Technical details.")));
+          for (const question of questions) node("li", question, list);
+        }
+      } else if (info.decision.finding) {
+        node("h3", info.decision.finding.title, block);
+      }
+      const links = node("div", "", body, "rows");
+      if (info.costs) button("Estimated cost", links, () => push(costsView()));
+      if (runs.length > 1) button("History", links, () => push(historyView()));
+      button("Technical details", links, () => push(technicalView())).dataset.action = "details";
+    },
+  };
+}
+
+/** @returns {View} */
+function technicalView() {
+  const d = info.decision;
+  return {
+    title: "Technical details",
     render(body) {
       const finding = d.finding;
       if (finding) {
@@ -524,7 +598,6 @@ function historyView() {
         node("small", notes.filter(Boolean).join(" · "), item);
         if (row.id === run) item.setAttribute("aria-current", "true");
       }
-      node("p", "Return to this tab to check for new runs.", body, "quiet");
     },
   };
 }
@@ -556,17 +629,23 @@ function massView() {
 /** @returns {View} */
 function exportView() {
   return {
-    title: info.decision.state === "approved" ? "Export files" : "Export draft",
+    title: info.decision.state === "approved" ? "Files" : "Draft files",
     render(body) {
-      node("p", "Recorded files from this run. A download does not approve the design.", body, "quiet");
+      const labels = {
+        "assembly.step": "3D model", "costs.csv": "Cost estimate", "connections.csv": "Wiring",
+        "quantities.csv": "Parts list", "energy.csv": "Power use", "balance.json": "Balance",
+      };
       const list = node("div", "", body, "rows");
       list.dataset.rows = "files";
+      const details = node("details", "", body, "brief");
+      node("summary", "Technical details", details);
       for (const file of [...info.downloads, "manifest.json"]) {
-        const link = node("a", file, list, "file");
+        const link = node("a", labels[file] || file, labels[file] ? list : details, "file");
+        if (labels[file]) node("small", file.split(".").pop().toUpperCase(), link);
         link.href = run + "/" + file;
         link.download = file;
       }
-      node("p", "STEP keeps assembly coordinates. The 3D view is centred for display.", body, "quiet");
+      node("p", "STEP keeps the original part positions. The 3D view centers them for display.", details, "quiet");
     },
   };
 }
@@ -621,11 +700,12 @@ async function read(route) {
 }
 function switchRun(id) {
   run = id;
-  load();
+  return load();
 }
 async function load() {
   const n = ++request;
   const message = get("message");
+  const fromDemo = message.contains(document.activeElement);
   message.hidden = false;
   message.textContent = "Reading assembly…";
   canvas.style.visibility = "hidden";
@@ -648,12 +728,17 @@ async function load() {
     info = summary;
     runs = summary.history;
     parts = view.load(model);
+    if (previewCamera) {
+      view.restore(previewCamera);
+      previewCamera = null;
+    }
     get("name").textContent = model.name;
     document.title = model.name + " · Mango Studio";
     result();
     canvas.style.visibility = "visible";
     message.hidden = true;
-    say(`${model.name}, ${info.decision.revision}. ${info.decision.headline}`);
+    if (fromDemo) get("actions").querySelector("button")?.focus({ preventScroll: true });
+    say(simpleReview() ? overview() : info.decision.headline);
     if (keep === "History") {
       start(reviewView(), keepOpener);
       push(historyView());
@@ -691,7 +776,7 @@ async function refresh() {
       const target = actions.querySelector(`[data-action="${focused}"]`) || actions.querySelector("button");
       /** @type {HTMLElement|null} */ (target)?.focus();
     }
-    say(`${info.decision.revision}. ${info.decision.headline}`);
+    say(simpleReview() ? overview() : info.decision.headline);
   } catch (error) {
     if (n !== request) return;
     if (inspecting) leave();
@@ -705,8 +790,179 @@ async function refresh() {
 }
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "visible") {
+    if (trialActive) return;
     if (info) refresh();
-    else if (!get("message").hidden) load();
+    else if (!trialActive && !get("message").hidden) load();
   }
 });
-load();
+
+// A managed demo can exist before its first assembly. Only the server grants write access.
+let demo = false;
+let trialActive = false;
+let token = "";
+let stream;
+const message = get("message");
+
+let previewReady = false;
+let previewPending = false;
+let previewCamera = null;
+get("left").onclick = () => view.orbit(-Math.PI / 6, 0);
+get("right").onclick = () => view.orbit(Math.PI / 6, 0);
+get("reset-preview").onclick = () => {
+  view.reset();
+  choose(null);
+};
+
+async function preview() {
+  if (previewReady) {
+    canvas.style.visibility = "visible";
+    return;
+  }
+  if (previewPending) return;
+  previewPending = true;
+  try {
+    const model = await read("doodle.json");
+    if (!trialActive) return;
+    view.load(model);
+    previewReady = true;
+    get("intro").hidden = false;
+    canvas.style.visibility = "visible";
+  } catch {
+    // An older server may still be serving the new client. Keep the build available.
+    say("Reopen Studio to enable the 3D preview.");
+  } finally {
+    previewPending = false;
+  }
+}
+
+function card(title, label = "", action = null) {
+  const restore = message.contains(document.activeElement);
+  document.body.dataset.trial = label === "Stop" ? "working" : "idle";
+  message.replaceChildren();
+  const heading = node("h1", title, message);
+  if (label) {
+    const next = button(label, message, action, label === "Stop" ? "stop" : "primary");
+    if (restore) next.focus({ preventScroll: true });
+  } else if (restore) {
+    heading.tabIndex = -1;
+    heading.focus({ preventScroll: true });
+  }
+}
+
+function disconnected() {
+  stream?.close();
+  card("Studio disconnected", "Reconnect", connect);
+}
+
+async function submitJob(route, id = crypto.randomUUID()) {
+  stream?.close();
+  const control = message.querySelector("button");
+  if (control?.getAttribute("aria-disabled") === "true") return;
+  control?.setAttribute("aria-disabled", "true");
+  try {
+    const response = await fetch(route, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Mango-Token": token },
+      body: JSON.stringify({ request: id }),
+    });
+    if (response.status === 409 && route.endsWith("/resume")) {
+      card("No saved step available");
+      return;
+    }
+    if (response.status === 409) return connect();
+    if (!response.ok) return disconnected();
+    const { job } = await response.json();
+    watch(job);
+  } catch {
+    card("Connection interrupted", "Retry", () => submitJob(route, id));
+  }
+}
+
+async function watch(job) {
+  stream?.close();
+  const route = "jobs/" + job;
+  function show(update) {
+    if (update.state === "completed") {
+      stream?.close();
+      trialActive = false;
+      if (previewReady) previewCamera = view.save();
+      get("intro").hidden = true;
+      delete document.body.dataset.trial;
+      switchRun(update.run);
+    } else if (update.state === "interrupted") {
+      stream?.close();
+      card("Build stopped", "Resume", () => submitJob(route + "/resume"));
+    } else if (update.state === "failed") {
+      stream?.close();
+      card("Doodle couldn’t finish");
+    } else if (update.state === "stopping") {
+      card("Stopping Doodle…");
+    } else {
+      card(update.stage === "cad" ? "Building Doodle" : "Getting ready", "Stop", () => submitJob(route + "/stop"));
+    }
+  }
+  try {
+    const response = await fetch(route);
+    if (!response.ok) return disconnected();
+    const current = await response.json();
+    if (current.state !== "completed") preview();
+    show(current);
+    if (["completed", "interrupted", "failed"].includes(current.state)) return;
+    const source = new EventSource(route + "/events?after=" + current.sequence);
+    stream = source;
+    source.onerror = () => {
+      if (stream === source) disconnected();
+    };
+    source.onmessage = (event) => {
+      if (stream === source) show(JSON.parse(event.data));
+    };
+  } catch {
+    disconnected();
+  }
+}
+
+async function connect() {
+  demo = true;
+  trialActive = true;
+  document.body.dataset.trial = "true";
+  canvas.style.visibility = "hidden";
+  get("name").textContent = "Doodle";
+  try {
+    const response = await fetch("jobs/session");
+    if (!response.ok) return disconnected();
+    const session = await response.json();
+    token = session.token;
+    if (session.job) return watch(session.job);
+    preview();
+    card("Meet Doodle",
+      "Try Doodle", () => submitJob("jobs"));
+  } catch {
+    disconnected();
+  }
+}
+
+async function startWorkspace() {
+  const mode = document.documentElement.dataset.workspace;
+  if (mode === "design") {
+    const { design } = await import("./composer.js");
+    return design({
+      current: () => info,
+      openRun: switchRun,
+      setBusy(busy) {
+        trialActive = busy;
+        document.body.toggleAttribute("data-building", busy);
+      },
+    });
+  }
+  if (mode === "doodle") return connect();
+  // Already-running trial servers serve new assets without the workspace attribute.
+  if (!mode) {
+    try {
+      if (!(await read("runs")).length) return connect();
+    } catch {
+      return disconnected();
+    }
+  }
+  load();
+}
+startWorkspace();

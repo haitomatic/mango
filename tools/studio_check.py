@@ -330,13 +330,18 @@ def keyboard_review(page, url):
     s.key("Enter")
     s.expect("Review opens one panel", "document.getElementById('panel-title').textContent === 'Review'")
     s.expect("Focus moves into the panel", "document.activeElement.id === 'panel-title'")
+    s.tab_to("a.dataset.action === 'details'")
+    s.key("Enter")
+    s.expect("Technical details open on demand", "document.getElementById('panel-title').textContent === 'Technical details'")
     s.tab_to("a.closest('#body') && a.classList.contains('primary')")
     s.key("Enter")
     s.expect("Evidence replaces the panel", "!document.getElementById('back').hidden")
     s.expect("A supporting file is named", "/\\.json|\\.csv|\\.step/.test(document.getElementById('body').innerText)")
     s.key("Escape")
-    s.expect("Escape goes back one level", "document.getElementById('panel-title').textContent === 'Review'")
+    s.expect("Escape goes back one level", "document.getElementById('panel-title').textContent === 'Technical details'")
     s.expect("Focus returns to the evidence button", "document.activeElement.classList.contains('primary')")
+    s.key("Escape")
+    s.expect("Focus returns to details", "document.activeElement.dataset.action === 'details'")
     s.key("Escape")
     s.expect("Escape closes the panel", "document.getElementById('panel').hidden")
     s.expect("Focus returns to Review", "document.activeElement.dataset.action === 'review'")
@@ -357,9 +362,12 @@ def keyboard_part(page, url):
     s.expect("Inspection shows four view controls", "!document.getElementById('viewbar').hidden")
     s.tab_to("a.closest('[data-rows=parts]') && /motor|Pololu/i.test(a.textContent)")
     s.key("Enter")
+    s.expect("Part metadata starts hidden", "!!document.querySelector('#body details:not([open])')")
+    s.tab_to("a.tagName === 'SUMMARY'")
+    s.key("Enter")
     s.expect("The part opens", "/Part ID/.test(document.getElementById('body').innerText)")
     s.snapshot("selected")
-    s.tab_to("a.textContent === 'Isolate'")
+    s.tab_to("a.textContent === 'Show only this part'")
     s.key("Enter")
     s.expect("Isolate leaves one part", "/Show all/.test(document.getElementById('body').innerText)")
     s.tab_to("a.textContent === 'Show all'")
@@ -386,6 +394,7 @@ def touch_review(page, url, out, label):
     s.tap("#actions button.primary")
     s.expect("Review opens as a sheet", "document.getElementById('panel-title').textContent === 'Review'")
     page.screenshot(out / f"{label}-phone-review.png")
+    s.tap("[data-action=details]")
     s.tap("[data-rows=tasks] button")
     s.expect("Checks open from Review", "document.getElementById('panel-title').textContent === 'Checks'")
     s.tap("#back")
@@ -393,6 +402,7 @@ def touch_review(page, url, out, label):
     s.expect("Close restores the result", "document.getElementById('panel').hidden")
     s.tap("[data-action=inspect]")
     s.tap("[data-rows=parts] button")
+    s.tap("#body summary")
     s.expect("A tapped part opens", "/Part ID/.test(document.getElementById('body').innerText)")
     page.screenshot(out / f"{label}-phone-part.png")
     s.tap("#body .inline button.primary")
@@ -411,12 +421,14 @@ def sources(page, url):
     found = {}
     page.click("#actions button.primary")
     page.evaluate(FRAME)
+    page.click("[data-action=details]")
+    page.evaluate(FRAME)
     has_fact = page.evaluate("!!document.querySelector('[data-rows=Results] button')")
     if has_fact:
         page.click("[data-rows=Results] button")
         page.evaluate(FRAME)
         found["headline result"] = {
-            "actions": 2,
+            "actions": 3,
             "source": page.evaluate("document.getElementById('body').innerText.match(/simulation\\.json|assembly\\.step/)?.[0] ?? ''"),
         }
         page.click("#back")
@@ -426,7 +438,7 @@ def sources(page, url):
         page.click("[data-rows=costs] button")
         page.evaluate(FRAME)
         found["price"] = {
-            "actions": 2,
+            "actions": 3,
             "source": page.evaluate("document.getElementById('body').innerText.match(/Seller|No quotation/)?.[0] ?? ''"),
         }
         page.click("#back")
@@ -438,7 +450,7 @@ def sources(page, url):
         page.evaluate(f"{energy}.click()")
         page.evaluate(FRAME)
         found["energy"] = {
-            "actions": 3,
+            "actions": 4,
             "source": page.evaluate("document.getElementById('body').innerText.match(/Repeated cycles/)?.[0] ?? ''"),
         }
         page.click("#back")
@@ -447,7 +459,7 @@ def sources(page, url):
         page.click("#body .lead button.primary")
         page.evaluate(FRAME)
         found["mass"] = {
-            "actions": 1,
+            "actions": 2,
             "source": page.evaluate("document.getElementById('body').innerText.match(/balance\\.json/)?.[0] ?? ''"),
         }
     return found
@@ -462,10 +474,13 @@ def access(page, url, out, label):
     ready(page)
     page.click("#actions button.primary")
     page.evaluate(FRAME)
+    page.click("[data-action=details]")
+    page.evaluate(FRAME)
     page.screenshot(out / f"{label}-no-colour.png")
     result = {
         "transition": page.evaluate("getComputedStyle(document.querySelector('#actions button')).transitionDuration"),
         "status_words": page.evaluate(
+            "!!document.querySelector('.mark') && "
             "[...document.querySelectorAll('.mark')].every((m) => m.innerText.trim().length > 1)"
         ),
     }

@@ -22,7 +22,9 @@ HELP = """Design
   mango login PROVIDER            Open the provider's own sign-in
 
 Projects
-  mango studio --doodle-jobs [ID]  Start or reopen the local Doodle API trial
+  mango studio --doodle-jobs [ID]  Try Doodle without signing in
+  mango studio                    Design a robot in the browser
+  mango studio --design ID        Reopen a browser design
   mango studio PROJECT            Open the read-only local 3D workspace
   mango bom PROJECT               Review costs or use --compare OTHER for a substitution
   mango drive PROJECT             Compare a reference drive with the export
@@ -75,17 +77,19 @@ def arguments(argv):
     parser.add_argument("--cad-dir", type=Path, help="vendor models for demo or drive (motors.zip and driver.step)")
     parser.add_argument("--compare", help="second project for a BOM comparison")
     parser.add_argument("--power", action="store_true", help="include regulator.step in the drive demo")
-    parser.add_argument("--doodle-jobs", action="store_true", help="managed Studio API trial")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--doodle-jobs", action="store_true", help="try Doodle in Studio")
+    mode.add_argument("--design", action="store_true", help="open a managed browser design")
     parser.add_argument("--plain", action="store_true", help="stream text and exit without the TUI")
     parser.add_argument("args", nargs="*", help=argparse.SUPPRESS)
     opts = parser.parse_intermixed_args(argv)
     opts.action = opts.args[0] if opts.args else "home"
-    if opts.doodle_jobs and opts.action != "studio":
-        parser.error("--doodle-jobs requires studio")
+    if (opts.doodle_jobs or opts.design) and opts.action != "studio":
+        parser.error("Browser workspace options require studio")
     if opts.args:
         if opts.action in COMMANDS:
             opts.args.pop(0)
-            if len(opts.args) != COMMANDS[opts.action] and not (opts.doodle_jobs and not opts.args):
+            if len(opts.args) != COMMANDS[opts.action] and not (opts.action == "studio" and not opts.args):
                 parser.error(f"Wrong number of arguments for {opts.action}. See mango --help.")
         else:
             opts.action = "design"
@@ -145,7 +149,15 @@ def main(argv=None):
         if action == "studio":
             from .studio import serve
 
-            if opts.doodle_jobs:
+            if opts.design or (not args and not opts.doodle_jobs):
+                from .studio_jobs import managed
+                from .design_jobs import Design
+
+                adapter = Design(opts.provider, opts.model)
+                with managed(args[0] if args else None, design=adapter) as trial:
+                    print(f"Reopen with mango studio --design {trial.workspace.name}")
+                    serve(trial.project, launch=not opts.plain, trial=trial)
+            elif opts.doodle_jobs:
                 from .studio_jobs import managed
 
                 with managed(args[0] if args else None) as trial:

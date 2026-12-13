@@ -88,3 +88,15 @@ class DesignJobs(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.run, "001")
         self.generate.assert_awaited_once()
         self.assertNotIn(BRIEF, str(self.jobs.events(stopped.job)))
+
+    async def test_correct_exhausted_request(self):
+        self.generate.side_effect = ["invalid"] * workflow.ATTEMPTS + [response(70)]
+        failed = await self.finish(self.create)
+        self.assertEqual(failed.state, "failed")
+        correction = Command("p", "fix", "correct", "Use a 70 mm plate", target=failed.job)
+        result = await self.finish(correction)
+        self.assertEqual(result.run, "001")
+        self.assertIn(BRIEF, self.generate.await_args.args[1])
+        self.assertIn(correction.prompt, self.generate.await_args.args[1])
+        with self.assertRaises(Conflict):
+            self.jobs.submit(Command("p", "again", "correct", "Another", target=failed.job))

@@ -1,41 +1,30 @@
 # Mango
 
-Describe a robot in your terminal. Mango creates an editable 3D model, a parts list and a guide. Open Mango Studio in your browser to inspect the design.
+Describe a robot, explore it in 3D and ask for changes in the same conversation.
 
-![Doodle, a two-wheel drawing robot, in Mango Studio with its simulated result and the check to review next](docs/studio.png)
+![A two-wheel drawing cart and the prompt for changing it in Studio](docs/studio-design.png)
 
-## Try Doodle
+## Design a robot
 
-Doodle is a small robot that draws a 50 mm square in simulation. You can try it without an account.
-
-With [uv](https://docs.astral.sh/uv/) installed, run these commands from the repository root.
+Install from this checkout with [uv](https://docs.astral.sh/uv/). Sign in to Codex, Claude Code or Gemini CLI on your computer.
 
 ```sh
 uv tool install --python 3.12 .
-mango --plain demo
-mango studio doodle
+mango studio
 ```
 
-Studio opens on the robot and one result: how closely the pen followed the square in simulation, and the check that most needs you. Select **Review** for the evidence behind it, or **Inspect** to select a wheel. Drag to rotate. Press **Ctrl+C** in the terminal to stop Studio.
+Try “Make a two-wheel robot that draws a square.” Then ask “Move the pen to the center and make the body narrower.” Studio keeps the previous model visible while it works. Open **Conversation** to see your requests and versions.
 
-## Design your own robot
+Save the reopen command printed in the terminal. Press Ctrl+C to stop Studio. Run `mango` for the terminal workspace.
 
-Sign in to Codex, Claude Code or Gemini CLI on your computer. Run `mango` to open the workspace, or give Mango a prompt directly.
+## Try Doodle
 
-```sh
-mango "Design a desktop robot that waves a flag when I press a button."
-```
+Run `mango studio --doodle-jobs` for an offline example. Open the printed link, turn the robot and select **Try Doodle**. No account needed.
 
-![Mango terminal with a drawing robot prompt, the offline Doodle option and the provider](docs/terminal.png)
-
-Mango saves projects in `./robots/`. Each result leads with one finding. Use the terminal to request changes, and approve a version from **Review**.
+![Doodle in the interactive preview](docs/doodle-welcome.png)
 
 ## Project status
 
-**Available now** · Terminal design and revision, a review that leads with the most important finding in the terminal, Studio and every report, CAD checks, motion simulation and STEP export. The [Doodle engineering examples](docs/milestones/M3.2.md) also explore wiring, cost, energy use and balance.
-
-**Next** · Creating and editing designs in Studio. Studio is read-only today.
-
-Mango produces digital prototypes. Physical testing and manufacturing are outside the current scope.
+Studio creates and revises digital prototypes in local browser workspaces. Use `mango studio PROJECT` for read-only review of existing projects. Approval stays in the terminal. Physical testing and manufacturing are outside the current scope.
 
 [User guide](docs/GUIDE.md) · [Studio controls](docs/milestones/M3.3.md) · [Development plan](docs/PLAN.md)

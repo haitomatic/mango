@@ -12,13 +12,21 @@
   </header>
   <main>
     <article>
+      <div id="message" role="status">Reading assembly…</div>
       <canvas
         tabindex="0"
         aria-label="Assembly. Drag to orbit, Shift-drag to pan, scroll to zoom. With the view focused use the arrow keys to orbit, Shift and the arrow keys to pan, plus or minus to zoom, F to fit, R to reset and Escape to clear the selection."
       ></canvas>
-      <div id="message" role="status">Reading assembly…</div>
+      <div id="intro" hidden>
+        <output id="part-name"></output>
+        <div id="orbit" role="group" aria-label="3D preview">
+          <button id="left" aria-label="Turn left">↶</button>
+          <button id="reset-preview" aria-label="Reset view">Reset</button>
+          <button id="right" aria-label="Turn right">↷</button>
+        </div>
+      </div>
       <section id="result" aria-label="Result" hidden>
-        <p id="headline"></p>
+        <h1 id="headline"></h1>
         <p id="finding"><span id="mark"></span><b id="finding-title"></b> <span id="finding-detail"></span></p>
         <div id="actions"></div>
       </section>
@@ -42,7 +50,6 @@
         <output id="amount-value" for="amount"></output>
         <button id="done">Done</button>
       </div>
-      <small class="hint">Drag to orbit · Shift-drag to pan · Scroll to zoom</small>
       <p id="announce" class="sr" aria-live="polite"></p>
     </article>
     <aside id="panel" hidden aria-labelledby="panel-title">

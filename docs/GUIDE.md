@@ -13,11 +13,23 @@ mango
 
 To try it directly from the repo without adding a command to your PATH, run `uv run mango`. For a development install that picks up edits, use `uv tool install --python 3.12 --editable .`.
 
+## Design in the browser
+
+1. Sign in to a supported CLI. Run `mango studio` for a new project or `mango studio --provider codex` to choose a provider. Use `--plain` to print the local link without launching the browser. Keep this link private.
+2. Describe the robot and press **Create**. Enter submits and Shift+Enter adds a line. Mango sends the brief, previous design and relevant feedback to the selected provider. Provider sign-in stays with the local CLI.
+3. Drag the model to rotate it. Use the same box for changes, such as “Make the base 70 mm wide.” Press **Update**. The previous design remains visible during the build. **Conversation** lists the requests and resulting versions. **Review → History** opens earlier versions.
+4. **Stop** pauses work. Use **Resume** to continue, or refresh the page to reconnect. If Mango cannot complete the design, select **Edit** to add a correction. Only the latest version accepts changes.
+5. Copy the printed `mango studio --design ID` command to return later. Browser projects live in `~/.mango/studio/designs/ID/project`. The adjacent journal tracks jobs. Existing folders opened with `mango studio PROJECT` remain read-only.
+
+## Try Doodle
+
 **No account needed for the demo.** Run `mango demo` or press **Ctrl+D** in the workspace. Doodle is a small drawing robot with two wheels and a marker. The first CAD build may take a minute. The result leads with how closely the pen followed the square and the check that most needs you, with up to three actions. Select **Open 3D**, then drag to orbit, scroll to zoom, or open **Parts** and hide the deck to inspect the motors.
 
-**Open Mango Studio** with `mango studio doodle` after the build. It opens on the model with the same result and three actions. **Review** opens the leading finding and its evidence, with **Checks**, **Costs** and **History** below. **Inspect** shows the parts and view tools for selecting, isolating, exploding and sectioning. **Export draft** downloads STEP and the other recorded files. Escape steps back one level at a time. Use `--plain` to print the URL without launching a browser. Stop the local server with Ctrl+C. The [browser workspace](milestones/M3.3.md) is read-only. Create, revise and approve designs in the terminal. Studio rechecks the open run when you return to its tab, and a reload shows runs built since it opened.
+**Try Doodle in your browser** with `mango studio --doodle-jobs`. Open the printed link, then select **Try Doodle**. You can stop the build and resume it later. For an existing project, `mango studio doodle` opens the saved model for review.
 
-Select **Inspect** and choose **Left wheel**. Open **View tools** and choose **Explode** to see how the wheel fits onto its motor. **Reset view** in the same menu restores the assembly, and **Back** returns to the result.
+**Review** explains what passed and what still needs checking. Choose **Technical details** for individual checks and measurements. **Files** lists downloads. Escape steps back one level. Stop the server with Ctrl+C. Approval stays in the terminal.
+
+Select **Explore parts** and choose **Left wheel**. Open **View tools** and choose **Explode** to see how the wheel fits onto its motor. **Reset view** in the same menu restores the assembly, and **Back** returns to the result.
 
 ![Doodle in Studio with the left wheel selected and the assembly exploded](doodle.png)
 

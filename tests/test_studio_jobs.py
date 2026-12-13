@@ -52,7 +52,9 @@ class TransportTests(unittest.TestCase):
         self.assertFalse(cli.arguments(["studio", "doodle"]).doodle_jobs)
         make_run(self.root, "001")
         with api(self.root) as call:
+            self.assertIn(b'data-workspace="review"', call("")[1])
             self.assertEqual(call("jobs/session")[0], 404)
+            self.assertEqual(call("doodle.json")[0], 404)
             self.assertEqual(call("jobs", {"request": "a"})[0], 404)
         for value in ("../project", "f" * 32):
             with self.assertRaises(ValueError), managed(value, self.root):
@@ -63,6 +65,13 @@ class TransportTests(unittest.TestCase):
             with self.assertRaises(workflow.locks.Busy), managed(trial.workspace.name, self.root):
                 self.fail("Opened two writers")
             self.assertEqual(call("jobs/session")[1]["token"], trial.token)
+            self.assertIn(b'data-workspace="doodle"', call("")[1])
+            self.assertIsNone(call("jobs/session")[1]["job"])
+            status, preview = call("doodle.json")
+            self.assertEqual(status, 200)
+            self.assertEqual(preview["name"], "Doodle")
+            self.assertTrue(all(part["points"] and part["faces"] for part in preview["meshes"]))
+            self.assertIn("marker", {part["id"] for part in preview["meshes"]})
             self.assertEqual(call("latest/summary")[0], 404)
             for headers, expected in [
                 ({"Origin": "null"}, 404), ({"Host": "other"}, 404),
@@ -102,3 +111,37 @@ class TransportTests(unittest.TestCase):
             self.assertEqual(call(f"jobs/{next_job}")[1], events[-1])
             self.assertEqual(call(f"jobs/{next_job}/events?after=999")[0], 409)
             self.assertEqual(call("latest/summary")[0], 200)
+
+    def test_design_session(self):
+        from unittest.mock import patch
+        from mango.design_jobs import Design
+        from test_workflow import BRIEF, response
+
+        self.enterContext(patch.object(workflow.providers, "installed", return_value=["codex"]))
+        generate = self.enterContext(patch.object(workflow.providers, "generate"))
+        generate.side_effect = [response(75), response(70)]
+        with managed(root=self.root, design=Design()) as trial, api(trial.project, trial) as call:
+            identifier = trial.workspace.name
+            self.assertIn(b'data-workspace="design"', call("")[1])
+            body = {"request": "one", "prompt": BRIEF}
+            for changes in ({"prompt": " "}, {"prompt": "x"*3001}, {"path": "."}, {"model": "bad"}):
+                self.assertEqual(call("jobs", {**body, **changes})[0], 400)
+            generate.assert_not_awaited()
+            status, first = call("jobs", body)
+            self.assertEqual(status, 202)
+            self.assertIn(b'"completed"', call("jobs/" + first["job"] + "/events")[1])
+            base = call("latest/summary")[1]["candidate"]
+            change = {"request": "two", "base": base, "prompt": "Make it 70 mm wide"}
+            status, second = call("jobs", change)
+            self.assertEqual(status, 202)
+            self.assertEqual(call("jobs", change)[1], second)
+            self.assertIn(b'"completed"', call("jobs/" + second["job"] + "/events")[1])
+            self.assertEqual(call("jobs", {**change, "request": "stale"})[0], 409)
+            self.assertIn(BRIEF, generate.await_args.args[1])
+            self.assertIn(change["prompt"], generate.await_args.args[1])
+            self.assertEqual(generate.await_count, 2)
+        with managed(identifier, self.root, design=Design()) as trial, api(trial.project, trial) as call:
+            self.assertEqual(call("jobs/session")[1]["turns"], [BRIEF, change["prompt"]])
+            self.assertEqual(call("jobs/session")[1]["replies"]["2"]["run"], "002")
+            self.assertEqual(len(call("runs")[1]), 2)
+            self.assertEqual(call("002/model")[1]["size"][0], 70)

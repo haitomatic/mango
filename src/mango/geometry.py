@@ -140,11 +140,11 @@ def _primitive(step):
     return solid.translate(step["at"])
 
 
-def build(params):
+def build(params, *, source=None):
     """Create one placed solid per part ID from the validated data."""
     import build123d as cad
 
-    path = Path(__file__).parent / "extras" / "geometry.json"
+    path = (source or Path(__file__).parent) / "extras" / "geometry.json"
     geometry = parts(json.loads(path.read_text(encoding="utf-8")))
     solids = {}
     for key, steps in _resolve(geometry, params).items():

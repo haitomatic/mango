@@ -1,0 +1,202 @@
+// A single prompt follows the user from a blank project to each revision.
+export async function design({ openRun, current, setBusy }) {
+  const dock = document.createElement("div");
+  dock.id = "design";
+  dock.innerHTML = `
+    <h1>What should we build?</h1>
+    <details><summary>Conversation</summary><ol></ol></details>
+    <form>
+      <textarea rows="2" required maxlength="3000" aria-label="Robot request"
+        placeholder="A two-wheel rover that fits in my hand"></textarea>
+      <strong role="status"></strong>
+      <button type="submit" class="primary">Create</button>
+    </form>`;
+  document.body.append(dock);
+  const form = dock.querySelector("form");
+  const input = dock.querySelector("textarea");
+  const submit = dock.querySelector("button");
+  const status = dock.querySelector("strong");
+  const history = dock.querySelector("details");
+  const list = dock.querySelector("ol");
+  const heading = dock.querySelector("h1");
+  const message = document.getElementById("message");
+  message.hidden = true;
+  document.querySelector("canvas").style.visibility = "hidden";
+  let token, stream, action, lastJob, correction;
+  const key = "mango-draft";
+  input.value = sessionStorage.getItem(key) || "";
+  input.oninput = () => sessionStorage.setItem(key, input.value);
+
+  function display(text, label, handler, editing = false) {
+    if (editing) history.open = false;
+    status.textContent = text;
+    status.hidden = editing;
+    input.hidden = input.disabled = !editing;
+    submit.textContent = label;
+    submit.disabled = !label;
+    submit.hidden = !label;
+    action = handler;
+    heading.hidden = !!current() || !editing;
+    document.body.dataset.design = current() ? "model" : "new";
+    input.placeholder = current() ? "What would you like to change?" : "A two-wheel rover that fits in my hand";
+  }
+
+  function edit() {
+    setBusy(false);
+    display("", correction ? "Correct" : current() ? "Update" : "Create", () => {
+      const prompt = input.value.trim();
+      if (!prompt) return input.focus();
+      if (current()?.decision.state === "previous" && !correction) {
+        return display("Editing requires the latest design", "Open latest", reconnect);
+      }
+      const base = current()?.candidate;
+      if (correction) return send("jobs", { prompt, correct: correction });
+      send("jobs", base ? { prompt, base } : { prompt });
+    }, true);
+  }
+
+  form.onsubmit = event => {
+    event.preventDefault();
+    if (!submit.disabled) action?.();
+  };
+  input.onkeydown = event => {
+    if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
+      event.preventDefault();
+      form.requestSubmit();
+    }
+  };
+
+  async function read(path) {
+    const response = await fetch(path);
+    if (!response.ok) throw new Error();
+    return response.json();
+  }
+
+  async function session() {
+    const data = await read("jobs/session");
+    token = data.token;
+    history.hidden = !data.turns.length;
+    list.replaceChildren();
+    for (const [index, turn] of data.turns.entries()) {
+      const item = document.createElement("li");
+      item.textContent = turn;
+      const reply = data.replies?.[index + 1];
+      if (reply) {
+        const result = document.createElement("div");
+        result.textContent = (index ? "Updated " : "Created ") + reply.name + " · " + reply.run;
+        item.append(result);
+      }
+      list.append(item);
+    }
+    return data;
+  }
+
+  function offline() {
+    stream?.close();
+    display("Connection lost", "Reconnect", reconnect);
+  }
+
+  async function send(route, payload = {}, request = crypto.randomUUID()) {
+    stream?.close();
+    setBusy(true);
+    display("Saving…", "", null);
+    try {
+      const response = await fetch(route, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Mango-Token": token },
+        body: JSON.stringify({ request, ...payload }),
+      });
+      if (response.status === 409) {
+        display("This design changed", "Refresh", reconnect);
+        return;
+      }
+      if (response.status === 400 || response.status === 413) {
+        display("Try a shorter request", "Edit", edit);
+        return;
+      }
+      if (!response.ok) throw new Error();
+      const { job } = await response.json();
+      correction = null;
+      if (route === "jobs") {
+        history.hidden = false;
+        const item = document.createElement("li");
+        item.textContent = payload.prompt;
+        list.append(item);
+        input.value = "";
+        sessionStorage.removeItem(key);
+      }
+      await follow(job);
+    } catch {
+      display("Connection lost", "Retry", () => send(route, payload, request));
+    }
+  }
+
+  async function follow(job) {
+    lastJob = job;
+    const route = "jobs/" + job;
+    const update = await read(route);
+    if (lastJob !== job) return;
+    if (update.state === "completed") {
+      display("Opening model…", "", null);
+      await openRun(update.run);
+      const data = await session();
+      if (data.job !== job) return reconnect();
+      if (!current()) return display("Model unavailable", "Retry", reconnect);
+      edit();
+      return;
+    }
+    await session();
+    if (!current()) {
+      const runs = await read("runs");
+      if (runs.length) await openRun(runs[0].id);
+    }
+    setBusy(true);
+    const show = event => {
+      if (event.state === "completed") {
+        stream?.close();
+        follow(job).catch(offline);
+      } else if (event.state === "interrupted") {
+        stream?.close();
+        const reason = event.message.startsWith("Provider") ? "Check your sign-in" : "Paused";
+        display(reason, "Resume", () => send(route + "/resume"));
+      } else if (event.state === "failed") {
+        stream?.close();
+        session().then(data => {
+          correction = data.turns.length ? job : null;
+          display("Design needs a change", "Edit", edit);
+        }).catch(offline);
+      } else if (event.state === "stopping") {
+        display("Stopping…", "", null);
+      } else {
+        const stage = { cad: "Building in 3D", repair: "Adjusting the design", requirements: "Planning" };
+        display(stage[event.stage] || "Getting started", "Stop", () => send(route + "/stop"));
+      }
+    };
+    show(update);
+    if (["failed", "interrupted"].includes(update.state)) return;
+    const source = new EventSource(route + "/events?after=" + update.sequence);
+    stream = source;
+    source.onmessage = event => {
+      if (source === stream) show(JSON.parse(event.data));
+    };
+    source.onerror = () => {
+      if (source === stream) offline();
+    };
+  }
+
+  async function reconnect() {
+    stream?.close();
+    display("Opening…", "", null);
+    try {
+      const data = await session();
+      correction = null;
+      if (data.job) return await follow(data.job);
+      if (!data.provider) return display("Sign in to a local provider", "Retry", reconnect);
+      edit();
+      input.focus();
+    } catch {
+      offline();
+    }
+  }
+  await reconnect();
+}

@@ -232,7 +232,8 @@ def run_model(source, step):
     """Execute trusted model.py separately. Keep its traceback local and report its last line."""
     try:
         child = subprocess.run(
-            [sys.executable, "-B", SCRIPTS / "synthesize.py", step],
+            [sys.executable, "-B", *(["-I"] if os.getenv("MANGO_RECIPE_COMPILER") else []),
+             SCRIPTS / "synthesize.py", step],
             cwd=source,
             stderr=subprocess.PIPE,
             timeout=180,

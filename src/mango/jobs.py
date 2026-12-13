@@ -127,6 +127,9 @@ class Jobs:
         if op in {"resume", "stop"}:
             if not command.target or command.prompt or command.base:
                 raise Conflict("Expected only a target job")
+        elif op == "correct":
+            if not command.target or not command.prompt.strip() or command.base:
+                raise Conflict("Expected a correction and failed job")
         elif command.target or (op == "create" and command.base):
             raise Conflict("Unexpected job or candidate")
         payload = [op, command.prompt, command.base, command.target]
@@ -202,6 +205,10 @@ class Jobs:
 
     def _validate(self, command: Command):
         self.adapter.validate(self.project, command)
+        if command.operation == "correct":
+            if self.latest_job() != command.target or self.status(command.target).state != "failed":
+                raise Conflict("Refresh the failed design before correcting it")
+            return
         if command.operation == "resume":
             if self.status(command.target).state != "interrupted" or not self.adapter.resumable(
                 self.project, command.target

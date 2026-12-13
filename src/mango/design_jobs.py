@@ -76,15 +76,26 @@ class Design(WorkflowAdapter):
                 raise Conflict("Expected a completed design")
             if not workflow.editable(project, state):
                 raise Conflict("Custom models require a separate project")
+        elif command.operation == "correct":
+            if (state.get("attempt") != command.target or state.get("phase") != "design"
+                    or state.get("inputs") != workflow.digests(project)):
+                raise Conflict("The failed request has changed")
         elif command.operation == "resume":
             if state.get("phase") in {"design", "build"}:
                 if state.get("inputs") != workflow.digests(project):
                     raise Conflict("Project changed since the request was saved")
 
     def prepare(self, project, command):
-        state = workflow.design_request(command.prompt, self.provider, self.model)
+        previous = workflow.session(project)
+        provider = self.provider or previous.get("provider")
+        model = self.model if self.provider else self.model or previous.get("model")
+        state = workflow.design_request(command.prompt, provider, model)
+        if command.operation == "correct":
+            state.update(kind=previous["kind"], intent=previous["intent"] + "\n\nCorrection: " + state["request"])
         if command.operation == "revise":
             if workflow.prepare_revision(project, state) is not None:
                 raise Conflict("Cannot revise this model in place")
+        state["turns"] = [*previous.get("turns", []), command.prompt.strip()]
+        state["replies"] = previous.get("replies", {})
         state["inputs"] = workflow.digests(project)
         return state
