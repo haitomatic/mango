@@ -103,6 +103,7 @@ def components(data, parts, scale, roles):
         no_load_current=value(motor["no_load_a"], "A", "motor"),
         no_load_speed=value(motor["no_load_rpm"], "rpm", "motor"),
         stall_current=value(motor["stall_a_estimate"], "A", "motor"),
+        stall_torque=value(motor["stall_kgf_cm_estimate"], "kgf cm", "motor"),
         gear_ratio=value(motor["gear_ratio"], "", "motor"),
         counts_per_rev=value(scale, "count", "motor"),
     )
@@ -243,6 +244,16 @@ def configure(project, models):
     components(records, parts, scale, roles)
     if power:
         power_profile(plan, records, parts)
+        assumptions = {
+            "format_version": 1,
+            "mass_kg": 0.15,
+            "yaw_radius_m": 0.04,
+            "rolling_coefficient": 0.03,
+            "ramp_s": 0.15,
+            "driver_efficiency": 0.90,
+            "usable_fraction": 0.80,
+        }
+        (extras / "motion-load.json").write_text(json.dumps(assumptions, indent=2) + "\n", encoding="utf-8")
     for name, data in (("plan", plan), ("components", records)):
         (project / f"{name}.json").write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
     (extras / "netlist.json").write_text(
@@ -260,6 +271,9 @@ def configure(project, models):
 POWER_GUIDE = """The pack feeds Pico VSYS directly and the U3V40F6 boosts motor power.
 Review power_study in electrical.json. The pack sweep, load fraction and auxiliary current
 are sensitivity assumptions in extras/netlist.json. They do not establish actual robot demand.
+See energy.json and energy.csv for a separate, ramped duty cycle. The editable values in
+extras/motion-load.json assume 150 g total mass, 40 mm yaw radius of gyration, 0.03 rolling
+resistance, 150 ms ramps, 90% driver efficiency and 80% usable capacity. Verify each assumption.
 The pack envelope excludes leads. Connector limits, thermal margins and protection remain open."""
 
 
