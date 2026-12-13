@@ -445,3 +445,127 @@ class MotionTests(unittest.TestCase):
         self.assertEqual(json.loads(static("001/motion")[1]),
                          {"format_version": 1, "available": False, "reason": "This run has no motion record."})
 
+
+
+FAILED = [{"id": "width", "requirement": "R1", "status": "fail", "value": 125, "unit": "mm", "detail": "125 mm (max 119.9)"}]
+
+
+def make_attempt(project, number, extra=None, report=None, geometry=True):
+    """A failed run as a build leaves it: no manifest, and attempt.json listing what it kept."""
+    run = project / "runs" / number
+    (run / "source").mkdir(parents=True)
+    sources = {"intent.txt": b"brief", "plan.json": json.dumps(PLAN).encode(), "model.py": b"x", "guide.md": b"g"}
+    for name, data in sources.items():
+        (project / name).write_bytes(data)
+    report = report or {"format_version": 1, "status": "failed", "checks": FAILED}
+    payloads = {
+        "report.json": json.dumps(report).encode(),
+        **({"preview.html": studio.MODEL_TAG + b'{"meshes":[]}</script>'} if geometry else {}),
+        **{"source/" + k: v for k, v in sources.items()},
+        **(extra or {}),
+    }
+    for name, data in payloads.items():
+        (run / name).write_bytes(data)
+    record = {"format_version": 1, "run": number, "status": "failed", "files": {k: sha(v) for k, v in payloads.items()}}
+    (run / "attempt.json").write_text(json.dumps(record))
+    return number + "-" + sha((run / "attempt.json").read_bytes())[:12]
+
+
+class AttemptTests(unittest.TestCase):
+    """A failed run's recorded evidence opens for review, apart from candidates and approval."""
+
+    def project(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        return Path(folder.name)
+
+    def read(self, get, path):
+        status, body = get(path)
+        self.assertEqual(status, 200, path)
+        return json.loads(body)
+
+    def test_a_failed_run_is_listed_apart_and_never_approvable(self):
+        project = self.project()
+        make_run(project, "001")
+        attempt = make_attempt(project, "002")
+        before = {p: p.read_bytes() for p in project.rglob("*") if p.is_file()}
+        with session(project) as get:
+            self.assertEqual([row["id"] for row in self.read(get, "runs")], ["001"])
+            self.assertEqual(self.read(get, "attempts"), [{"id": "002", "attempt": attempt}])
+            # The reviewable run stays the default, labelled earlier, and points at the failure.
+            earlier = self.read(get, "latest/summary")
+            self.assertEqual(earlier["attempts"], [{"id": "002", "attempt": attempt}])
+            self.assertEqual(earlier["decision"]["state"], "previous")
+            self.assertIn("Run 002, the latest, did not reach review", earlier["decision"]["headline"])
+            self.assertEqual(earlier["decision"]["actions"][0], {"id": "attempt", "label": "See what failed", "run": "002"})
+            failed = self.read(get, "002/summary")
+            self.assertEqual((failed["candidate"], failed["attempt"], failed["geometry"]), (None, attempt, True))
+            decision = failed["decision"]
+            self.assertEqual((decision["state"], decision["revision"]), ("failed", "Run 002 · failed"))
+            self.assertEqual(decision["headline"], "1 of 1 automatic checks failed.")
+            self.assertEqual(decision["approval"], {"allowed": False, "reason": "A failed run cannot be approved."})
+            self.assertEqual([a["id"] for a in decision["actions"]], ["review", "inspect", "reviewable"])
+            self.assertEqual(decision["actions"][2], {"id": "reviewable", "label": "Back to run 001", "run": "001"})
+            self.assertEqual(get("002/model")[0], 200)
+            self.assertEqual(get("002/manifest.json")[0], 404)  # A failed run has no candidate listing
+            self.assertEqual(get("003/summary")[0], 404)
+        self.assertEqual(before, {p: p.read_bytes() for p in project.rglob("*") if p.is_file()})
+
+    def test_a_build_that_stopped_offers_a_diagnostic_summary(self):
+        project = self.project()
+        error = "model.py stopped with ValueError: deck.steps[2] cut misses the part"
+        make_attempt(project, "001", report={"format_version": 1, "status": "failed", "error": error}, geometry=False)
+        with session(project) as get:  # A failed first build still opens, on its own evidence
+            failed = self.read(get, "latest/summary")
+            decision = failed["decision"]
+            self.assertEqual((failed["geometry"], failed["motion"], failed["checks"]), (False, False, []))
+            self.assertEqual(decision["headline"], "The build stopped before review.")
+            self.assertEqual(decision["finding"]["title"], "Build stopped")
+            self.assertEqual([a["id"] for a in decision["actions"]], ["review"])
+            self.assertEqual(get("001/model")[0], 404)
+
+    def test_a_failed_replay_plays_with_its_failure_marked(self):
+        plan = doodle()
+        plan["motion"]["target"]["path"][2] = [-50, 56]  # The third corner moves, so one side drifts
+        project = self.project()
+        make_run(project, "001")
+        make_attempt(project, "002", recorded(plan))
+        with session(project) as get:
+            self.assertTrue(self.read(get, "002/summary")["motion"])
+            motion = self.read(get, "002/motion")
+        self.assertTrue(motion["available"])
+        failure = next(m for m in motion["marks"] if m["kind"] == "failure" and m["check"] == "motion_path")
+        self.assertGreater(failure["at_s"], 2)
+        self.assertLess(failure["at_s"], 3)
+
+    def test_unsupported_or_changed_records_are_refused(self):
+        project = self.project()
+        make_run(project, "001")
+        record = project / "runs/002/attempt.json"
+        make_attempt(project, "002")
+        valid = json.loads(record.read_text())
+        for broken in (
+            {**valid, "run": "003"},
+            {**valid, "status": "review"},
+            {**valid, "format_version": 2},
+            {**valid, "files": {**valid["files"], "attempt.json": "0" * 64}},
+            {**valid, "files": {"report.json": "short"}},
+        ):
+            record.write_text(json.dumps(broken))
+            with session(project) as get:
+                self.assertEqual(self.read(get, "attempts"), [], broken)
+        record.write_text(json.dumps(valid))
+        # A report that says review is never treated as a failed run, with or without a record.
+        report = project / "runs/002/report.json"
+        original = report.read_bytes()
+        report.write_text(json.dumps({"format_version": 1, "status": "review", "checks": CHECKS}))
+        with session(project) as get:
+            self.assertEqual((self.read(get, "attempts"), len(self.read(get, "runs"))), ([], 1))
+        report.write_bytes(original)
+        with session(project) as get:
+            self.assertEqual(len(self.read(get, "attempts")), 1)
+            report.write_bytes(original + b" ")  # Evidence changed after listing
+            self.assertEqual(get("002/summary")[0], 404)
+            report.write_bytes(original)
+            record.write_text(json.dumps(valid, indent=1))  # The record itself changed after listing
+            self.assertEqual(get("002/summary")[0], 404)

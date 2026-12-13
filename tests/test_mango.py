@@ -22,7 +22,7 @@ mango = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(mango)
 
 import build123d as cad
-from mango import cli
+from mango import cli, runner
 from plan import motion as motion_spec
 from plan import validate
 from synthesize import synthesize
@@ -126,6 +126,12 @@ class ReviewTests(unittest.TestCase):
         self.assertEqual(str(error.exception), expected)
         self.assertEqual(mango.load(self.project / "runs/002/report.json")["error"], expected)
         self.assertIn("Traceback", log.getvalue())  # The full trace stays on the local terminal.
+        # The stopped run records what it kept: its report and sources, but no geometry.
+        record = mango.load(self.project / "runs/002/attempt.json")
+        self.assertEqual((record["format_version"], record["run"], record["status"]), (1, "002", "failed"))
+        self.assertTrue({"report.json", "source/model.py", "source/plan.json"} <= set(record["files"]))
+        self.assertNotIn("assembly.step", record["files"])
+        self.assertNotIn("preview.html", record["files"])
 
     def test_failed_archive_leaves_no_partial_release(self):
         with (
@@ -315,6 +321,16 @@ class ReviewTests(unittest.TestCase):
         notes = (self.project / "runs/002/review.md").read_text(encoding="utf-8")
         self.assertIn(f"**Repair needed.** {len(failures)} of ", notes)
         self.assertIn("- **FAIL**", notes.partition("## Verification")[2].strip().splitlines()[0])
+        # A failed run lists every file it kept in attempt.json, never in a manifest.
+        run = self.project / "runs/002"
+        self.assertFalse((run / "manifest.json").exists())
+        record = mango.load(run / "attempt.json")
+        kept = mango.manifest(run, (p for p in mango.files(run) if p.name != "attempt.json"))
+        self.assertEqual(record["files"], kept)
+        self.assertTrue({"assembly.step", "preview.html", "report.json", "source/plan.json"} <= set(kept))
+        newest = runner.history(self.project)[0]
+        self.assertEqual((newest["run"], newest["status"], newest["candidate"]), ("002", "failed", None))
+        self.assertRegex(newest["attempt"], r"^002-[0-9a-f]{12}$")
         with self.assertRaises(ValueError):
             mango.inspect_candidate(self.project)
         plan["parameters"]["track"] = 92
