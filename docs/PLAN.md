@@ -1,6 +1,6 @@
 # Mango development plan and engineering handoff
 
-**Baseline** — 0.1.0, reviewed 12 December 2026. Now 0.2.0, because M1.2 changed the project formats and compiler.  
+**Baseline** — 0.1.0, reviewed 12 December 2026. Now 0.3.0: 0.2.0 versioned the project formats and compiler (M1.2), and 0.3.0 adds plan format 2 with motion data (M2.1).  
 **Milestones** — M1.1 (reproducible baseline) and M1.2 (project integrity) passed their exit tests locally and in CI on Linux and macOS, and are merged ([pull request #1](https://github.com/keivalya/mango/pull/1)). M2.1 (motion contract) passes locally on a branch. See the [M1.1](milestones/M1.1.md), [M1.2](milestones/M1.2.md) and [M2.1](milestones/M2.1.md) records.  
 **First new capability** — M2.1, a motion specification that can be checked against the exported assembly
 
