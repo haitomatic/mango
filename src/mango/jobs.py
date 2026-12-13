@@ -51,6 +51,8 @@ class Event:
 class Adapter(Protocol):
     """All calls run under the writer lock. Return only recorded run numbers."""
 
+    def validate(self, project: Path, command: Command) -> None: ...
+    def recover(self, project: Path, job: str) -> str | None: ...
     def candidate(self, project: Path) -> str | None: ...
     def resumable(self, project: Path, attempt: str) -> bool: ...
     async def execute(
@@ -138,6 +140,8 @@ class Jobs:
                     self._record(job, "stopping", "Stopping")
                 else:
                     owner.enter_context(locks.hold(self.project))
+                    if self._unfinished():
+                        raise Conflict("Recover unfinished jobs before starting work")
                     self._validate(command)
                     job = uuid4().hex
                     self._record(job, "queued", "Queued")
@@ -164,7 +168,29 @@ class Jobs:
                 task.add_done_callback(release_if_unstarted)
             return job
 
+    def _unfinished(self):
+        rows = self.db.execute(
+            """SELECT job FROM commands WHERE project = ? AND operation != 'stop'
+               AND (SELECT state FROM events WHERE events.job = commands.job
+                    ORDER BY sequence DESC LIMIT 1) IN ('queued', 'running', 'stopping')""",
+            (self.project_id,),
+        )
+        return [row[0] for row in rows]
+
+    def recover(self):
+        """Reconcile abandoned admissions before accepting new work. Never start a build."""
+        with locks.hold(self.project), self.db:
+            for job in self._unfinished():
+                run = self.adapter.recover(self.project, job)
+                if run:
+                    self._record(job, "completed", "Run recovered", run=run)
+                elif self.adapter.resumable(self.project, job):
+                    self._record(job, "interrupted", "Checkpoint saved. Resume to continue.")
+                else:
+                    self._record(job, "failed", "No matching checkpoint. Start a new request.")
+
     def _validate(self, command: Command):
+        self.adapter.validate(self.project, command)
         if command.operation == "resume":
             if self.status(command.target).state != "interrupted" or not self.adapter.resumable(
                 self.project, command.target

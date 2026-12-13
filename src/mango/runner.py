@@ -245,6 +245,7 @@ async def run(
     emit: Callable[[str], None] = lambda _: None,
     *,
     locked: bool = False,
+    attempt: str | None = None,
 ) -> Snapshot:
     """Stream progress, then read the verified artifacts rather than trusting model output.
 
@@ -260,17 +261,20 @@ async def run(
     if locked:
         if not locks.held(project):
             raise RuntimeError("The project lock must be held for this operation.")
-        return await _helper(project, action, candidate, emit, project)
+        return await _helper(project, action, candidate, emit, project, attempt)
     with locks.hold(project):
-        return await _helper(project, action, candidate, emit, project)
+        return await _helper(project, action, candidate, emit, project, attempt)
 
 
-async def _helper(project, action, candidate, emit, owner):
+async def _helper(project, action, candidate, emit, owner, attempt=None):
     args = [sys.executable, "-u", str(SKILL / "scripts" / "mango.py"), action, str(project.resolve())]
     if action == "approve":
         args.extend(["--", candidate])
     # The pipe carries UTF-8 whatever the console uses. Windows would otherwise use its code page.
     env = {**os.environ, "PYTHONIOENCODING": "utf-8"}
+    env.pop("MANGO_BUILD_ATTEMPT", None)
+    if action == "build" and attempt:
+        env["MANGO_BUILD_ATTEMPT"] = attempt
     if owner is not None:
         # The helper locks on its own when an agent runs it. Here this process already holds it.
         env[locks.INHERITED] = str(owner.resolve())
@@ -282,6 +286,7 @@ async def _helper(project, action, candidate, emit, owner):
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.STDOUT,
             start_new_session=os.name == "posix",
+            pass_fds=locks.helper_fds(owner) if owner is not None else (),
         )
     except OSError as exc:
         raise RuntimeError(f"Could not launch CAD helper: {exc}") from exc

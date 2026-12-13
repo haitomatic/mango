@@ -453,7 +453,7 @@ async def resume(project, emit=print, provider=None, model=None):
         return await _resume(project, emit, provider, model)
 
 
-async def _resume(project, emit, provider, model):
+async def _resume(project, emit, provider, model, *, attempt=None):
     state = session(project)
     design(project)  # Refuse plan or geometry formats newer than this Mango
     phase = state.get("phase")
@@ -465,7 +465,7 @@ async def _resume(project, emit, provider, model):
     if phase == "demo":
         if (project / "model.py").read_bytes() != (DOODLE / "model.py").read_bytes():
             raise ValueError("Demo model changed. Inspect it before running mango build.")
-        result = await runner.run(project, emit=emit, locked=True)
+        result = await runner.run(project, emit=emit, locked=True, attempt=attempt)
         state.update(phase="done")
         write_session(project, state)
         return result

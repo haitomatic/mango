@@ -16,6 +16,9 @@ class Script:
         self.finish = asyncio.Event()
         self.calls = []
 
+    def validate(self, project, command):
+        pass
+
     def candidate(self, project):
         assert locks.held(project)
         return self.current
