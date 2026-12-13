@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <link rel="icon" href="data:," />
+  <title>Mango Studio</title>
+  <link rel="stylesheet" href="studio.css" />
+  <header>
+    <strong><i></i>Mango</strong><span class="brand">Studio</span>
+    <select id="runs" aria-label="Review run"></select>
+    <span class="spacer"></span><span id="status">Loading…</span>
+    <details>
+      <summary>Export <span>↓</span></summary>
+      <div id="files"></div>
+    </details>
+  </header>
+  <main>
+    <aside id="explorer">
+      <section>
+        <h2>Design brief</h2>
+        <p id="intent"></p>
+      </section>
+      <div class="title">
+        <h2>Parts <span id="count"></span></h2>
+        <button id="all">Show all</button>
+      </div>
+      <div id="parts"></div>
+    </aside>
+    <article>
+      <div class="heading">
+        <h1 id="name">Assembly</h1>
+        <small id="size"></small>
+      </div>
+      <canvas
+        tabindex="0"
+        aria-label="Assembly. Drag to orbit, Shift-drag to pan, scroll to zoom, or use arrow keys and plus or minus."
+      ></canvas>
+      <div id="message" role="status">Reading assembly…</div>
+      <div id="viewbar">
+        <button id="reset" title="Reset view" aria-label="Reset view">↺</button>
+        <button id="minus" title="Zoom out" aria-label="Zoom out">−</button>
+        <button id="fit">Fit</button><button id="plus" title="Zoom in" aria-label="Zoom in">+</button>
+        <button id="top">Top</button>
+        <button id="explode" aria-pressed="false">Explode</button>
+        <button id="cut" aria-pressed="false">Section</button>
+      </div>
+      <input
+        hidden
+        id="slice"
+        type="range"
+        min="-50"
+        max="50"
+        value="0"
+        aria-label="Section position along X"
+      />
+      <small class="hint">Drag to orbit · Shift-drag to pan · Scroll to zoom</small>
+    </article>
+    <aside id="inspector">
+      <nav>
+        <button id="assembly" aria-pressed="true">Inspect</button><button id="checks">Checks</button
+        ><button id="costs">Costs</button>
+      </nav>
+      <div id="panel"></div>
+    </aside>
+  </main>
+  <footer>
+    <button data-pane="explorer">Parts</button
+    ><button data-pane="model" aria-pressed="true">3D view</button
+    ><button data-pane="inspector">Inspect</button>
+  </footer>
+  <script src="raster.js"></script>
+  <script type="module" src="studio.js"></script>
+</html>

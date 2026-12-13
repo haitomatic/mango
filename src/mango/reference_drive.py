@@ -244,6 +244,13 @@ def configure(project, models):
     components(records, parts, scale, roles)
     if power:
         power_profile(plan, records, parts)
+        balance = {
+            "format_version": 1,
+            "estimated_g": {"deck": 35, "left_wheel": 14, "right_wheel": 14,
+                            "skid": 4, "marker": 17, "controller": 5},
+            "extras_g": 15.5,
+        }
+        (extras / "balance.json").write_text(json.dumps(balance, indent=2) + "\n", encoding="utf-8")
         assumptions = {
             "format_version": 1,
             "mass_kg": 0.15,
@@ -274,6 +281,8 @@ are sensitivity assumptions in extras/netlist.json. They do not establish actual
 See energy.json and energy.csv for a separate, ramped duty cycle. The editable values in
 extras/motion-load.json assume 150 g total mass, 40 mm yaw radius of gyration, 0.03 rolling
 resistance, 150 ms ramps, 90% driver efficiency and 80% usable capacity. Verify each assumption.
+Review the six provisional part masses and combined allowance for wiring and mounts in
+extras/balance.json. These estimates are independent of the energy scenario.
 The pack envelope excludes leads. Connector limits, thermal margins and protection remain open."""
 
 
