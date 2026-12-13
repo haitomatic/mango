@@ -15,9 +15,11 @@ To try it directly from the repo without adding a command to your PATH, run `uv 
 
 **No account needed for the demo.** Run `mango demo` or press **Ctrl+D** in the workspace. Doodle is a small drawing robot with two wheels and a marker. The first CAD build may take a minute. The result leads with how closely the pen followed the square and the check that most needs you, with up to three actions. Select **Open 3D**, then drag to orbit, scroll to zoom, or open **Parts** and hide the deck to inspect the motors.
 
-**Open Mango Studio** with `mango studio doodle` after the build. It opens on the model with the same result and three actions. **Review** opens the leading finding and its evidence, with **Checks**, **Costs** and **History** below. **Inspect** shows the parts and view tools for selecting, isolating, exploding and sectioning. **Export draft** downloads STEP and the other recorded files. Escape steps back one level at a time. Use `--plain` to print the URL without launching a browser. Stop the local server with Ctrl+C. The [browser workspace](milestones/M3.3.md) is read-only. Create, revise and approve designs in the terminal. Studio rechecks the open run when you return to its tab, and a reload shows runs built since it opened.
+**Try Doodle in your browser** with `mango studio --doodle-jobs`. Open the printed link, then select **Try Doodle**. You can stop the build and resume it later. For an existing project, `mango studio doodle` opens the saved model for review.
 
-Select **Inspect** and choose **Left wheel**. Open **View tools** and choose **Explode** to see how the wheel fits onto its motor. **Reset view** in the same menu restores the assembly, and **Back** returns to the result.
+**Review** explains what passed and what still needs checking. Choose **Technical details** for individual checks and measurements. **Files** lists downloads. Escape steps back one level. Stop the server with Ctrl+C. General design changes and approval stay in the terminal.
+
+Select **Explore parts** and choose **Left wheel**. Open **View tools** and choose **Explode** to see how the wheel fits onto its motor. **Reset view** in the same menu restores the assembly, and **Back** returns to the result.
 
 ![Doodle in Studio with the left wheel selected and the assembly exploded](doodle.png)
 

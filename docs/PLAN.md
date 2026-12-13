@@ -382,5 +382,5 @@ First task for the next contributor
 
 - Engineering core — preserve all three Doodle fixtures and the original missing supply case. Compare the static mass scenario to motion assumptions. Add explicit selection of inertia inputs and load sensitivity before changing energy defaults.
 - Product lead — the automated W1 baseline is recorded. Run the participant sessions on W1 and W1.1 with the same saved evidence. Record the top three sources of hesitation and the evidence people missed.
-- Browser and terminal leads — the shared result summary and W1.1 are implemented in the terminal, Studio, `review.md` and the portable viewer. Keep read-only Studio available. Continue [W2.3](milestones/W2.md#w23--browser-rollout) with narrow-screen and keyboard checks for the managed Doodle flow.
+- Browser and terminal leads — the shared result summary and W1.1 are implemented in the terminal, Studio, `review.md` and the portable viewer. Keep read-only Studio available. Continue [W2.3](milestones/W2.md#w23--browser-rollout) with first-time users. Check whether they can explain the simulated result, find remaining physical checks and return to a stopped build without assistance.
 - Verification lead — prepare the missing-rating, incompatible-pin and stale-revision cases before enabling edits. Choose the first firmware target only after reviewing its interface data.

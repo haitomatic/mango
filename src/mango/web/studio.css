@@ -549,29 +549,118 @@ section svg {
   }
 }
 
-body[data-trial] .hint {
-  display: none;
+/* Doodle starts on a sheet of paper. Keep the drawing in place as the job changes. */
+body[data-trial] :is(.hint, #title) { display: none; }
+body[data-trial] article {
+  display: grid;
+  grid-template-columns: minmax(0, 4fr) minmax(0, 5fr);
+  gap: 4vw;
+  padding: 0 max(7vw, (100vw - 1150px)/2);
+  align-items: center;
+  overflow: auto;
+  background:
+    radial-gradient(circle at 74% 48%, #ffdd8d48, transparent 36%),
+    radial-gradient(#dedbcf .7px, transparent .9px) center/24px 24px,
+    #fcfbf6;
 }
+#intro {
+  grid-area: 1 / 2;
+  width: 100%;
+  animation: arrive .55s ease-out;
+}
+#intro svg { display: block; width: 100%; max-height: 78dvh; }
 body[data-trial] #message {
-  top: 48%;
-  transform: translate(-50%, -50%);
-  width: min(380px, 90%);
-  padding: 32px;
-  text-align: center;
-  border: 1px solid var(--line);
-  border-radius: 18px;
-  box-shadow: 0 12px 36px #30230b0a;
+  grid-area: 1 / 1;
+  position: static;
+  transform: none;
+  max-width: 100%;
+  padding: 24px 0;
+  background: transparent;
+  animation: arrive .4s ease-out;
+  overflow-wrap: anywhere;
 }
 #message h1 {
+  font-size: clamp(40px, 5.2vw, 76px);
+  font-weight: 650;
+  line-height: 1.02;
+  letter-spacing: -.045em;
+  text-wrap: balance;
   margin: 0;
-  font-size: 24px;
-  letter-spacing: -0.04em;
 }
 #message p {
-  margin: 8px 0 0;
-  color: var(--soft);
+  font-size: clamp(17px, 1.5vw, 21px);
+  line-height: 1.5;
+  max-width: 34ch;
+  text-wrap: pretty;
+  margin: 22px 0 30px;
 }
 #message button {
-  margin-top: 22px;
-  padding: 10px 24px;
+  border-radius: 99px;
+  min-height: 52px;
+  padding: 0 26px;
+  font-size: 16px;
+  gap: 22px;
+}
+#message [aria-disabled="true"] { opacity: .65; cursor: progress; }
+#message .primary { color: #2b200a; background: #ffb731; }
+#message .primary:hover { background: #ffc854; }
+#message .primary::after { content: "→" / ""; font-size: 21px; }
+#message .stop { border: 1px solid #bfbbaf; }
+#message .stop::before { content: ""; background: currentColor; width: 10px; height: 10px; border-radius: 2px; }
+button { transition: transform .18s, background .18s; }
+button:hover { transform: translateY(-1px); }
+button:active { transform: translateY(1px); }
+.trail { stroke-dasharray: 1; animation: draw 1.4s ease-out; }
+body[data-trial="working"] .trail { animation: draw 2s ease-in-out infinite; }
+body[data-trial="working"] .bot { animation: lift 2s ease-in-out infinite alternate; }
+@keyframes draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes lift { to { transform: translateY(-7px); } }
+@keyframes arrive { from { opacity: 0; transform: translateY(8px); } }
+#result, #panel:not([hidden]) { animation: arrive .25s ease-out; }
+#body ul { padding-left: 19px; line-height: 1.6; }
+#body li + li { margin-top: 8px; }
+#body .lead p + h3 { margin-top: 24px; }
+#body details > summary { line-height: 44px; }
+#body a.file small { margin-left: auto; color: var(--soft); }
+#body > .rows button::after { content: "›"; margin-left: auto; color: var(--soft); }
+@media (min-width: 701px) {
+  #result {
+    inset: auto 0 24px;
+    width: fit-content;
+    max-width: min(880px, 94%);
+    margin: auto;
+    padding: 18px 22px;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    column-gap: 32px;
+    border-radius: 20px;
+    box-shadow: 0 8px 28px #3427090c;
+    background: var(--paper);
+  }
+  #finding { grid-column: 1; margin-top: 3px; }
+  #actions { grid-area: 1 / 2 / 3; margin: 0; }
+  .hint { bottom: auto; top: 18px; }
+  body:not([data-panel="open"]):not([data-mode="inspect"]) canvas {
+    height: calc(100% - var(--result, 0px));
+  }
+}
+@media (max-width: 700px) {
+  body[data-trial] article {
+    grid-template-columns: 1fr;
+    grid-template-rows: auto auto;
+    align-content: safe center;
+    padding: 20px 24px;
+    gap: 10px;
+    text-align: center;
+  }
+  #intro { grid-area: 1 / 1; }
+  #intro svg { max-height: 41dvh; }
+  body[data-trial] #message { grid-area: 2 / 1; padding: 0; }
+  #message p { margin: 16px auto 22px; }
+  #message button { width: min(100%, 340px); margin: auto; }
+  #actions button { padding: 0 9px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::after, *::before { animation: none !important; }
 }

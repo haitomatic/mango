@@ -2,7 +2,7 @@
 
 Describe a robot in your terminal. Mango creates an editable 3D model, a parts list and a guide. Open Mango Studio in your browser to inspect the design.
 
-![Doodle, a two-wheel drawing robot, in Mango Studio with its simulated result and the check to review next](docs/studio.png)
+![Doodle, a two-wheel drawing robot, in Mango Studio after a simulated drawing test](docs/studio.png)
 
 ## Try Doodle
 
@@ -12,11 +12,12 @@ With [uv](https://docs.astral.sh/uv/) installed, run these commands from the rep
 
 ```sh
 uv tool install --python 3.12 .
-mango --plain demo
-mango studio doodle
+mango studio --doodle-jobs
 ```
 
-Studio opens on the robot and one result: how closely the pen followed the square in simulation, and the check that most needs you. Select **Review** for the evidence behind it, or **Inspect** to select a wheel. Drag to rotate. Press **Ctrl+C** in the terminal to stop Studio.
+Open the link in your terminal and select **Try Doodle**. When the model appears, drag to turn it or select a wheel to see how it works. **Review** shows what the simulation checked. Press Ctrl+C in the terminal to stop Studio.
+
+![Meet Doodle in Mango Studio](docs/doodle-welcome.png)
 
 ## Design your own robot
 
@@ -32,9 +33,9 @@ Mango saves projects in `./robots/`. Each result leads with one finding. Use the
 
 ## Project status
 
-**Available now** · Terminal design and revision, a review that leads with the most important finding in the terminal, Studio and every report, CAD checks, motion simulation and STEP export. The [Doodle engineering examples](docs/milestones/M3.2.md) also explore wiring, cost, energy use and balance.
+**Available now** · Try Doodle in the browser. Create and revise your own robots in the terminal, then open them with `mango studio PROJECT`. Explore [wiring, costs and battery estimates](docs/milestones/M3.2.md).
 
-**Next** · Creating and editing designs in Studio. Studio is read-only today.
+**Next** · Create and edit your own designs in Studio.
 
 Mango produces digital prototypes. Physical testing and manufacturing are outside the current scope.
 

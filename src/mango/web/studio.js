@@ -59,7 +59,21 @@ function pair(parent, title, value, note = "") {
 }
 const usd = (cents) => (cents == null ? "Unpriced" : "$" + (cents / 100).toFixed(2));
 const human = (key) => key.charAt(0).toUpperCase() + key.slice(1).replaceAll("_", " ");
-const named = (id) => parts.find((m) => m.id === id)?.name ?? id;
+const doodleParts = {
+  deck: ["Body", "Holds the pen upright and keeps the other parts together."],
+  controller: ["Controller", "Tells each wheel when to turn and how fast to go."],
+  battery: ["Battery", "Powers the controller and both motors."],
+  marker: ["Pen", "Leaves a line as Doodle moves across the paper."],
+  skid: ["Glide", "Supports the back of Doodle as it slides over the paper."],
+  left_motor: ["Left motor", "Turns the left wheel. The two motors steer by changing speed."],
+  right_motor: ["Right motor", "Turns the right wheel. The two motors steer by changing speed."],
+  left_wheel: ["Left wheel", "Rolls together with the right wheel to draw a straight line."],
+  right_wheel: ["Right wheel", "Rolls together with the left wheel to draw a straight line."],
+};
+function named(id) {
+  if (demo && doodleParts[id]) return doodleParts[id][0];
+  return parts.find((m) => m.id === id)?.name ?? id;
+}
 const MARKS = { fail: ["×", "Failed"], manual: ["◇", "Open"], pass: ["✓", "Passed"], state: ["!", "Attention"] };
 function mark(status, parent) {
   const [symbol, word] = MARKS[status] ?? ["·", status];
@@ -139,13 +153,32 @@ document.addEventListener("keydown", (e) => {
 });
 
 // The default state: the model, one sentence and up to three actions.
+function simpleReview() {
+  return ["ready", "approved"].includes(info.decision.state) && !info.decision.counts.fail;
+}
+
+function overview() {
+  const d = info.decision;
+  const traced = demo && d.checks.some(row => row.id === "motion_path" && row.status === "pass");
+  if (traced) return "Doodle traced the square in simulation.";
+  if (d.checks.some(row => row.id === "motion_path" && row.status === "pass"))
+    return "The robot followed its planned path in simulation.";
+  if (d.counts.manual) return "Some checks still need a person.";
+  if (!d.counts.pass) return "Open Review to see what’s been checked.";
+  return "The automatic checks passed.";
+}
+
 function result() {
   const d = info.decision;
-  get("headline").textContent = d.headline;
+  const simple = simpleReview();
+  get("headline").textContent = simple ? "Your 3D model is ready" : d.headline;
   const finding = d.finding;
-  get("finding").hidden = !finding;
+  get("finding").hidden = !simple && !finding;
   get("mark").replaceChildren();
-  if (finding) {
+  if (simple) {
+    get("finding-title").textContent = "";
+    get("finding-detail").textContent = overview();
+  } else if (finding) {
     mark(finding.status, get("mark"));
     get("finding-title").textContent = finding.title + ".";
     get("finding-detail").textContent = finding.detail.split(/(?<=\.) /)[0];
@@ -159,9 +192,10 @@ function result() {
       export: (e) => start(exportView(), e.currentTarget),
       latest: () => switchRun(runs[0].id),
     }[action.id];
-    if (handler) button(action.label, row, handler, index ? "" : "primary").dataset.action = action.id;
+    const label = {inspect: "Explore parts", export: "Files"}[action.id] || action.label;
+    if (handler) button(label, row, handler, index ? "" : "primary").dataset.action = action.id;
   });
-  get("revision").textContent = d.revision;
+  get("revision").textContent = simple && runs.length === 1 && d.state === "ready" ? "" : d.revision;
   get("context").textContent = "";
   get("result").hidden = false;
 }
@@ -194,7 +228,7 @@ function leave() {
 // While the result card is out of view, the header keeps the leading finding as context.
 function context() {
   const finding = info?.decision.finding;
-  get("context").textContent = finding ? finding.title : "";
+  get("context").textContent = finding && !simpleReview() ? finding.title : "";
 }
 get("fit").onclick = () => view.fit();
 get("partlist").onclick = (e) => start(partsView(), /** @type {HTMLElement} */ (e.currentTarget));
@@ -280,7 +314,7 @@ function partsView() {
         });
         row.classList.toggle("selected", m.id === selected);
         node("i", "", row, "swatch").style.backgroundColor = m.color;
-        node("span", m.name, row);
+        node("span", named(m.id), row);
         if (!m.input.checked) node("small", "Hidden", row);
       }
       if (parts.some((m) => !m.input.checked)) button("Show all", body, () => (showAll(), render()), "wide");
@@ -291,12 +325,13 @@ function partsView() {
 function partView(id) {
   const part = parts.find((m) => m.id === id);
   return {
-    title: part.name,
+    title: named(id),
     render(body) {
+      if (demo && doodleParts[id]) node("p", doodleParts[id][1], body);
       const actions = node("div", "", body, "inline");
       if (isolated) button("Show all", actions, () => (showAll(), view.highlight([id]), render()), "primary");
       else
-        button("Isolate", actions, () => {
+        button("Show only this part", actions, () => {
           isolated = view.save();
           for (const m of parts) m.input.checked = m === part;
           view.fit();
@@ -309,18 +344,21 @@ function partView(id) {
         render();
       });
       const block = node("section", "", body);
-      pair(block, "Part ID", part.id);
-      pair(block, "Size", part.high.map((v, k) => +(v - part.low[k]).toFixed(2)).join(" × ") + " mm", "Measured in CAD");
+      const details = node("details", "", block);
+      node("summary", "Technical details", details);
+      if (named(id) !== part.name) pair(details, "Name", part.name);
+      pair(details, "Part ID", part.id);
+      pair(details, "Size", part.high.map((v, k) => +(v - part.low[k]).toFixed(2)).join(" × ") + " mm", "Measured in CAD");
       const body_ = info.balance?.parts?.find((row) => row.id === id);
       if (body_)
-        pair(block, "Mass", body_.mass_g ? body_.mass_g + " g" : "Unknown",
+        pair(details, "Mass", body_.mass_g ? body_.mass_g + " g" : "Unknown",
           body_.mass_g == null ? "Missing" : body_.source === "estimated" ? "Estimated" : "From records");
       const line = info.costs?.lines.find((row) => row.instances.includes(id));
-      if (line?.part_number) pair(block, "Part number", line.part_number, "From records");
-      if (line) pair(block, "Unit price", line.quote ? usd(line.quote.unit_cents) : "Unpriced",
+      if (line?.part_number) pair(details, "Part number", line.part_number, "From records");
+      if (line) pair(details, "Unit price", line.quote ? usd(line.quote.unit_cents) : "Unpriced",
         line.quote ? `${line.quote.seller}, ${line.quote.date}` : "");
       const related = info.decision.checks.filter((row) => row.parts.includes(id));
-      if (related.length) evidenceList(body, "Checks about this part", related);
+      if (related.length) evidenceList(details, "Checks about this part", related);
     },
   };
 }
@@ -392,9 +430,43 @@ function files(body, names) {
 
 /** @returns {View} */
 function reviewView() {
-  const d = info.decision;
+  if (!simpleReview()) return technicalView();
   return {
     title: "Review",
+    render(body) {
+      const block = node("section", "", body, "lead");
+      node("h3", "What we checked", block);
+      node("p", overview(), block);
+      if (demo) {
+        const notes = {
+          running_fit: "Can both wheels spin freely?",
+          retention: "Does the pen stay in place?",
+          trace: "Does the drawing match the square on paper?",
+        };
+        const open = info.decision.checks.filter(row => row.status === "manual");
+        if (open.length) {
+          node("h3", "Still to check in real life", block);
+          const list = node("ul", "", block);
+          const questions = new Set(open.map(row => notes[row.id] ||
+            (row.id.startsWith("component_") ? "Do the parts match the ones in the design?" : "See the remaining checks in Technical details.")));
+          for (const question of questions) node("li", question, list);
+        }
+      } else if (info.decision.finding) {
+        node("p", info.decision.finding.title, block);
+      }
+      const links = node("div", "", body, "rows");
+      if (info.costs) button("Estimated cost", links, () => push(costsView()));
+      if (runs.length > 1) button("History", links, () => push(historyView()));
+      button("Technical details", links, () => push(technicalView())).dataset.action = "details";
+    },
+  };
+}
+
+/** @returns {View} */
+function technicalView() {
+  const d = info.decision;
+  return {
+    title: "Technical details",
     render(body) {
       const finding = d.finding;
       if (finding) {
@@ -556,17 +628,23 @@ function massView() {
 /** @returns {View} */
 function exportView() {
   return {
-    title: info.decision.state === "approved" ? "Export files" : "Export draft",
+    title: info.decision.state === "approved" ? "Files" : "Draft files",
     render(body) {
-      node("p", "Recorded files from this run. A download does not approve the design.", body, "quiet");
+      const labels = {
+        "assembly.step": "3D model", "costs.csv": "Cost estimate", "connections.csv": "Wiring",
+        "quantities.csv": "Parts list", "energy.csv": "Power use", "balance.json": "Balance",
+      };
       const list = node("div", "", body, "rows");
       list.dataset.rows = "files";
+      const details = node("details", "", body, "brief");
+      node("summary", "Technical details", details);
       for (const file of [...info.downloads, "manifest.json"]) {
-        const link = node("a", file, list, "file");
+        const link = node("a", labels[file] || file, labels[file] ? list : details, "file");
+        if (labels[file]) node("small", file.split(".").pop().toUpperCase(), link);
         link.href = run + "/" + file;
         link.download = file;
       }
-      node("p", "STEP keeps assembly coordinates. The 3D view is centred for display.", body, "quiet");
+      node("p", "STEP keeps the original part positions. The 3D view centers them for display.", details, "quiet");
     },
   };
 }
@@ -626,6 +704,7 @@ function switchRun(id) {
 async function load() {
   const n = ++request;
   const message = get("message");
+  const fromDemo = message.contains(document.activeElement);
   message.hidden = false;
   message.textContent = "Reading assembly…";
   canvas.style.visibility = "hidden";
@@ -653,7 +732,8 @@ async function load() {
     result();
     canvas.style.visibility = "visible";
     message.hidden = true;
-    say(`${model.name}, ${info.decision.revision}. ${info.decision.headline}`);
+    if (fromDemo) get("actions").querySelector("button")?.focus({ preventScroll: true });
+    say(simpleReview() ? overview() : info.decision.headline);
     if (keep === "History") {
       start(reviewView(), keepOpener);
       push(historyView());
@@ -691,7 +771,7 @@ async function refresh() {
       const target = actions.querySelector(`[data-action="${focused}"]`) || actions.querySelector("button");
       /** @type {HTMLElement|null} */ (target)?.focus();
     }
-    say(`${info.decision.revision}. ${info.decision.headline}`);
+    say(simpleReview() ? overview() : info.decision.headline);
   } catch (error) {
     if (n !== request) return;
     if (inspecting) leave();
@@ -711,16 +791,25 @@ document.addEventListener("visibilitychange", () => {
 });
 
 // A managed demo can exist before its first assembly. Only the server grants write access.
+let demo = false;
 let trialActive = false;
 let token = "";
 let stream;
 const message = get("message");
 
 function card(title, detail, label = "", action = null) {
+  const restore = message.contains(document.activeElement);
+  document.body.dataset.trial = label === "Stop" ? "working" : "idle";
   message.replaceChildren();
-  node("h1", title, message);
+  const heading = node("h1", title, message);
   node("p", detail, message);
-  if (label) button(label, message, action, "primary");
+  if (label) {
+    const next = button(label, message, action, label === "Stop" ? "stop" : "primary");
+    if (restore) next.focus({ preventScroll: true });
+  } else if (restore) {
+    heading.tabIndex = -1;
+    heading.focus({ preventScroll: true });
+  }
 }
 
 function disconnected() {
@@ -730,7 +819,9 @@ function disconnected() {
 
 async function submitJob(route, id = crypto.randomUUID()) {
   stream?.close();
-  card("Updating Doodle…", "Waiting for Studio.");
+  const control = message.querySelector("button");
+  if (control?.getAttribute("aria-disabled") === "true") return;
+  control?.setAttribute("aria-disabled", "true");
   try {
     const response = await fetch(route, {
       method: "POST",
@@ -757,18 +848,21 @@ async function watch(job) {
     if (update.state === "completed") {
       stream?.close();
       trialActive = false;
+      get("intro").hidden = true;
       delete document.body.dataset.trial;
       switchRun(update.run);
     } else if (update.state === "interrupted") {
       stream?.close();
-      card("Build stopped", "Continue from the saved Doodle project.", "Resume", () => submitJob(route + "/resume"));
+      card("Build stopped", "Your work is saved. Pick up where you left off.", "Resume", () => submitJob(route + "/resume"));
     } else if (update.state === "failed") {
       stream?.close();
       card("Doodle couldn’t finish", "Start a fresh demo with mango studio --doodle-jobs in your terminal.");
     } else if (update.state === "stopping") {
       card("Stopping Doodle…", "Waiting for the current step to close.");
     } else {
-      card("Building Doodle", update.message, "Stop", () => submitJob(route + "/stop"));
+      card("Building Doodle", update.stage === "cad"
+        ? "Putting the parts together and testing the drawing in simulation."
+        : "Getting the parts ready.", "Stop", () => submitJob(route + "/stop"));
     }
   }
   try {
@@ -791,7 +885,9 @@ async function watch(job) {
 }
 
 async function connect() {
+  demo = true;
   trialActive = true;
+  get("intro").hidden = false;
   document.body.dataset.trial = "true";
   canvas.style.visibility = "hidden";
   get("name").textContent = "Doodle";
@@ -801,7 +897,7 @@ async function connect() {
     const session = await response.json();
     token = session.token;
     if (session.job) return watch(session.job);
-    card("Meet Doodle", "Build a small drawing robot on your computer, then explore its parts in 3D.",
+    card("Meet Doodle", "Two wheels, one pen. Make a 3D model of a little robot that draws a square.",
       "Try Doodle", () => submitJob("jobs"));
   } catch {
     disconnected();

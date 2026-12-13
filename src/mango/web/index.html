@@ -16,6 +16,68 @@
         tabindex="0"
         aria-label="Assembly. Drag to orbit, Shift-drag to pan, scroll to zoom. With the view focused use the arrow keys to orbit, Shift and the arrow keys to pan, plus or minus to zoom, F to fit, R to reset and Escape to clear the selection."
       ></canvas>
+      <div id="intro" hidden aria-hidden="true">
+        <svg viewBox="0 0 540 470" fill="none" xmlns="http://www.w3.org/2000/svg">
+          <defs>
+            <linearGradient id="deck" x2=".85" y2="1">
+              <stop stop-color="#ffdc65"/><stop offset="1" stop-color="#ffac22"/>
+            </linearGradient>
+            <linearGradient id="ink">
+              <stop stop-color="#b73325"/><stop offset=".35" stop-color="#ff7760"/>
+              <stop offset=".65" stop-color="#f74733"/><stop offset="1" stop-color="#c63123"/>
+            </linearGradient>
+            <linearGradient id="tire" x2=".5" y2="1">
+              <stop stop-color="#50617a"/><stop offset=".45" stop-color="#283448"/><stop offset="1" stop-color="#111a28"/>
+            </linearGradient>
+            <radialGradient id="shade">
+              <stop stop-color="#644627" stop-opacity=".27"/><stop offset="1" stop-color="#643727" stop-opacity="0"/>
+            </radialGradient>
+            <g id="wheel">
+              <path d="M-18-77a65 82 0 1 0 0 164l23-10V-87Z" fill="url(#tire)"/>
+              <ellipse cy="-5" rx="65" ry="82" fill="#202b3c" stroke="#475468" stroke-width="2"/>
+              <ellipse cy="-5" rx="50" ry="65" fill="#35435a" stroke="#151e2e" stroke-width="4"/>
+              <g transform="translate(0 -5) scale(.76 1)" fill="#131c2b" stroke="#53607a" stroke-width="2">
+                <circle cy="-40" r="14"/><circle cy="40" r="14"/>
+                <circle cx="35" cy="-20" r="14"/><circle cx="-35" cy="-20" r="14"/>
+                <circle cx="35" cy="20" r="14"/><circle cx="-35" cy="20" r="14"/>
+                <circle r="16" fill="#8c98a6"/><circle r="10" fill="#dde1e1"/>
+              </g>
+            </g>
+          </defs>
+          <path d="M330 329 169 404 29 333 190 258Z" stroke="#ec6a51" stroke-width="5" stroke-linejoin="round" opacity=".18"/>
+          <path class="trail" pathLength="1" d="M330 329 169 404 29 333 190 258Z" stroke="#ec6248" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+          <ellipse cx="311" cy="333" rx="224" ry="77" fill="url(#shade)"/>
+          <g class="bot">
+            <use href="#wheel" transform="translate(190 237) skewY(17)"/>
+            <path d="M213 230 403 304" stroke="#647285" stroke-width="45"/>
+            <path d="M213 222 403 296" stroke="#b4bfcb" stroke-width="24"/>
+            <path d="M302 202h38v91l-13 23h-12l-13-23Z" fill="url(#ink)"/>
+            <path d="M314 315h14l-4 13h-6Z" fill="#872118"/>
+            <g transform="matrix(.85 .34 -.83 .43 311 129)">
+              <rect y="24" width="249" height="238" rx="31" fill="#b9610c"/>
+              <rect y="7" width="249" height="238" rx="31" fill="#e48912"/>
+              <rect width="249" height="238" rx="31" fill="url(#deck)" stroke="#ffe091" stroke-width="3"/>
+              <path d="M27 95v54m18-54v54m155-54v54m18-54v54" stroke="#a05c0e" stroke-width="9" stroke-linecap="round"/>
+              <rect x="53" y="15" width="143" height="62" rx="12" fill="#075e56"/>
+              <rect x="40" y="159" width="169" height="66" rx="16" fill="#29384c"/>
+            </g>
+            <g transform="matrix(.85 .34 -.83 .43 311 107)">
+              <rect x="53" y="15" width="143" height="62" rx="12" fill="#16998a"/>
+              <rect x="78" y="29" width="47" height="32" rx="4" fill="#175854"/>
+              <path d="M146 31h25m-25 14h25m-25 14h25" stroke="#f9d895" stroke-width="5"/>
+              <rect x="40" y="159" width="169" height="66" rx="16" fill="#536983"/>
+              <path d="M65 192h29m-14-14v28m72-14h29" stroke="#cfd9e0" stroke-width="5" stroke-linecap="round"/>
+            </g>
+            <ellipse cx="321" cy="216" rx="37" ry="16" fill="#ce7410"/>
+            <path d="M284 193h74v24a37 16 0 0 1-74 0Z" fill="#ed9014"/>
+            <ellipse cx="321" cy="193" rx="37" ry="16" fill="#ffce44"/>
+            <path d="M302 45h38v148a19 8 0 0 1-38 0Z" fill="url(#ink)"/>
+            <path d="M302 84a19 8 0 0 0 38 0v8a19 8 0 0 1-38 0Z" fill="#ffe9cf"/>
+            <ellipse cx="321" cy="45" rx="19" ry="8" fill="#ff917b"/>
+            <use href="#wheel" transform="translate(452 306) skewY(17)"/>
+          </g>
+        </svg>
+      </div>
       <div id="message" role="status">Reading assembly…</div>
       <section id="result" aria-label="Result" hidden>
         <p id="headline"></p>
@@ -42,7 +104,7 @@
         <output id="amount-value" for="amount"></output>
         <button id="done">Done</button>
       </div>
-      <small class="hint">Drag to orbit · Shift-drag to pan · Scroll to zoom</small>
+      <small class="hint">Drag to turn · Select a part to explore</small>
       <p id="announce" class="sr" aria-live="polite"></p>
     </article>
     <aside id="panel" hidden aria-labelledby="panel-title">
