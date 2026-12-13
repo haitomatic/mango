@@ -57,6 +57,7 @@ WHEEL_REQUIRED = (
     "mango/skill/scripts/lock.py",
     "mango/skill/scripts/mango.py",
     "mango/skill/scripts/plan.py",
+    "mango/skill/scripts/power.py",
     "mango/skill/scripts/preview.html",
     "mango/skill/scripts/preview.py",
     "mango/skill/scripts/simulate.py",

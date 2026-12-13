@@ -107,7 +107,7 @@ def write_csv(path, rows):
         csv.writer(out).writerows([literal(cell) for cell in row] for row in rows)
 
 
-def review(run, plan, report, simulation=None, records=None):
+def review(run, plan, report, simulation=None, records=None, electrical=None):
     fields = ("id", "name", "material", "process")
     rows = [fields, *([part[k] for k in fields] for part in plan["parts"])]
     write_csv(run / "BOM.csv", rows)
@@ -116,7 +116,7 @@ def review(run, plan, report, simulation=None, records=None):
 
         write_csv(run / "quantities.csv", quantity_rows(records))
 
-    has_electrical = (run / "electrical.json").exists()
+    has_electrical = electrical is not None
     lines = [
         f"# {plan['name']} · Run {run.name}",
         "",
@@ -152,6 +152,10 @@ def review(run, plan, report, simulation=None, records=None):
         lines.append(f"- **{row['status'].upper()}** · {key} / {row['id']} — {row['detail']}")
     if simulation:
         lines.extend(["", "## Motion simulation", "", *simulation.summary()])
+    if electrical and "power_study" in electrical:
+        from power import summary as power_summary
+
+        lines.extend(["", *power_summary(electrical["power_study"])])
     if records:
         from components import summary
 
@@ -305,7 +309,7 @@ def build(project):
             # A candidate must describe the files the reviewer will approve. Never issue a stale one.
             failed = True
             report.update(status="failed", error="Design files changed during the build. Rebuild them.")
-        review(run, plan, report, simulation, records)
+        review(run, plan, report, simulation, records, electrical)
         dump(run / "report.json", report)
         if not failed:
             dump(run / "manifest.json", manifest(run, files(run)))

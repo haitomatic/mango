@@ -7,13 +7,16 @@ from . import DOODLE, skill_module
 from .drive import catalog, vendor_bytes
 
 
-def load_models(directory):
+def load_models(directory, *, power=False):
     # Validate both inputs before reserving a project.
     parts = catalog()
-    return {
+    models = {
         "motor": vendor_bytes(directory / "motors.zip", parts["motor"]),
         "driver": vendor_bytes(directory / "driver.step", parts["driver"]),
     }
+    if power:
+        models["regulator"] = vendor_bytes(directory / "regulator.step", parts["regulator"])
+    return models
 
 
 def layout(plan, parts, commands):
@@ -64,9 +67,9 @@ def value(number, unit, source):
     return {"value": number, "unit": unit, "source": source}
 
 
-def components(data, parts, scale):
+def components(data, parts, scale, roles):
     motor, driver = parts["motor"], parts["driver"]
-    for role in ("motor", "driver"):
+    for role in roles:
         part = parts[role]
         data["sources"].extend(
             [
@@ -150,21 +153,114 @@ def components(data, parts, scale):
     )
 
 
+def power_profile(plan, records, parts):
+    electrical = skill_module("electronics")
+    pack, boost = parts["battery"], parts["regulator"]
+    plan["name"] = "Doodle Power"
+    length, width, height = pack["size_mm"]
+    plan["parameters"].update(pack_length=length, pack_width=width, pack_height=height)
+    plan["assumptions"][3] = (
+        "Vendor STEP for motors, driver and boost board. Pack uses published body dimensions without leads."
+    )
+    plan["interfaces"][-1] = (
+        "Pack feeds VSYS and regulator VIN. Boost output feeds driver VIN. Encoder supply is Pico 3V3."
+    )
+    plan["features"][-1]["operation"] = (
+        "Place pack and boost board behind marker, Pico and driver in front."
+    )
+    battery = next(item for item in plan["parts"] if item["id"] == "battery")
+    battery.update(name=pack["name"], material="1S LiPo", process="Published body envelope")
+    plan["parts"].append(
+        {"id": "regulator", "name": boost["name"], "material": "Populated PCB", "process": "Vendor STEP"}
+    )
+    plan["checks"].append(
+        {
+            "id": "pack_clearance",
+            "requirement": "R1",
+            "kind": "gap",
+            "a": "battery",
+            "b": "regulator",
+            "min": 2,
+        }
+    )
+    records["sources"].append(
+        {
+            "id": "battery",
+            "kind": "datasheet",
+            "date": parts["source_date"],
+            "url": pack["specs"],
+            "rights": "Manufacturer specifications, linked only",
+        }
+    )
+    items = {r["id"]: r for r in records["components"]}
+    items["mounting_pad"].update(quantity=4, notes="One per board and pack. Thickness unresolved.")
+    items["battery_pack"].update(
+        name=pack["name"],
+        part_number="SPMX8001S30",
+        pins=electrical.pins("battery", electrical.POWER),
+        properties={
+            "size": value(pack["size_mm"], "mm", "battery"),
+            "mass": value(pack["mass_g"], "g", "battery"),
+            "voltage": value(pack["nominal_v"], "V", "battery"),
+            "capacity": value(pack["capacity_mah"], "mAh", "battery"),
+            "continuous_current": value(pack["continuous_a"], "A", "battery"),
+        },
+        notes="Pack rating only. Connector limits, protection, switch, leads and voltage sag unresolved.",
+    )
+    records["components"].append(
+        {
+            "id": "boost",
+            "name": boost["name"],
+            "kind": "purchased",
+            "parts": ["regulator"],
+            "part_number": "4013",
+            "revision": None,
+            "status": "proposed",
+            "pins": electrical.pins("regulator", electrical.POWER),
+            "properties": {
+                "size": value(boost["step_mm"], "mm", "regulator_cad"),
+                "mass": value(boost["mass_g"], "g", "regulator"),
+                "voltage": {
+                    **value(boost["output_v"], "V", "regulator"),
+                    "tolerance": boost["output_v"] * boost["accuracy_fraction"],
+                },
+                "continuous_current": None,
+            },
+            "notes": "Voltage describes output. Continuous output depends on input and cooling.",
+        }
+    )
+
+
 def configure(project, models):
     parts = catalog()
     extras = project / "extras"
     plan = json.loads((project / "plan.json").read_text(encoding="utf-8"))
     records = json.loads((project / "components.json").read_text(encoding="utf-8"))
     scale = layout(plan, parts, run_path(str(DOODLE / "extras" / "square.py"))["commands"])
-    components(records, parts, scale)
+    electrical = skill_module("electronics")
+    power = "regulator" in models
+    roles = ("motor", "driver", "regulator") if power else ("motor", "driver")
+    components(records, parts, scale, roles)
+    if power:
+        power_profile(plan, records, parts)
     for name, data in (("plan", plan), ("components", records)):
         (project / f"{name}.json").write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
     (extras / "netlist.json").write_text(
-        json.dumps(skill_module("electronics").template(), indent=2) + "\n", encoding="utf-8"
+        json.dumps(electrical.template(electrical.POWER if power else electrical.PROFILE), indent=2)
+        + "\n",
+        encoding="utf-8",
     )
     for role, data in models.items():
         (extras / f"{role}.step").write_bytes(data)
-    (project / "guide.md").write_text(GUIDE, encoding="utf-8")
+    (project / "guide.md").write_text(
+        GUIDE.format(supply=POWER_GUIDE if power else "VSYS has no source."), encoding="utf-8"
+    )
+
+
+POWER_GUIDE = """The pack feeds Pico VSYS directly and the U3V40F6 boosts motor power.
+Review power_study in electrical.json. The pack sweep, load fraction and auxiliary current
+are sensitivity assumptions in extras/netlist.json. They do not establish actual robot demand.
+The pack envelope excludes leads. Connector limits, thermal margins and protection remain open."""
 
 
 GUIDE = """# Doodle Drive · digital study
@@ -178,7 +274,7 @@ Replay assumes ideal rolling, instantaneous speed changes and no missed counts.
 
 The proposed Pico controls a DRV8833 with one channel per motor. Both quadrature encoders feed
 back to the Pico. Review the proposed GP2–GP9 assignments in connections.csv and the load estimates in
-electrical.json. VSYS has no source. Supply regulation, loaded behavior and costs are open.
+electrical.json. {supply} Supply regulation, loaded behavior and costs are open.
 This is a software study only. The project and its snapshots contain vendor CAD. Check rights
 before sharing any files or approval archives.
 """

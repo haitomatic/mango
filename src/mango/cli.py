@@ -68,6 +68,7 @@ def arguments(argv):
     parser.add_argument("--model", "-m", help="model name passed to that provider")
     parser.add_argument("--project", "-o", type=Path, help="new output directory for a prompt or demo")
     parser.add_argument("--cad-dir", type=Path, help="vendor models for demo or drive (motors.zip and driver.step)")
+    parser.add_argument("--power", action="store_true", help="include regulator.step in the drive demo")
     parser.add_argument("--plain", action="store_true", help="stream text and exit without the TUI")
     parser.add_argument("args", nargs="*", help=argparse.SUPPRESS)
     opts = parser.parse_intermixed_args(argv)
@@ -83,6 +84,8 @@ def arguments(argv):
         parser.error("--project sets the destination for a new design or demo")
     if opts.cad_dir and opts.action not in ("drive", "demo"):
         parser.error("--cad-dir is only used with drive or demo")
+    if opts.power and (opts.action != "demo" or not opts.cad_dir):
+        parser.error("--power requires demo --cad-dir PATH")
     return opts
 
 
@@ -162,7 +165,7 @@ def main(argv=None):
         if action == "design":
             project = workflow.begin(" ".join(args), opts.provider, opts.model, opts.project)
         elif action == "demo":
-            project = workflow.demo(opts.project, opts.cad_dir)
+            project = workflow.demo(opts.project, opts.cad_dir, power=opts.power)
         elif action != "home":
             project = locate(args[0])
             if action == "revise":

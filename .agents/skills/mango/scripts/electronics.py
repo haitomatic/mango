@@ -4,6 +4,7 @@ from dataclasses import asdict, dataclass
 from html import escape
 
 PROFILE = "doodle-drive-v1"
+POWER = "doodle-power-v1"
 GPIO = {f"controller.GP{i}" for i in range(2, 10)}
 PARTS = {"controller": "SC0915", "driver": "2130", "left_motor": "5133", "right_motor": "5133"}
 SOURCES = {
@@ -21,7 +22,7 @@ class Finding:
     requirement: str = "R2"
 
 
-def template():
+def template(profile=PROFILE):
     """Ordered endpoints are source first, except on common return."""
     nets = {
         "return": ["battery.GND", "controller.GND", "driver.GND", "left_motor.GND", "right_motor.GND"],
@@ -36,12 +37,18 @@ def template():
             nets[f"{side}_control_{n}"] = [f"controller.GP{2 + pin}", f"driver.{channel}IN{n}"]
             nets[f"{side}_winding_{n}"] = [f"driver.{channel}OUT{n}", f"{side}_motor.M{n}"]
             nets[f"{side}_encoder_{phase}"] = [f"{side}_motor.{phase}", f"controller.GP{6 + pin}"]
-    return {"format_version": 1, "profile": PROFILE, "nets": nets}
+    result = {"format_version": 1, "profile": profile, "nets": nets}
+    if profile == POWER:
+        nets["return"].append("regulator.GND")
+        nets["system_supply"] = ["battery.VOUT", "controller.VSYS", "regulator.VIN"]
+        nets["motor_supply"] = ["regulator.VOUT", "driver.VIN"]
+        result["scenario"] = {"low_v": 3.3, "high_v": 4.2, "load_fraction": 0.3, "auxiliary_a": 0.1}
+    return result
 
 
-def pins(instance):
+def pins(instance, profile=PROFILE):
     result = []
-    for net, endpoints in template()["nets"].items():
+    for net, endpoints in template(profile)["nets"].items():
         for endpoint in endpoints:
             owner, name = endpoint.split(".")
             if owner == instance:
@@ -52,23 +59,29 @@ def pins(instance):
 
 
 def check_connections(data, instances):
-    reference = template()
+    profile = data.get("profile") if isinstance(data, dict) else None
+    reference = template(profile)
     if (
         not isinstance(data, dict)
         or data.keys() != reference.keys()
         or type(data["format_version"]) is not int
         or data["format_version"] != 1
-        or data["profile"] != PROFILE
+        or profile not in (PROFILE, POWER)
         or not isinstance(data["nets"], dict)
     ):
         raise ValueError("Expected Doodle Drive netlist format 1")
     nets = data["nets"]
     expected = reference["nets"]
     if nets.keys() != expected.keys():
-        raise ValueError(f"R2 net IDs differ from {PROFILE}: {sorted(nets.keys() ^ expected.keys())}")
-    for instance, number in PARTS.items():
+        raise ValueError(f"R2 net IDs differ from {profile}: {sorted(nets.keys() ^ expected.keys())}")
+    required = dict(PARTS)
+    if profile == POWER:
+        required.update(battery="SPMX8001S30", regulator="4013")
+    elif "regulator" in instances:
+        raise ValueError("R2 regulator requires the powered netlist")
+    for instance, number in required.items():
         if instances.get(instance, {}).get("part_number") != number:
-            raise ValueError(f"R2 {instance} requires {number} for {PROFILE}")
+            raise ValueError(f"R2 {instance} requires {number} for {profile}")
     used = {}
     errors = []
     for name, pattern in expected.items():
@@ -84,9 +97,11 @@ def check_connections(data, instances):
             used[pin] = name
         if name == "return":
             valid = sorted(endpoints) == sorted(pattern)
-        elif name == "motor_supply":
+        elif profile == PROFILE and name == "motor_supply":
             valid = endpoints in (pattern, ["driver.VIN"], [*pattern, "controller.VSYS"])
-        elif name == "system_supply" and "controller.VSYS" in nets["motor_supply"]:
+        elif (
+            profile == PROFILE and name == "system_supply" and "controller.VSYS" in nets["motor_supply"]
+        ):
             valid = not endpoints
         else:
             valid = len(endpoints) == len(pattern) and all(
@@ -98,7 +113,7 @@ def check_connections(data, instances):
     return Finding(
         "electrical_connections",
         "fail" if errors else "pass",
-        ". ".join(errors) or f"{len(nets)} nets match {PROFILE} including common return.",
+        ". ".join(errors) or f"{len(nets)} nets match {profile} including common return.",
     )
 
 
@@ -144,25 +159,6 @@ def analyze(data, records, plan):
         findings.append(Finding("electrical_" + key, status, detail))
 
     check(
-        "motor_supply",
-        f"motor_supply battery.VOUT to driver.VIN needs {shown(low)}–{shown(high)} V "
-        f"and {shown(nominal)} V nominal motor operation. Source {shown(supply)} V.",
-        supply,
-        nominal,
-        low,
-        high,
-        predicate=lambda v, rated, minimum, maximum: minimum <= v <= maximum and v == rated,
-    )
-    shared = "controller.VSYS" in nets["motor_supply"]
-    system = supply if shared else None
-    system_net = "motor_supply" if shared else "system_supply"
-    check(
-        "system_supply",
-        f"{system_net} controller.VSYS needs 1.8–5.5 V. Source {shown(system)} V.",
-        system,
-        predicate=lambda v: 1.8 <= v <= 5.5,
-    )
-    check(
         "logic",
         f"encoder_supply controller.3V3 powers both encoder pull-ups. "
         f"Require the Pico 3.3 V GPIO domain, got {shown(logic)} V.",
@@ -178,15 +174,102 @@ def analyze(data, records, plan):
         predicate=lambda demand, rating: 0 < demand <= rating,
     )
     peak = None if stall is None else round(2 * stall, 6)
-    capacity = scalar(battery, "continuous_current") if supply is not None else None
-    check(
-        "capacity",
-        f"motor_supply battery.VOUT continuous rating {shown(capacity)} A vs "
-        f"{shown(peak)} A estimated simultaneous stall. Motor-only comparison.",
-        capacity,
-        peak,
-        predicate=lambda available, demand: available >= demand > 0,
-    )
+    extra = {}
+    sources = dict(SOURCES)
+    if data["profile"] == POWER:
+        from power import Boost, study
+
+        regulator = instances["regulator"]
+        voltage = regulator["properties"].get("voltage")
+        stage = None
+        if voltage and "value" in voltage and voltage["evidence"] != "estimate":
+            stage = Boost(voltage["value"], voltage["tolerance"], (0.90, 0.95))
+        for key, item in (("battery", battery), ("regulator", regulator)):
+            prop = item["properties"].get("voltage")
+            if prop:
+                sources[key] = records["sources"][prop["source"]].get("url")
+        power = study(
+            data["scenario"],
+            scalar(battery, "voltage"),
+            stage,
+            None if free is None else 2 * free,
+            peak,
+            scalar(battery, "continuous_current"),
+        )
+        extra["power_study"] = power
+        rail = power.get("rail_v")
+        check(
+            "motor_supply",
+            f"motor_supply regulator.VOUT {rail} V to driver.VIN "
+            f"({shown(low)}–{shown(high)} V), motor nominal {shown(nominal)} V.",
+            rail,
+            nominal,
+            low,
+            high,
+            predicate=lambda r, rated, minimum, maximum: (
+                minimum <= r[0] <= r[1] <= maximum and stage.output_v == rated
+            ),
+        )
+        check(
+            "system_supply",
+            "system_supply battery.VOUT nominal must match controller.VSYS "
+            "(1.8–5.5 V) and regulator.VIN startup (2.7–6 V).",
+            power["pack_nominal_v"],
+            predicate=lambda v: 2.7 <= v <= 5.5,
+        )
+        sweep = data["scenario"]
+        outside = sweep["low_v"] < 2.7 or sweep["high_v"] > 5.5
+        findings.append(
+            Finding(
+                "electrical_sweep",
+                "fail" if outside else "manual",
+                "system_supply scenario must stay within 2.7–5.5 V. Actual battery range and sag unknown.",
+            )
+        )
+        rating = power["pack_rating_a"]
+        cases = power["cases"]
+        over = bool(cases) and rating is not None and cases["stall"]["pack_a"][1] > rating
+        findings.append(
+            Finding(
+                "electrical_capacity",
+                "fail" if over else "manual",
+                f"system_supply battery.VOUT rating {shown(rating)} A. "
+                + (
+                    "Estimated stall exceeds pack rating."
+                    if over
+                    else "See power_study for estimated demand. Connector and converter limits unresolved."
+                ),
+            )
+        )
+    else:
+        check(
+            "motor_supply",
+            f"motor_supply battery.VOUT to driver.VIN needs {shown(low)}–{shown(high)} V "
+            f"and {shown(nominal)} V nominal motor operation. Source {shown(supply)} V.",
+            supply,
+            nominal,
+            low,
+            high,
+            predicate=lambda v, rated, minimum, maximum: minimum <= v <= maximum and v == rated,
+        )
+        shared = "controller.VSYS" in nets["motor_supply"]
+        system = supply if shared else None
+        system_net = "motor_supply" if shared else "system_supply"
+        check(
+            "system_supply",
+            f"{system_net} controller.VSYS needs 1.8–5.5 V. Source {shown(system)} V.",
+            system,
+            predicate=lambda v: 1.8 <= v <= 5.5,
+        )
+        capacity = scalar(battery, "continuous_current") if supply is not None else None
+        check(
+            "capacity",
+            f"motor_supply battery.VOUT continuous rating {shown(capacity)} A vs "
+            f"{shown(peak)} A estimated simultaneous stall. Motor-only comparison.",
+            capacity,
+            peak,
+            predicate=lambda available, demand: available >= demand > 0,
+        )
     findings.append(
         Finding(
             "electrical_load",
@@ -196,8 +279,9 @@ def analyze(data, records, plan):
     )
     return {
         "format_version": 1,
-        "profile": PROFILE,
-        "sources": SOURCES,
+        "profile": data["profile"],
+        "sources": sources,
+        **extra,
         "nets": nets,
         "motor_budget": {
             "formula": "2 × drive_motor current at nominal voltage, excluding all other loads",
@@ -235,7 +319,7 @@ def schematic(nets):
         f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 {y + 12}" '
         'font-family="monospace" font-size="16" fill="#e9edf4">'
         '<rect width="100%" height="100%" fill="#101823"/>'
-        '<text x="32" y="40" font-size="21">Doodle Drive · proposed connections</text>'
+        '<text x="32" y="40" font-size="21">Doodle · proposed connections</text>'
         '<text x="32" y="66" fill="#aec0d4">Logical nets only. See electrical.json for limits and unresolved supplies.</text>'
         + "".join(lines)
         + "</svg>"
