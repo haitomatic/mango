@@ -48,6 +48,86 @@ def response(width=75, limit=80):
     )
 
 
+def cart(counts):
+    """A two-wheel cart that drives `counts` encoder steps to draw a 50 mm line with its pen."""
+    parts = ("deck", "left_motor", "right_motor", "left_wheel", "right_wheel", "skid", "pen")
+    wheel = {"shape": "cylinder", "radius": 20, "height": 6, "rotate": [0, 90, 0]}
+    motor = {"shape": "box", "size": [20, 12, 12]}
+
+    def axle(side, x):
+        return {
+            "id": f"{side}_axle",
+            "type": "revolute",
+            "parent": f"{side}_motor",
+            "child": f"{side}_wheel",
+            "origin": [x, 0, 20],
+            "axis": [1, 0, 0],
+        }
+
+    def actuator(side):
+        joint = f"{side}_axle"
+        return {"id": f"{side}_drive", "part": f"{side}_motor", "joint": joint, "counts_per_rev": 360}
+
+    plan = {
+        "format_version": 3,
+        "name": "Line cart",
+        "assumptions": [],
+        "interfaces": [],
+        "requirements": [
+            {"id": "R1", "text": "Draw a 50 mm straight line"},
+            {"id": "R2", "text": "Width at most 110 mm"},
+        ],
+        "parameters": {"wheel_diameter": 40, "track": 92},
+        "parts": [{"id": p, "name": p, "material": "PLA", "process": "FDM"} for p in parts],
+        "features": [{"id": "body", "operation": "Extrude the deck", "depends_on": []}],
+        "checks": [
+            {"id": "width", "requirement": "R2", "kind": "size", "part": "assembly", "axis": "x", "max": 110},
+            {"id": "line", "requirement": "R1", "kind": "review", "method": "Measure the drawn line"},
+        ],
+        "motion": {
+            "frame": {"forward": "+y", "origin": "Pen tip midway between the wheel contacts"},
+            "joints": [axle("left", -46), axle("right", 46)],
+            "actuators": [
+                {**actuator("left"), "direction": -1},
+                {**actuator("right"), "direction": -1},
+            ],
+            "drive": {
+                "kind": "differential",
+                "left": "left_axle",
+                "right": "right_axle",
+                "wheel_diameter": "$wheel_diameter",
+                "track": "$track",
+            },
+            "contacts": [{"id": "glide", "part": "skid", "at": [0, -31, 0]}],
+            "tool": {"part": "pen", "at": [0, 0, 0]},
+            "commands": [
+                {"start_s": 0, "duration_s": 1, "counts": {"left_drive": counts, "right_drive": counts}}
+            ],
+            "target": {"requirement": "R1", "tolerance": 1, "path": [[0, 0], [0, 50]]},
+        },
+    }
+    geometry = {
+        "deck": {
+            "steps": [
+                {"shape": "box", "size": [78, 70, 3.5], "at": [0, -10, 30]},
+                {"op": "cut", "shape": "cylinder", "radius": 6, "height": 10, "at": [0, 0, 30]},
+            ]
+        },
+        "left_motor": {"steps": [{**motor, "at": [-27, 0, 20]}]},
+        "right_motor": {"steps": [{**motor, "at": [27, 0, 20]}]},
+        "left_wheel": {"steps": [{**wheel, "at": [-46, 0, 20]}]},
+        "right_wheel": {"steps": [{**wheel, "at": [46, 0, 20]}]},
+        "skid": {
+            "steps": [
+                {"shape": "sphere", "radius": 5, "at": [0, -31, 5]},
+                {"shape": "cylinder", "radius": 3, "height": 20, "at": [0, -31, 18]},
+            ]
+        },
+        "pen": {"steps": [{"shape": "cylinder", "radius": 5, "height": 45, "at": [0, 0, 22.5]}]},
+    }
+    return json.dumps({"plan": plan, "geometry": geometry, "guide": "Draw the line and measure it."})
+
+
 class WorkflowTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
@@ -81,6 +161,26 @@ class WorkflowTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse((self.project / "releases").exists())
         self.assertEqual((await self.resume()).candidate, result.candidate)
         self.assertEqual(self.generate.await_count, 3)
+
+    async def test_a_missed_path_is_repaired(self):
+        # 172 counts drive 60 mm. The replay fails the line, and the repair sees when and by how much.
+        self.generate.side_effect = [cart(172), cart(143)]
+        result = await self.resume()
+        self.assertEqual(self.generate.await_count, 2)
+        failed = json.loads((self.project / "runs/001/report.json").read_text())
+        self.assertEqual(failed["status"], "failed")
+        missed = {c["id"]: c["detail"] for c in failed["checks"] if c["status"] == "fail"}
+        self.assertEqual(set(missed), {"motion_path", "motion_corners"})
+        self.assertIn("leaves the 1 mm corridor at 0.850 s", missed["motion_path"])
+        self.assertIn(missed["motion_path"], self.generate.await_args_list[1].args[1])
+        self.assertFalse((self.project / "runs/001/manifest.json").exists())
+        self.assertEqual((result.status, result.run.name), ("review", "002"))
+        checks = {c["id"]: c for c in result.checks}
+        self.assertEqual(checks["motion_path"]["status"], "pass")
+        self.assertLess(checks["motion_corners"]["value"], 0.1)  # 143 counts draw 49.92 mm
+        self.assertTrue((result.run / "trajectory.svg").is_file())
+        self.assertIsNotNone(result.candidate)
+        self.assertIn("1 command over 1 s", "\n".join(self.log))
 
     async def test_kernel_failure_repair_prompt_is_concise_and_private(self):
         # Declarative validation passes. Only the CAD kernel finds that this cut misses the plate.

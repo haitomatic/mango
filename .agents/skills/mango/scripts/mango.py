@@ -210,12 +210,7 @@ def build(project):
         parts, checks = verify(step, plan)
         simulation = simulate(plan, parts)
         if simulation:
-            replay = simulation.replay
-            say(
-                "Simulate",
-                f"{len(replay.spec['commands'])} commands over {replay.end:g} s, "
-                f"sampled every {replay.timestep:g} s",
-            )
+            say("Simulate", simulation.replay.describe())
             # After the motion rows measured on the solids, before the plan's own checks
             after = 1 + max(i for i, row in enumerate(checks) if row["id"].startswith("motion_"))
             checks[after:after] = simulation.rows
