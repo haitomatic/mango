@@ -29,6 +29,15 @@ class StudioTests(unittest.IsolatedAsyncioTestCase):
         )
         self.generate = self.enterContext(patch.object(workflow.providers, "generate"))
 
+    async def settle(self, pilot, app, done, timeout=60):
+        """Wait for work a dialog starts. Its result reaches the app a message later than the click."""
+        for _ in range(int(timeout / 0.05)):
+            await app.workers.wait_for_complete()
+            if done():
+                return
+            await pilot.pause(0.05)
+        self.fail(app.report.plain)
+
     async def test_offline_review_and_explicit_approval(self):
         app = Studio(provider="codex")
         async with app.run_test(size=(80, 24)) as pilot:
@@ -53,7 +62,7 @@ class StudioTests(unittest.IsolatedAsyncioTestCase):
             await pilot.pause(0.35)
             await pilot.click("#approve")
             await pilot.click("#confirm")
-            await app.workers.wait_for_complete()
+            await self.settle(pilot, app, lambda: app.result.archive is not None)
             self.assertTrue(app.result.archive.is_file())
             self.assertFalse(app.query_one("#approve").display)
             await pilot.press("escape")
