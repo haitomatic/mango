@@ -581,6 +581,8 @@ async def _resume(project, emit, provider, model, *, attempt=None, stage=lambda 
             reply = {"run": result.run.name, "name": result.name}
             if state.get("focus"):
                 reply["part"] = state["focus"]
+            if state.get("corrects"):
+                reply["corrects"] = state["corrects"]  # The failed run it answers stays reviewable
             state["replies"][str(len(state["turns"]))] = reply
         state.update(phase="done", issue="")
         write_session(project, state)

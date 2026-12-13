@@ -40,6 +40,8 @@ class Command:
     base: str = ""
     target: str = ""
     part: str = ""
+    attempt: str = ""  # A targeted correction names the failed run's attempt ID, a failed check and a part
+    check: str = ""
 
 
 @dataclass(frozen=True)
@@ -131,13 +133,19 @@ class Jobs:
         elif op == "correct":
             if not command.target or not command.prompt.strip() or command.base:
                 raise Conflict("Expected a correction and failed job")
+            if len({bool(command.attempt), bool(command.check), bool(command.part)}) != 1:
+                raise Conflict("A targeted correction names a failed run, a check and a part")
         elif command.target or (op == "create" and command.base):
             raise Conflict("Unexpected job or candidate")
+        if (command.attempt or command.check) and op != "correct":
+            raise Conflict("Only a correction answers a failed run")
         payload = [op, command.prompt, command.base, command.target]
         if command.part:
-            if op != "revise":
+            if op not in {"revise", "correct"}:
                 raise Conflict("Select a part on a saved design")
             payload.append(command.part)
+        if command.attempt:
+            payload += [command.attempt, command.check]
         digest = hashlib.sha256(json.dumps(payload).encode()).hexdigest()
         with ExitStack() as owner:
             with self.db:

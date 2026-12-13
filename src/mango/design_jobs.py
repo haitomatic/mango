@@ -58,6 +58,35 @@ class WorkflowAdapter:
         return result.run.name
 
 
+def answered_failure(project, command):
+    """The recorded failure a targeted correction answers, checked against the active request."""
+    try:
+        found = runner.recorded_failure(project, command.attempt, command.check)
+    except (OSError, ValueError, TypeError, KeyError) as exc:
+        raise Conflict("Refresh the failed run before correcting it") from exc
+    if found["job"] != command.target:
+        raise Conflict("That run belongs to another request")
+    if command.part not in found["row"]["parts"]:
+        raise Conflict("Select a part this failure names")
+    return found
+
+
+def brief(found, project):
+    """The failure in words for the designer: the recorded check, and the first failing value."""
+    row, failure = found["row"], found["failure"]
+    text = f"Run {found['run']} failed check {row['id']}: {row['detail']}"
+    if isinstance(failure, dict) and failure.get("unit") in ("mm", "deg"):
+
+        def number(value):
+            return f"{value:.6f}".rstrip("0").rstrip(".")
+
+        text += (
+            f" It first failed at {number(row['at_s'])} s, measuring {number(failure['observed'])} "
+            f"{failure['unit']} against a limit of {number(failure['limit'])} {failure['unit']}."
+        )
+    return workflow.redact(text, project)
+
+
 def selected_part(project, part_id):
     for part in workflow.design(project)["plan"]["parts"]:
         if part["id"] == part_id:
@@ -89,6 +118,9 @@ class Design(WorkflowAdapter):
             if (state.get("attempt") != command.target or state.get("phase") != "design"
                     or state.get("inputs") != workflow.digests(project)):
                 raise Conflict("The failed request has changed")
+            if command.attempt:
+                answered_failure(project, command)
+                selected_part(project, command.part)
         elif command.operation == "resume":
             if state.get("phase") in {"design", "build"}:
                 if state.get("inputs") != workflow.digests(project):
@@ -99,11 +131,24 @@ class Design(WorkflowAdapter):
         provider = self.provider or previous.get("provider")
         model = self.model if self.provider else self.model or previous.get("model")
         state = workflow.design_request(command.prompt, provider, model)
-        if command.operation == "correct":
+        turn = command.prompt.strip()
+        if command.operation == "correct" and command.attempt:
+            # A repair of one recorded failure: the same limits, the failure as its diagnostic.
+            found = answered_failure(project, command)
+            part = selected_part(project, command.part)
+            request = (
+                f"Correction for part {part['id']} ({part['name']}) after check {command.check} failed in "
+                f"run {found['run']}: {state['request']}"
+                "\nRetain stable IDs and preserve unrelated parts. Adjust mating parts only as needed."
+            )
+            state.update(kind=previous["kind"], intent=previous["intent"] + "\n\n" + request,
+                         focus=part["id"], issue=brief(found, project), criteria=previous.get("criteria"),
+                         corrects={"run": found["run"], "attempt": command.attempt, "check": command.check})
+            turn = f"{part['name']} · {turn}"
+        elif command.operation == "correct":
             state.update(kind=previous["kind"], intent=previous["intent"] + "\n\nCorrection: " + state["request"])
             if previous.get("focus"):
                 state["focus"] = previous["focus"]
-        turn = command.prompt.strip()
         if command.operation == "revise":
             part = selected_part(project, command.part) if command.part else None
             if workflow.prepare_revision(project, state, part=part) is not None:

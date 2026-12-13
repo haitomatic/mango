@@ -152,3 +152,46 @@ class TransportTests(unittest.TestCase):
             self.assertEqual(call("jobs/session")[1]["replies"]["2"]["part"], "base")
             self.assertEqual(len(call("runs")[1]), 2)
             self.assertEqual(call("002/model")[1]["size"][0], 70)
+
+    def test_correct_a_recorded_failure_and_reopen(self):
+        from unittest.mock import patch
+        from mango.design_jobs import Design
+        from test_workflow import BRIEF, response
+
+        self.enterContext(patch.object(workflow.providers, "installed", return_value=["codex"]))
+        generate = self.enterContext(patch.object(workflow.providers, "generate"))
+        generate.side_effect = [response(90)] * workflow.ATTEMPTS
+        with managed(root=self.root, design=Design()) as trial, api(trial.project, trial) as call:
+            identifier = trial.workspace.name
+            status, created = call("jobs", {"request": "one", "prompt": BRIEF})
+            self.assertIn(b'"failed"', call("jobs/" + created["job"] + "/events")[1])
+            shown = call("attempts")[1]
+            self.assertEqual([row["id"] for row in shown], ["003", "002", "001"])
+        # The failure shown before a restart can still be corrected after it.
+        generate.side_effect = [response(75)]
+        with managed(identifier, self.root, design=Design()) as trial, api(trial.project, trial) as call:
+            self.assertEqual(call("jobs/session")[1]["job"], created["job"])
+            fix = {"request": "fix", "prompt": "Keep the plate within 80 mm", "correct": created["job"],
+                   "attempt": shown[0]["attempt"], "check": "base_width", "part": "base"}
+            for changes in ({"check": None}, {"attempt": "003"}, {"part": "../base"}, {"base": "001-" + "a" * 12}):
+                self.assertEqual(call("jobs", {**fix, **changes})[0], 400, changes)
+            partial = {k: v for k, v in fix.items() if k != "part"}
+            self.assertEqual(call("jobs", partial)[0], 400)
+            for changes in ({"attempt": shown[1]["attempt"]}, {"part": "other"}, {"check": "other"}):
+                self.assertEqual(call("jobs", {**fix, **changes, "request": "x"})[0], 409, changes)
+            self.assertEqual(generate.await_count, workflow.ATTEMPTS)
+            status, corrected = call("jobs", fix)
+            self.assertEqual(status, 202)
+            self.assertIn(b'"completed"', call("jobs/" + corrected["job"] + "/events")[1])
+        with managed(identifier, self.root, design=Design()) as trial, api(trial.project, trial) as call:
+            session = call("jobs/session")[1]
+            self.assertEqual(session["turns"][-1], "Base plate · Keep the plate within 80 mm")
+            reply = session["replies"][str(len(session["turns"]))]
+            self.assertEqual(reply["corrects"], {"run": "003", "attempt": shown[0]["attempt"], "check": "base_width"})
+            self.assertEqual([row["id"] for row in call("runs")[1]], ["004"])
+            self.assertEqual(call("attempts")[1][0], shown[0])
+            for run in ("003", "004"):
+                self.assertEqual(call(run + "/summary")[0], 200)
+                self.assertEqual(call(run + "/model")[0], 200)
+            checks = {row["id"]: row["status"] for row in call("003/summary")[1]["decision"]["checks"]}
+            self.assertEqual(checks["base_width"], "fail")
