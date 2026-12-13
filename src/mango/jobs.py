@@ -1,0 +1,208 @@
+"""Local design attempts. One service per bound project on a single event loop."""
+
+import asyncio
+import hashlib
+import json
+import sqlite3
+from collections.abc import Callable
+from contextlib import ExitStack
+from dataclasses import dataclass
+from enum import StrEnum
+from pathlib import Path
+from typing import Protocol
+from uuid import uuid4
+
+from .runner import locks
+
+
+class Conflict(ValueError):
+    """Refresh the displayed state before issuing a new command."""
+
+
+class Stage(StrEnum):
+    REQUIREMENTS = "Reading requirements"
+    CAD = "Building geometry"
+    ELECTRONICS = "Checking electronics"
+    CHECKS = "Verifying design"
+    REPAIR = "Revising design"
+
+
+@dataclass(frozen=True)
+class Command:
+    project: str
+    request: str
+    operation: str
+    prompt: str = ""
+    base: str = ""
+    target: str = ""
+
+
+@dataclass(frozen=True)
+class Event:
+    job: str
+    sequence: int
+    kind: str
+    state: str
+    stage: str | None
+    message: str
+    run: str | None
+
+
+class Adapter(Protocol):
+    """All calls run under the writer lock. Return only recorded run numbers."""
+
+    def candidate(self, project: Path) -> str | None: ...
+    def resumable(self, project: Path, attempt: str) -> bool: ...
+    async def execute(
+        self, project: Path, job: str, command: Command, progress: Callable[[Stage], None]
+    ) -> str: ...
+
+
+class Jobs:
+    def __init__(self, project_id: str, project: Path, journal: Path, adapter: Adapter):
+        self.project_id = project_id
+        self.project = project.resolve(strict=True)
+        self.adapter = adapter
+        self.tasks: dict[str, asyncio.Task] = {}
+        # The caller supplies a private service database outside the workspace.
+        self.db = sqlite3.connect(journal)
+        self.db.executescript("""
+            CREATE TABLE IF NOT EXISTS commands (
+                project TEXT, request TEXT, digest TEXT, operation TEXT,
+                job TEXT, parent TEXT, PRIMARY KEY(project, request)
+            );
+            CREATE TABLE IF NOT EXISTS events (
+                job TEXT, sequence INTEGER, kind TEXT, state TEXT,
+                stage TEXT, message TEXT, run TEXT, PRIMARY KEY(job, sequence)
+            );
+        """)
+
+    def events(self, job: str, after: int = 0) -> list[Event]:
+        rows = self.db.execute(
+            """SELECT * FROM events WHERE job = ? AND sequence > ?
+               AND EXISTS (SELECT 1 FROM commands WHERE project = ? AND job = ?)
+               ORDER BY sequence""",
+            (job, after, self.project_id, job),
+        )
+        return [Event(*row) for row in rows]
+
+    def status(self, job: str) -> Event:
+        row = self.db.execute(
+            """SELECT * FROM events WHERE job = ?
+               AND EXISTS (SELECT 1 FROM commands WHERE project = ? AND job = ?)
+               ORDER BY sequence DESC LIMIT 1""",
+            (job, self.project_id, job),
+        ).fetchone()
+        if not row:
+            raise Conflict("Unknown job")
+        return Event(*row)
+
+    def _record(self, job, state, message, *, stage=None, run=None):
+        self.db.execute(
+            """INSERT INTO events
+               SELECT ?, COALESCE(MAX(sequence), 0) + 1, ?, ?, ?, ?, ?
+               FROM events WHERE job = ?""",
+            (job, "stage" if stage else "state", state, stage, message, run, job),
+        )
+
+    def submit(self, command: Command) -> str:
+        """Admit synchronously so no task can race the candidate check."""
+        if command.project != self.project_id or not command.request:
+            raise Conflict("Invalid project or request")
+        loop = asyncio.get_running_loop()
+        op = command.operation
+        if op in {"resume", "stop"}:
+            if not command.target or command.prompt or command.base:
+                raise Conflict("Expected only a target job")
+        elif command.target or (op == "create" and command.base):
+            raise Conflict("Unexpected job or candidate")
+        payload = [op, command.prompt, command.base, command.target]
+        digest = hashlib.sha256(json.dumps(payload).encode()).hexdigest()
+        with ExitStack() as owner:
+            with self.db:
+                self.db.execute("BEGIN IMMEDIATE")
+                prior = self.db.execute(
+                    "SELECT digest, job FROM commands WHERE project = ? AND request = ?",
+                    (self.project_id, command.request),
+                ).fetchone()
+                if prior:
+                    if prior[0] != digest:
+                        raise Conflict("Request ID already used for another command")
+                    return prior[1]
+
+                if op == "stop":
+                    job = command.target
+                    if job not in self.tasks or self.status(job).state == "stopping":
+                        raise Conflict("Job is not active")
+                    running = self.status(job).state == "running"
+                    self._record(job, "stopping", "Stopping")
+                else:
+                    owner.enter_context(locks.hold(self.project))
+                    self._validate(command)
+                    job = uuid4().hex
+                    self._record(job, "queued", "Queued")
+                self.db.execute(
+                    "INSERT INTO commands VALUES (?, ?, ?, ?, ?, ?)",
+                    (self.project_id, command.request, digest, op, job, command.target),
+                )
+            if op == "stop":
+                # A queued coroutine must enter its cleanup scope before cancellation.
+                if running:
+                    self.tasks[job].cancel()
+            else:
+                held = owner.pop_all()
+                task = loop.create_task(self._run(job, command, held))
+                self.tasks[job] = task
+
+                def release_if_unstarted(done):
+                    if done.cancelled():
+                        held.close()
+                        self.tasks.pop(job, None)
+                        with self.db:
+                            self._record(job, "interrupted", "Interrupted")
+
+                task.add_done_callback(release_if_unstarted)
+            return job
+
+    def _validate(self, command: Command):
+        if command.operation == "resume":
+            if self.status(command.target).state != "interrupted" or not self.adapter.resumable(
+                self.project, command.target
+            ):
+                raise Conflict("No matching checkpoint")
+            return
+        if command.operation not in {"create", "revise"} or not command.prompt.strip():
+            raise Conflict("Expected a design prompt")
+        current = self.adapter.candidate(self.project)
+        if command.operation == "revise":
+            if not command.base or current != command.base:
+                raise Conflict("Refresh the candidate before revising")
+        elif current is not None:
+            raise Conflict("Project already has a candidate")
+
+    async def _run(self, job: str, command: Command, owner: ExitStack):
+        def progress(stage: Stage):
+            if self.status(job).state == "running":
+                with self.db:
+                    self._record(job, "running", stage.value, stage=stage.name.lower())
+
+        try:
+            with owner:
+                if self.status(job).state == "stopping":
+                    raise asyncio.CancelledError
+                with self.db:
+                    self._record(job, "running", "Working")
+                run = await self.adapter.execute(self.project, job, command, progress)
+                if not run.isascii() or not run.isdigit():
+                    raise ValueError("Invalid run number")
+        except asyncio.CancelledError:
+            with self.db:
+                self._record(job, "interrupted", "Interrupted")
+        except Exception:
+            with self.db:
+                self._record(job, "failed", "Design job failed")
+        else:
+            with self.db:
+                self._record(job, "completed", "Run recorded", run=run)
+        finally:
+            self.tasks.pop(job, None)
