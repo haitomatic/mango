@@ -1,6 +1,8 @@
 """Provider-free job adapter for a fresh, trusted workflow.demo() workspace."""
 
-from . import DOODLE, drive, reference_drive, runner, workflow
+import json
+
+from . import DOODLE, drive, interfaces, reference_drive, runner, workflow
 from .design_jobs import WorkflowAdapter
 from .jobs import Conflict
 
@@ -18,7 +20,8 @@ class Doodle(WorkflowAdapter):
         if revision:
             if not state.get("motor") or state.get("replacing"):
                 raise Conflict("Expected a completed drive")
-            if command.part == "driver":
+            if command.part:
+                self.check_slot(project, command)
                 if command.prompt == state.get("driver", "2130"):
                     raise Conflict("Choose another driver")
                 try:
@@ -50,6 +53,24 @@ class Doodle(WorkflowAdapter):
             }
             if actual != expected:
                 raise Conflict("Doodle inputs changed. Start a fresh demo.")
+
+    @staticmethod
+    def check_slot(project, command):
+        """Offer a change only for a declared slot that the chosen part fits."""
+        try:
+            plan = json.loads((project / "plan.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            raise Conflict("Drive inputs changed. Start a fresh demo.") from exc
+        try:
+            slot = interfaces.bind(interfaces.doodle(), plan).get(command.part)
+        except interfaces.InterfaceError as exc:
+            raise Conflict(str(exc)) from exc
+        if slot is None or slot.accepts != "motor_driver":
+            raise Conflict("This part has no declared slot")
+        try:
+            reference_drive.placement(drive.driver(command.prompt))
+        except ValueError as exc:
+            raise Conflict(str(exc)) from exc
 
     def prepare(self, project, command):
         state = workflow.session(project)

@@ -18,11 +18,16 @@ def motor_numbers():
     return tuple(_catalog()["motor"]["variants"])
 
 
-def driver(number):
+def drivers():
+    """Every catalog motor driver, in a stable order."""
     data = _catalog()
-    for key in ("driver", "compact_driver"):
-        if number == data[key]["number"]:
-            return data[key]
+    return [data["driver"], data["compact_driver"]]
+
+
+def driver(number):
+    for record in drivers():
+        if number == record["number"]:
+            return record
     raise ValueError("Unsupported driver")
 
 
