@@ -1,0 +1,173 @@
+"""Opt-in transport for one managed Doodle workspace, independent of review sessions."""
+
+import asyncio
+import json
+import re
+import secrets
+import threading
+from contextlib import contextmanager
+from dataclasses import asdict
+from pathlib import Path
+
+from . import workflow
+from .doodle_jobs import Doodle
+from .jobs import Command, Conflict, Jobs
+
+ID = r"[0-9a-f]{32}"
+LIMIT = 1024
+
+
+class Transport:
+    """HTTP worker threads dispatch to the one loop that owns SQLite and the tasks."""
+
+    def __init__(self, loop, workspace):
+        self.loop = loop
+        self.workspace = workspace
+        self.project = workspace / "project"
+        self.token = secrets.token_urlsafe(32)
+        self.closed = threading.Event()
+
+    def call(self, fn, *args):
+        if self.closed.is_set():
+            raise Conflict("Session closed")
+
+        async def dispatch():
+            if self.closed.is_set():
+                raise Conflict("Session closed")
+            return fn(*args)
+
+        return asyncio.run_coroutine_threadsafe(dispatch(), self.loop).result(timeout=10)
+
+    def start(self):
+        self.jobs = Jobs(self.workspace.name, self.project, self.workspace / "jobs.db", Doodle())
+        self.jobs.recover()
+
+    async def shutdown(self):
+        self.closed.set()
+        tasks = list(self.jobs.tasks.values())
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
+        self.jobs.db.close()
+
+    def read(self, route):
+        if route == "jobs/session":
+            return {"token": self.token, "job": self.jobs.latest_job()}
+        match = re.fullmatch(f"jobs/({ID})", route)
+        if not match:
+            raise KeyError
+        return asdict(self.jobs.status(match[1]))
+
+    def submit(self, route, body):
+        match = re.fullmatch(f"jobs(?:/({ID})/(stop|resume))?", route)
+        if not match:
+            raise KeyError
+        target, operation = match.groups()
+        if not isinstance(body, dict) or set(body) != {"request"}:
+            raise ValueError
+        request = body["request"]
+        if not isinstance(request, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", request):
+            raise ValueError
+        command = Command(
+            self.workspace.name, request, operation or "create",
+            prompt="" if operation else Doodle.prompt, target=target or "",
+        )
+        return {"job": self.jobs.submit(command)}
+
+    def post(self, handler, route):
+        headers = handler.headers
+        tokens = headers.get_all("X-Mango-Token", [])
+        if len(tokens) != 1 or not secrets.compare_digest(tokens[0].encode(), self.token.encode()):
+            handler.send_error(403)
+            return
+        lengths = headers.get_all("Content-Length", [])
+        if (len(lengths) != 1 or not re.fullmatch(r"[0-9]{1,8}", lengths[0])
+                or "Transfer-Encoding" in headers or headers.get_content_type() != "application/json"):
+            handler.send_error(400)
+            return
+        size = int(lengths[0])
+        if size > LIMIT:
+            handler.send_error(413)
+            return
+        try:
+            handler.connection.settimeout(5)
+            data = handler.rfile.read(size)
+            if len(data) != size:
+                raise ValueError
+            result = self.call(self.submit, route, json.loads(data.decode("utf-8")))
+        except (Conflict, workflow.locks.Busy):
+            handler.send_error(409)
+        except KeyError:
+            handler.send_error(404)
+        except (ValueError, RecursionError):
+            handler.send_error(400)
+        except (OSError, RuntimeError):
+            handler.send_error(503)
+        else:
+            handler.reply(json.dumps(result).encode(), status=202)
+
+    def stream(self, handler, route):
+        match = re.fullmatch(rf"jobs/({ID})/events(?:\?after=([0-9]{{1,12}}))?", route)
+        if not match:
+            raise KeyError
+        job = match[1]
+        after = int(match[2] or 0)
+        current = self.call(self.jobs.status, job)
+        if after > current.sequence:
+            handler.send_error(409)
+            return
+        handler.send_response(200)
+        handler.send_header("Content-Type", "text/event-stream")
+        handler.send_header("Cache-Control", "no-store")
+        handler.send_header("X-Content-Type-Options", "nosniff")
+        handler.end_headers()
+        try:
+            while not self.closed.is_set():
+                events = self.call(self.jobs.events, job, after)
+                for event in events:
+                    after = event.sequence
+                    data = json.dumps(asdict(event))
+                    handler.wfile.write(f"id: {after}\ndata: {data}\n\n".encode())
+                    current = event
+                if current.state in {"interrupted", "completed", "failed"}:
+                    return
+                self.closed.wait(0.2)
+        except (OSError, RuntimeError, Conflict):
+            return  # A detached listener never cancels the build.
+
+
+@contextmanager
+def managed(identifier=None, root=None):
+    root = root or Path.home() / ".mango" / "studio"
+    if identifier is not None and not re.fullmatch(ID, identifier):
+        raise ValueError("Expected a managed Doodle ID")
+    workspace = root / (identifier or secrets.token_hex(16))
+    if identifier is None:
+        workspace.mkdir(mode=0o700, parents=True)
+        workflow.demo(workspace / "project")
+    elif (workspace.is_symlink() or (workspace / "project").is_symlink()
+          or (workspace / "jobs.db").is_symlink() or not (workspace / "jobs.db").is_file()
+          or not (workspace / "project").is_dir()):
+        raise ValueError("Unknown Doodle workspace")
+
+    # Separate from the project writer lock, which each build acquires itself.
+    with workflow.locks.hold(workspace), _running(workspace) as transport:
+        yield transport
+
+
+@contextmanager
+def _running(workspace):
+    loop = asyncio.new_event_loop()
+    transport = Transport(loop, workspace)
+    thread = threading.Thread(target=loop.run_forever, daemon=True)
+    thread.start()
+    try:
+        transport.call(transport.start)
+        yield transport
+    finally:
+        try:
+            if hasattr(transport, "jobs"):
+                asyncio.run_coroutine_threadsafe(transport.shutdown(), loop).result()
+        finally:
+            loop.call_soon_threadsafe(loop.stop)
+            thread.join()
+            loop.close()

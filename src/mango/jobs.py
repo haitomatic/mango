@@ -83,6 +83,13 @@ class Jobs:
             );
         """)
 
+    def latest_job(self) -> str | None:
+        row = self.db.execute(
+            "SELECT job FROM commands WHERE project = ? ORDER BY rowid DESC LIMIT 1",
+            (self.project_id,),
+        ).fetchone()
+        return row[0] if row else None
+
     def events(self, job: str, after: int = 0) -> list[Event]:
         rows = self.db.execute(
             """SELECT * FROM events WHERE job = ? AND sequence > ?

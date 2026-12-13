@@ -22,6 +22,7 @@ HELP = """Design
   mango login PROVIDER            Open the provider's own sign-in
 
 Projects
+  mango studio --doodle-jobs [ID]  Start or reopen the local Doodle API trial
   mango studio PROJECT            Open the read-only local 3D workspace
   mango bom PROJECT               Review costs or use --compare OTHER for a substitution
   mango drive PROJECT             Compare a reference drive with the export
@@ -74,14 +75,17 @@ def arguments(argv):
     parser.add_argument("--cad-dir", type=Path, help="vendor models for demo or drive (motors.zip and driver.step)")
     parser.add_argument("--compare", help="second project for a BOM comparison")
     parser.add_argument("--power", action="store_true", help="include regulator.step in the drive demo")
+    parser.add_argument("--doodle-jobs", action="store_true", help="managed Studio API trial")
     parser.add_argument("--plain", action="store_true", help="stream text and exit without the TUI")
     parser.add_argument("args", nargs="*", help=argparse.SUPPRESS)
     opts = parser.parse_intermixed_args(argv)
     opts.action = opts.args[0] if opts.args else "home"
+    if opts.doodle_jobs and opts.action != "studio":
+        parser.error("--doodle-jobs requires studio")
     if opts.args:
         if opts.action in COMMANDS:
             opts.args.pop(0)
-            if len(opts.args) != COMMANDS[opts.action]:
+            if len(opts.args) != COMMANDS[opts.action] and not (opts.doodle_jobs and not opts.args):
                 parser.error(f"Wrong number of arguments for {opts.action}. See mango --help.")
         else:
             opts.action = "design"
@@ -141,7 +145,14 @@ def main(argv=None):
         if action == "studio":
             from .studio import serve
 
-            serve(locate(args[0]), launch=not opts.plain)
+            if opts.doodle_jobs:
+                from .studio_jobs import managed
+
+                with managed(args[0] if args else None) as trial:
+                    print(f"Reopen with mango studio --doodle-jobs {trial.workspace.name}")
+                    serve(trial.project, launch=False, trial=trial)
+            else:
+                serve(locate(args[0]), launch=not opts.plain)
             return 0
         if action == "bom":
             from . import bom
