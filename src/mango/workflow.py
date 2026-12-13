@@ -27,7 +27,10 @@ SESSION_FORMAT = 1
 ATTEMPTS = 3  # One design and two repairs per request, across restarts
 COMPILER = PACKAGE / "geometry.py"
 # Released compilers, so an unmodified copy is recognized after an upgrade rather than by bytes.
-LEGACY_COMPILERS = {"acd8adb08efaf8ce0ec194b407a87136e87f05a99bc4508ddad72225c890ba6d": "0.1.0"}
+LEGACY_COMPILERS = {
+    "acd8adb08efaf8ce0ec194b407a87136e87f05a99bc4508ddad72225c890ba6d": "0.1.0",
+    "38f8f166d26ef5599bbe1a3431d65a0445404f58901fd02d478c6afc0c0f958b": "0.3.0",
+}
 # Maintained for providers. Keep its example plan identical to the skill's project contract.
 CONTRACT = PACKAGE / "contract.md"
 SAVED = ("intent.txt", "plan.json", "extras/geometry.json", "guide.md", "model.py")
@@ -556,7 +559,9 @@ async def _resume(project, emit, provider, model, *, attempt=None, stage=lambda 
             phase, issue = "build", ""
         try:
             stage("cad")
-            result = await runner.run(project, emit=emit, locked=True, attempt=attempt)
+            result = await runner.run(
+                project, emit=emit, locked=True, attempt=attempt, recipe_only=bool(attempt)
+            )
         except RuntimeError as exc:
             issue = redact(str(exc), project)[-3500:]
             phase = "design"
@@ -565,6 +570,8 @@ async def _resume(project, emit, provider, model, *, attempt=None, stage=lambda 
             if state["attempts_left"]:
                 emit(f"Repair {ATTEMPTS - state['attempts_left']}/2  ·  {issue[:240]}")
             continue
+        if state.get("turns"):
+            state["replies"][str(len(state["turns"]))] = {"run": result.run.name, "name": result.name}
         state.update(phase="done", issue="")
         write_session(project, state)
         return result

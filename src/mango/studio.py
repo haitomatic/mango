@@ -17,6 +17,7 @@ ASSETS = Path(__file__).parent / "web"
 STATIC = {
     "": ("index.html", "text/html"),
     "studio.css": ("studio.css", "text/css"),
+    "composer.js": ("composer.js", "text/javascript"),
     "studio.js": ("studio.js", "text/javascript"),
     "viewport.js": ("viewport.js", "text/javascript"),
 }
@@ -190,13 +191,13 @@ def server(project, *, trial=None):
                     if "/events" in route:
                         return trial.stream(self, route)
                     data = encode(trial.call(trial.read, route))
-                elif trial and route == "doodle.json":
+                elif trial and not trial.design and route == "doodle.json":
                     data = gzip.decompress((ASSETS / "doodle.json.gz").read_bytes())
                 elif route in STATIC:
                     filename, mime = STATIC[route]
                     data = (ASSETS / filename).read_bytes()
                     if route == "":
-                        mode = b"doodle" if trial else b"review"
+                        mode = b"review" if not trial else b"design" if trial.design else b"doodle"
                         data = data.replace(b'<html lang="en"', b'<html lang="en" data-workspace="' + mode + b'"', 1)
                 elif route == "raster.js":
                     data = (SKILL / "scripts/raster.js").read_bytes()
@@ -249,7 +250,7 @@ def server(project, *, trial=None):
 def serve(project, launch, *, trial=None):
     httpd, url = server(project, trial=trial)
     with httpd:
-        mode = "Doodle API trial" if trial else "Read only"
+        mode = "Read only" if not trial else "Design" if trial.design else "Doodle"
         print(f"Mango Studio · {url}\n{mode}. Press Ctrl+C to stop.", flush=True)
         if launch:
             webbrowser.open(url)

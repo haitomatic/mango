@@ -111,3 +111,37 @@ class TransportTests(unittest.TestCase):
             self.assertEqual(call(f"jobs/{next_job}")[1], events[-1])
             self.assertEqual(call(f"jobs/{next_job}/events?after=999")[0], 409)
             self.assertEqual(call("latest/summary")[0], 200)
+
+    def test_design_session(self):
+        from unittest.mock import patch
+        from mango.design_jobs import Design
+        from test_workflow import BRIEF, response
+
+        self.enterContext(patch.object(workflow.providers, "installed", return_value=["codex"]))
+        generate = self.enterContext(patch.object(workflow.providers, "generate"))
+        generate.side_effect = [response(75), response(70)]
+        with managed(root=self.root, design=Design()) as trial, api(trial.project, trial) as call:
+            identifier = trial.workspace.name
+            self.assertIn(b'data-workspace="design"', call("")[1])
+            body = {"request": "one", "prompt": BRIEF}
+            for changes in ({"prompt": " "}, {"prompt": "x"*3001}, {"path": "."}, {"model": "bad"}):
+                self.assertEqual(call("jobs", {**body, **changes})[0], 400)
+            generate.assert_not_awaited()
+            status, first = call("jobs", body)
+            self.assertEqual(status, 202)
+            self.assertIn(b'"completed"', call("jobs/" + first["job"] + "/events")[1])
+            base = call("latest/summary")[1]["candidate"]
+            change = {"request": "two", "base": base, "prompt": "Make it 70 mm wide"}
+            status, second = call("jobs", change)
+            self.assertEqual(status, 202)
+            self.assertEqual(call("jobs", change)[1], second)
+            self.assertIn(b'"completed"', call("jobs/" + second["job"] + "/events")[1])
+            self.assertEqual(call("jobs", {**change, "request": "stale"})[0], 409)
+            self.assertIn(BRIEF, generate.await_args.args[1])
+            self.assertIn(change["prompt"], generate.await_args.args[1])
+            self.assertEqual(generate.await_count, 2)
+        with managed(identifier, self.root, design=Design()) as trial, api(trial.project, trial) as call:
+            self.assertEqual(call("jobs/session")[1]["turns"], [BRIEF, change["prompt"]])
+            self.assertEqual(call("jobs/session")[1]["replies"]["2"]["run"], "002")
+            self.assertEqual(len(call("runs")[1]), 2)
+            self.assertEqual(call("002/model")[1]["size"][0], 70)

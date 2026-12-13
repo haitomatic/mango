@@ -1,6 +1,7 @@
 """Run a trusted design in its own process. Only the exported STEP passes to verification."""
 
 import json
+import os
 import runpy
 import sys
 from copy import deepcopy
@@ -11,8 +12,18 @@ import build123d as cad
 
 def synthesize(source, target):
     plan = json.loads((source / "plan.json").read_text(encoding="utf-8"))
-    build = runpy.run_path(str(source / "model.py"))["build"]
-    parts = build(plan["parameters"])
+    compiler = os.getenv("MANGO_RECIPE_COMPILER")
+    if compiler:
+        # Execute only the installed compiler, even if the workspace changes mid-build.
+        model = source / "model.py"
+        trusted = Path(compiler).read_text(encoding="utf-8")
+        if model.read_text(encoding="utf-8") != trusted:
+            raise ValueError("The design compiler changed")
+        build = runpy.run_path(compiler)["build"]
+        parts = build(plan["parameters"], source=source)
+    else:
+        build = runpy.run_path(str(source / "model.py"))["build"]
+        parts = build(plan["parameters"])
     expected = {part["id"] for part in plan["parts"]}
     if not isinstance(parts, dict) or set(parts) != expected:
         raise ValueError(f"build(params) must return a dict with exactly {sorted(expected)}")
@@ -33,5 +44,6 @@ def synthesize(source, target):
 
 
 if __name__ == "__main__":
-    sys.path.append(str(Path.cwd()))  # Allow a design to import helpers under extras/.
+    if not os.getenv("MANGO_RECIPE_COMPILER"):
+        sys.path.append(str(Path.cwd()))  # Allow a design to import helpers under extras/.
     synthesize(Path.cwd(), Path(sys.argv[1]))

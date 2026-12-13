@@ -680,3 +680,83 @@ body[data-trial="working"] #message h1::after {
 @media (prefers-reduced-motion: reduce) {
   *, *::after, *::before { animation: none !important; }
 }
+
+/* The same composer moves below the model after the first successful build. */
+#design {
+  width: min(640px, calc(100% - 32px));
+  margin: 0 auto;
+  padding: 12px 0 max(18px, env(safe-area-inset-bottom));
+  position: relative;
+}
+body[data-design="new"] #design {
+  position: absolute;
+  top: 45%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+}
+#design h1 {
+  margin: 0 0 28px;
+  text-align: center;
+  font-size: clamp(32px, 4vw, 52px);
+  line-height: 1.05;
+  letter-spacing: -.05em;
+}
+#design form {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  background: var(--paper);
+  border: 1px solid #d9d8ce;
+  box-shadow: 0 8px 30px #4535120b;
+  border-radius: 24px;
+  padding: 12px 12px 12px 20px;
+}
+#design form:focus-within { border-color: #d89126; }
+#design textarea {
+  font: inherit;
+  font-size: 16px;
+  color: var(--ink);
+  outline: none;
+  resize: none;
+  border: none;
+  background: transparent;
+  min-width: 0;
+  flex: 1;
+}
+#design strong { font-size: 16px; letter-spacing: -.015em; flex: 1; }
+#design button { background: #ffba38; color: #2b200a; border-radius: 16px; }
+#design button:hover { background: #ffcf69; }
+#design summary { width: fit-content; color: var(--soft); gap: 8px; }
+#design summary::after { content: "⌃"; }
+#design details[open] summary::after { content: "⌄"; }
+#design ol {
+  position: absolute;
+  bottom: 100%;
+  margin: 0;
+  width: 100%;
+  max-height: 36dvh;
+  overflow: auto;
+  padding: 12px 24px 12px 40px;
+  border-radius: 16px;
+  background: var(--paper);
+  border: 1px solid var(--line);
+}
+#design li { padding: 8px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+body[data-design] #result:not(:has(#finding:not([hidden]))) #headline,
+body[data-design][data-building] #result,
+body[data-panel="open"] #design, body[data-mode="inspect"] #design,
+body[data-design="new"] #title { display: none; }
+body[data-building][data-design="model"] #revision { font-size: 0; }
+body[data-building][data-design="model"] #revision::after { content: "Previous design"; font-size: 14px; }
+body[data-design] #result:has(#finding[hidden]) { display: block; }
+body[data-design][data-building] #result:has(#finding[hidden]),
+body[data-design][data-panel="open"] #result:has(#finding[hidden]) { display: none; }
+#design li div { margin-top: 4px; color: var(--pass); font-weight: 550; }
+#design form:has(button:not([hidden])) strong:not([hidden])::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #ed990c;
+}
+body[data-design] #result { padding: 10px; }

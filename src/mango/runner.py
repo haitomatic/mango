@@ -246,6 +246,7 @@ async def run(
     *,
     locked: bool = False,
     attempt: str | None = None,
+    recipe_only: bool = False,
 ) -> Snapshot:
     """Stream progress, then read the verified artifacts rather than trusting model output.
 
@@ -261,17 +262,20 @@ async def run(
     if locked:
         if not locks.held(project):
             raise RuntimeError("The project lock must be held for this operation.")
-        return await _helper(project, action, candidate, emit, project, attempt)
+        return await _helper(project, action, candidate, emit, project, attempt, recipe_only)
     with locks.hold(project):
-        return await _helper(project, action, candidate, emit, project, attempt)
+        return await _helper(project, action, candidate, emit, project, attempt, recipe_only)
 
 
-async def _helper(project, action, candidate, emit, owner, attempt=None):
+async def _helper(project, action, candidate, emit, owner, attempt=None, recipe_only=False):
     args = [sys.executable, "-u", str(SKILL / "scripts" / "mango.py"), action, str(project.resolve())]
     if action == "approve":
         args.extend(["--", candidate])
     # The pipe carries UTF-8 whatever the console uses. Windows would otherwise use its code page.
     env = {**os.environ, "PYTHONIOENCODING": "utf-8"}
+    env.pop("MANGO_RECIPE_COMPILER", None)
+    if recipe_only:
+        env["MANGO_RECIPE_COMPILER"] = str(Path(__file__).with_name("geometry.py").resolve())
     env.pop("MANGO_BUILD_ATTEMPT", None)
     if action == "build" and attempt:
         env["MANGO_BUILD_ATTEMPT"] = attempt

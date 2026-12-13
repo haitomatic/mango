@@ -191,7 +191,7 @@ function result() {
       latest: () => switchRun(runs[0].id),
     }[action.id];
     const label = {inspect: "Explore parts", export: "Files"}[action.id] || action.label;
-    if (handler) button(label, row, handler, index ? "" : "primary").dataset.action = action.id;
+    if (handler) button(label, row, handler, index || document.body.dataset.design ? "" : "primary").dataset.action = action.id;
   });
   get("revision").textContent = simple && runs.length === 1 && d.state === "ready" ? "" : d.revision;
   get("context").textContent = "";
@@ -279,6 +279,7 @@ function done() {
 get("done").onclick = done;
 
 function choose(id, announce = true) {
+  if (trialActive && !demo) return;
   if (trialActive) {
     view.highlight(id ? [id] : []);
     get("part-name").textContent = id ? named(id) : "";
@@ -699,7 +700,7 @@ async function read(route) {
 }
 function switchRun(id) {
   run = id;
-  load();
+  return load();
 }
 async function load() {
   const n = ++request;
@@ -789,6 +790,7 @@ async function refresh() {
 }
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "visible") {
+    if (trialActive) return;
     if (info) refresh();
     else if (!trialActive && !get("message").hidden) load();
   }
@@ -941,6 +943,17 @@ async function connect() {
 
 async function startWorkspace() {
   const mode = document.documentElement.dataset.workspace;
+  if (mode === "design") {
+    const { design } = await import("./composer.js");
+    return design({
+      current: () => info,
+      openRun: switchRun,
+      setBusy(busy) {
+        trialActive = busy;
+        document.body.toggleAttribute("data-building", busy);
+      },
+    });
+  }
   if (mode === "doodle") return connect();
   // Already-running trial servers serve new assets without the workspace attribute.
   if (!mode) {

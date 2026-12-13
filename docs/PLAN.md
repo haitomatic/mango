@@ -1,6 +1,6 @@
 # Mango development plan and engineering handoff
 
-**Handoff · 13 December 2026.** The checkout declares 0.3.0 and supports plan format 3. Distinguish it from older installed distributions. M1 through M3.1 are implemented. M3.2 is underway. The read-only browser workspace and its simplified W1.1 review are implemented. W2.1 runs local Doodle, prompt and revision jobs with checkpoint recovery. W2.2 exposes a managed Doodle API on loopback. W2.3 exposes Try Doodle, Stop and Resume in that trial. Cross-platform desktop follows later.
+**Handoff · 13 December 2026.** The checkout declares 0.3.0 and supports plan format 3. Distinguish it from older installed distributions. M1 through M3.1 are implemented. M3.2 is underway. The read-only browser workspace and its simplified W1.1 review are implemented. W2.1 runs local Doodle, prompt and revision jobs with checkpoint recovery. W2.2 exposes a managed Doodle API on loopback. W2.3 supports browser prompts, conversational revisions and recovery in managed projects. Live provider validation remains open. Cross-platform desktop follows later.
 
 ## 1. Start here
 
@@ -12,12 +12,13 @@
 
 [Quick start](../README.md) · [User guide](GUIDE.md) · [Studio walkthrough](milestones/M3.3.md)
 
-**Current checkout · 0.3.0 · 13 December 2026.** The terminal is the creation and revision workspace. Studio W1.1 is available for read-only review. The W2 Doodle API is opt-in. The trial can build Doodle directly in the browser.
+**Current checkout · 0.3.0 · 13 December 2026.** Run `mango studio` to create and revise a robot. Opening a project path stays read-only. Doodle is available separately without sign-in.
 
 | Area | Working behavior | Boundary |
 | --- | --- | --- |
 | Phase 0 skill | A host agent can interpret a brief, sketches or CAD, author a plan and custom model, run checks and revise it | Host capabilities determine what inputs can be read. Custom Python executes locally with the user's permissions. |
 | Phase 1 terminal | `mango` opens Textual. A quoted prompt starts a design. Plain mode, project history, cancellation, resume, revision, preview and explicit approval are available. A result shows one finding and up to three actions. Approval sits in Review. | The standalone CLI accepts text. Recent projects are scoped to the working directory. |
+| Studio W2.3 | Create a design, revise it from the same prompt box, view earlier requests and resume interrupted builds. | Managed projects only. Scripted provider tests exercise real CAD. |
 | Studio W1.1 | Open a saved run on the model and a one-finding summary. Reach its evidence, inspect, isolate, explode and section parts, review checks, costs and history, export STEP. | Local read-only session. Reload to see runs built while it is open. Prompt entry and approval remain in the terminal. |
 | Doodle studies | Doodle Drive adds proposed wiring. Doodle Power adds supply, motion energy, cost and balance studies. | Require local vendor CAD. The powered fixture has 27 passing checks and 16 manual items. Stability remains unresolved. Results depend on the selected fixture. |
 | Provider integration | Codex, Claude Code and Gemini CLI adapters use native sign-in and subprocesses. A live Codex timer design reached review. | Claude and Gemini were tested with simulated responses and installed command options. Live generation is still unverified for those two. PATH discovery does not prove authentication. |
@@ -34,9 +35,9 @@
 
 ## Product experience
 
-**Next product priority · simplify the existing review before adding browser editing.** Someone opening Mango should be able to describe a product, see what it would do, resolve the most important uncertainty and leave with a reproducible digital design. A returning engineer should be able to reopen the exact revision and reach the evidence behind any claim. Use the same experience for both. Doodle is the working example inside Mango.
+**Next product priority · validate browser editing with first-time users.** Someone opening Mango should be able to describe a product, see what it would do, resolve the most important uncertainty and leave with a reproducible digital design. A returning engineer should be able to reopen the exact revision and reach the evidence behind any claim. Use the same experience for both. Doodle is the working example inside Mango.
 
-This section specifies the product direction. UX0 through UX2 are implemented. Today the terminal starts and revises designs, Studio W1.1 inspects saved runs, and the portable viewer opens offline. Browser generation, interactive playback and browser approval belong to later increments. The [Studio handoff](milestones/M3.3.md) describes the current interface.
+This section specifies the product direction. UX0 through UX2 are implemented. The terminal and managed Studio sessions create and revise designs. The portable viewer opens offline. Interactive playback and browser approval follow later. The [Studio handoff](milestones/M3.3.md) describes the current interface.
 
 ### How much to show
 
@@ -260,7 +261,7 @@ Restore the saved plan and rebuild. Confirm that the failed run remains readable
 | Order | User outcome | Evidence required to move on |
 | --- | --- | --- |
 | Now · Studio review | Return to a project and see new work in History without losing the selected run. | Review and History agree on the candidate. A bad receipt cannot confer approval. Keep these as regression tests. |
-| Next · [W2 browser jobs](milestones/W2.md) | Describe a robot, stop or resume work and review a revision in one browser session. | A local Doodle run survives a disconnect without duplicating work. The terminal and browser agree on the resulting candidate and findings. |
+| In progress · [W2 browser jobs](milestones/W2.md) | Describe a robot, stop or resume work and review a revision in one browser session. | A local Doodle run survives a disconnect without duplicating work. The terminal and browser agree on the resulting candidate and findings. |
 | In parallel · M3.2 | Trace a motor or board from the assembly to a specific purchasable part, its ratings and source. | Doodle fixtures expose missing ratings and incompatible interfaces. Carry stable part IDs into W3 and M4. |
 | W3 then W4 | Find the cause of a failed check, revise the affected part and approve the reviewed version. | A failing trace selects the right part. A stale tab cannot approve a newer candidate. Compare the exported archive with the terminal result. |
 | M4 then M5 | Exercise firmware in simulation and reproduce a digital release. | Replay a known failure and its fix from a clean checkout. Report simulated and unverified claims separately. |
