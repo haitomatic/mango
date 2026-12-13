@@ -1,6 +1,6 @@
 # Mango development plan and engineering handoff
 
-**Handoff · 13 December 2026.** The checkout declares 0.3.0 and supports plan format 3. Distinguish it from older installed distributions. M1 through M3.1 are implemented. M3.2 is underway. The next visible product milestone is a local browser studio, followed later by cross-platform desktop.
+**Handoff · 13 December 2026.** The checkout declares 0.3.0 and supports plan format 3. Distinguish it from older installed distributions. M1 through M3.1 are implemented. M3.2 is underway. The first read-only browser workspace is available. Design jobs in Studio precede cross-platform desktop.
 
 ## 1. Start here
 
@@ -123,15 +123,15 @@ Restore the saved plan and rebuild. Confirm that the failed run remains readable
 
 1. Split the catalog from project selection. Store manufacturer, exact orderable number, variant, revision, source date, units, tolerances, model fingerprint and redistribution terms. Record supplier region, price, currency and quotation date independently. Missing prices stay unpriced. Prefer documented parts with accessible drawings and alternatives. Verify actual availability before claiming it.
 2. **Reference profile implemented.** Doodle Drive v1 checks instance pins, motor channels, return continuity and nominal domains. One netlist generates CSV and SVG. Local tests cover duplicate GPIO, supply overvoltage, incompatible logic and missing sources. Doodle Power adds a boost stage, an output interval and a direct controller branch. Next generalize signal thresholds, bus sharing and rail topology beyond the two profiles. Keep the existing conflict tests as regression cases.
-3. [Doodle Power](milestones/M3.2.md#doodle-power) includes converter losses and pack current for no-load, partial-load and stall scenarios. The [motion energy study](milestones/M3.2.md#motion-energy) adds independent ramped phases, per-wheel torque and speed, current, energy and repeated-cycle runtime estimates. Next derive mass distribution, center of mass and yaw inertia bounds from the assembly. Separate measured inputs from scenario ranges. Record formula, unit, inputs and source for each result. No unsupported assumption may yield a pass.
+3. [Doodle Power](milestones/M3.2.md#doodle-power) includes converter losses and pack current for no-load, partial-load and stall scenarios. The [motion energy study](milestones/M3.2.md#motion-energy) adds independent ramped phases, per-wheel torque and speed, current, energy and repeated-cycle runtime estimates. The [balance study](milestones/M3.2.md#static-balance) now estimates the centre of mass and yaw inertia from exported solids and explicit mass assumptions. Separate measured inputs from scenario ranges. Record formula, unit, inputs and source for each result. No unsupported assumption may yield a pass.
 4. **[BOM comparison implemented](milestones/M3.2.md#costs-and-substitutions).** Component-backed runs reconcile instances, off-model supplies and tools. The CLI compares known subtotals and shows unpriced lines and suggested rechecks. Next extend the read-only comparison to proposed edits within one project and compute an invalidation list from actual dependencies. A motor edit invalidates mounting, netlist, loads, encoder conversion, firmware, simulation, renders and BOM.
 5. Move comparison logic into pure functions returning typed results. Keep CLI parsing, provider I/O, STEP loading and report rendering at boundaries. Add a versioned analysis artifact to the candidate manifest. Hold user constraints fixed across repairs.
 
 **Exit test.** Rebuild both fixtures from a clean wheel without network access. Verify the original mismatch, then independently reproduce one current calculation, one dimensional check and one trajectory on the variant. Break a pin assignment and require a diagnostic that links the exact component, net and requirement. Replacing a part must leave the earlier candidate intact.
 
-### M3.3 · Browser workspace, next user-facing milestone
+### M3.3 · Browser workspace, W1 implemented
 
-**Owner:** product and application engineering. Begin the read-only viewer alongside M3.2. The first interactive release depends on stable project, job and evidence interfaces. Use a thin local Python service and a typed browser client. Keep the terminal and browser on the same build and review functions.
+**Owner:** product and application engineering. See the [Studio handoff](milestones/M3.3.md) for commands, local API and acceptance checks. The first interactive release depends on stable project, job and evidence interfaces. Use a thin local Python service and a typed browser client. Keep the terminal and browser on the same build and review functions.
 
 - **W1 — Open a project.** Define read-only project, run, manifest and artifact endpoints. Load a saved run with no provider call. Present one large 3D viewport, a compact prompt and revision history panel, and a contextual inspector. Use warm neutral surfaces, mango accents, crisp type and consistent selection states. Render actual exported meshes. Keep STEP for measurements and export. Provide orbit, fit, section, explode, hide, isolate, keyboard focus and a reset camera.
 - **W2 — Design from a prompt.** Stream ordered job events for requirements, CAD, electronics, verification and repair. Support cancellation, reconnection from the last event, retry and resume. Show the last valid assembly while a revision builds and clearly mark it as previous. No optimistic pass badges. Use a mobile inspector sheet and a reduced-motion mode.
@@ -238,6 +238,6 @@ First task for the next contributor
 
 ### First assignments
 
-- Engineering core — preserve all three Doodle fixtures and the original missing supply case. Next reconcile known component masses and CAD instance positions. Report missing masses and conservative center-of-mass bounds before using inferred inertia in the energy model. Keep the editable mass assumption and static scenarios available. The read-only browser viewer can consume the versioned run files in parallel.
-- Browser lead — define W1 project and artifact responses using the existing Doodle run. Show the assembly and linked checks without invoking a provider.
+- Engineering core — preserve all three Doodle fixtures and the original missing supply case. Compare the static mass scenario to motion assumptions. Add explicit selection of inertia inputs and load sensitivity before changing energy defaults.
+- Browser lead — start W2 with the local job and event contract. Preserve read-only mode and show the previous confirmed candidate during generation.
 - Verification lead — prepare the missing-rating, incompatible-pin and stale-revision cases before enabling edits. Choose the first firmware target only after reviewing its interface data.

@@ -37,4 +37,6 @@ def write_preview(path: Path, name: str, parts: dict[str, "Shape"], labels: dict
     )
     # Prevent names and labels from closing the script element.
     template = Path(__file__).with_suffix(".html").read_text(encoding="utf-8")
+    raster = Path(__file__).with_name("raster.js").read_text(encoding="utf-8")
+    template = template.replace("__RASTER__", raster)
     path.write_text(template.replace("__MODEL__", data.replace("<", r"\u003c")), encoding="utf-8")

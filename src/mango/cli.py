@@ -22,6 +22,7 @@ HELP = """Design
   mango login PROVIDER            Open the provider's own sign-in
 
 Projects
+  mango studio PROJECT            Open the read-only local 3D workspace
   mango bom PROJECT               Review costs or use --compare OTHER for a substitution
   mango drive PROJECT             Compare a reference drive with the export
   mango list                      List projects under ./robots
@@ -38,6 +39,7 @@ Launch mango with no arguments for the terminal workspace.
 PROJECT can be a folder path or a name under ./robots.
 """
 COMMANDS = {
+    "studio": 1,
     "bom": 1,
     "drive": 1,
     "demo": 0,
@@ -136,6 +138,11 @@ def main(argv=None):
     action, args = opts.action, opts.args
     interactive = not opts.plain and sys.stdin.isatty() and sys.stdout.isatty()
     try:
+        if action == "studio":
+            from .studio import serve
+
+            serve(locate(args[0]), launch=not opts.plain)
+            return 0
         if action == "bom":
             from . import bom
 

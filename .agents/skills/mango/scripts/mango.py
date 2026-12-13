@@ -160,6 +160,10 @@ def review(run, plan, report, simulation=None, records=None, electrical=None, mo
         from power import summary as power_summary
 
         lines.extend(["", *power_summary(electrical["power_study"])])
+    if (run / "balance.json").exists():
+        from balance import summary as balance_summary
+
+        lines.extend(["", *balance_summary(load(run / "balance.json"))])
     if motion_energy:
         from energy import summary as energy_summary
 
@@ -293,6 +297,19 @@ def build(project):
             taken = {row["id"] for row in checks} & {row["id"] for row in rows}
             require(not taken, f"Rename check {', '.join(sorted(taken))}. Electrical rows use that ID")
             checks.extend(rows)
+        balance_path = source / "extras" / "balance.json"
+        if balance_path.exists():
+            import balance
+
+            require(simulation and records, "Balance requires motion and component records")
+            require(all(r["id"] != "static_balance" for r in checks), "Rename the static_balance check")
+            result = balance.analyze(load(balance_path), parts, records, simulation.replay)
+            dump(run / "balance.json", result)
+            detail = "Missing masses for " + ", ".join(result["missing"])
+            if not result["missing"]:
+                detail = (f"Estimated support margin {result['margin_mm']:.2f} mm. "
+                          f"Lower bound {result['margin_lower_mm']:.2f} mm. Review mass assumptions.")
+            checks.append({"id":"static_balance", "status":"manual", "detail":detail})
         motion_energy = None
         load_path = source / "extras" / "motion-load.json"
         if load_path.exists():

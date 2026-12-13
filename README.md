@@ -17,6 +17,8 @@ To try it directly from the repo without adding a command to your PATH, run `uv 
 
 **No account needed for the demo.** Run `mango demo` or press **Ctrl+D** in the workspace. Doodle is a small drawing robot with two wheels and a marker. The first CAD build may take a minute. Select **3D view**, then drag to orbit, scroll to zoom or hide the deck to inspect the motors.
 
+**Open Mango Studio** with `mango studio doodle` after the build. Inspect saved runs in a local browser, select and isolate parts, explore sections, review checks and costs, or download STEP. Use `--plain` to print the URL without launching a browser. Stop the local server with Ctrl+C. This [first browser workspace](docs/milestones/M3.3.md) is read-only. Create or revise designs in the terminal.
+
 ![Doodle in the local 3D viewer with individual part controls](docs/doodle.png)
 
 ## Make your own robot
@@ -74,6 +76,8 @@ For **Doodle Power**, add the [Pololu 4013 STEP model](https://www.pololu.com/pr
 
 Open **Motion energy estimate** in the review for wheel speeds and pack current over one square. The [motion study](docs/milestones/M3.2.md#motion-energy) explains the ramped model, editable assumptions and why a repeated-cycle runtime estimate depends heavily on the auxiliary current. Existing projects keep their original inputs.
 
+New powered demos also include [static balance](docs/milestones/M3.2.md#static-balance). Open Studio to compare the estimated centre of mass against the wheel and glide support triangle. Masses without manufacturer evidence remain estimates.
+
 Use `mango bom doodle-power` to inspect the cost table, or `mango bom doodle-drive --compare doodle-power` to see substitutions and affected checks. Add `--plain` for JSON. New runs with component records include `costs.csv` and `costs.json`. The [pricing guide](docs/milestones/M3.2.md#costs-and-substitutions) explains how to supply your own listings. Prices are dated US estimates. Unpriced components remain visible.
 
 Builds with component records now produce `quantities.csv` for grouped parts, consumables and tools alongside the per-instance `BOM.csv`. Both belong to the candidate. Proposed components stay visibly unverified.
@@ -111,4 +115,4 @@ uv run --no-project --python 3.12 tools/smoke.py
 
 Tests use disposable workspaces, mock provider responses and real CAD exports. The suite includes terminal controls, cancellation, repair limits, approval integrity and the contents of the built distributions.
 
-`tools/smoke.py` builds the sdist and wheel and rejects missing resources or private files. It installs the wheel outside the checkout with no provider CLI on PATH, then runs the Doodle demo, a deliberate failure, a rebuild and an approval. Every log and a `smoke-report.json` stay in its work folder. Run checks locally while hosted CI is paused to conserve Actions minutes. The [development plan](docs/PLAN.md) describes the milestones. Next come electronics analysis, a browser workspace with interactive 3D review, and firmware tested in simulation. A cross-platform desktop client follows. Physical development is deferred.
+`tools/smoke.py` builds the sdist and wheel and rejects missing resources or private files. It installs the wheel outside the checkout with no provider CLI on PATH, then runs the Doodle demo, a deliberate failure, a rebuild and an approval. Every log and a `smoke-report.json` stay in its work folder. Run checks locally while hosted CI is paused to conserve Actions minutes. The [development plan](docs/PLAN.md) describes the milestones. Next come browser-based design jobs and firmware tested in simulation. A cross-platform desktop client follows. Physical development is deferred.
