@@ -37,6 +37,7 @@ button,
 #viewbar,
 #menu,
 #setting,
+#playbar,
 .bar,
 .inline,
 .mark {
@@ -244,7 +245,8 @@ canvas:active {
 }
 #viewbar,
 #menu,
-#setting {
+#setting,
+#playbar {
   position: absolute;
   left: 50%;
   transform: translateX(-50%);
@@ -277,6 +279,98 @@ canvas:active {
   min-width: 40px;
   font-variant-numeric: tabular-nums;
   color: var(--soft);
+}
+/* Motion playback: the run's own timeline under the model, with what it shows above. */
+#playbar {
+  gap: 8px;
+}
+#play {
+  min-width: 72px;
+}
+#playbar .track {
+  position: relative;
+  width: 320px;
+  padding-bottom: 6px;
+}
+#time {
+  display: block;
+  width: 100%;
+  margin: 0;
+  accent-color: #b86a00;
+}
+#time:focus-visible {
+  outline-offset: 3px;
+  border-radius: 8px;
+}
+#ticks {
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: 0;
+  height: 6px;
+  pointer-events: none;
+}
+#ticks i {
+  position: absolute;
+  width: 2px;
+  height: 6px;
+  margin-left: -1px;
+  border-radius: 1px;
+  background: var(--soft);
+}
+#ticks i.failure {
+  background: var(--fail);
+}
+#clock {
+  min-width: 112px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  color: var(--soft);
+}
+#playinfo {
+  position: absolute;
+  top: 16px;
+  left: 16px;
+  max-width: min(480px, calc(100% - 32px));
+  padding: 12px 16px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: #fffefae8;
+}
+#playinfo p {
+  margin: 0;
+}
+#play-status {
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+#play-status b {
+  font-weight: 620;
+}
+#play-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin-top: 4px !important;
+  color: var(--soft);
+  font-size: 13px;
+}
+#play-legend i {
+  display: inline-block;
+  width: 22px;
+  margin-right: 8px;
+  vertical-align: middle;
+}
+#play-legend .dashed {
+  border-top: 2px dashed #272824;
+}
+#play-legend .solid {
+  border-top: 3px solid #c86e00;
+}
+#play-note {
+  margin-top: 4px !important;
+  color: var(--open);
+  font-size: 13px;
 }
 .sr {
   position: absolute;
@@ -514,8 +608,24 @@ section svg {
     margin-bottom: var(--sheet);
   }
   #viewbar,
-  #setting {
+  #setting,
+  #playbar {
     bottom: 8px;
+    max-width: calc(100% - 16px);
+  }
+  #playbar {
+    width: calc(100% - 16px);
+  }
+  #playbar .track {
+    width: auto;
+    flex: 1;
+  }
+  #clock {
+    min-width: 0;
+  }
+  #playinfo {
+    top: 8px;
+    left: 8px;
     max-width: calc(100% - 16px);
   }
   #menu {
@@ -744,7 +854,7 @@ body[data-design="new"] #design {
 #design li { padding: 8px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 body[data-design] #result:not(:has(#finding:not([hidden]))) #headline,
 body[data-design][data-building] #result,
-body[data-panel="open"] #design, body[data-mode="inspect"] #design,
+body[data-panel="open"] #design, body[data-mode="inspect"] #design, body[data-mode="motion"] #design,
 body[data-design="new"] #title { display: none; }
 body[data-building][data-design="model"] #revision { font-size: 0; }
 body[data-building][data-design="model"] #revision::after { content: "Previous design"; font-size: 14px; }

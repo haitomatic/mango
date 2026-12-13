@@ -16,7 +16,14 @@ import { viewport } from "./viewport.js";
 /** @typedef {{id:string,candidate:string,approved:boolean,current:boolean}} Run */
 /** @typedef {{candidate:string,history:Run[],intent:string,downloads:string[],requirements:{id:string,text:string}[],
  * decision:Decision,balance?:Balance,costs?:{lines:Cost[],known_subtotal_cents:number|null,basis:string,unpriced:string[]},
- * energy?:{duration_s:number,peak_rpm:number,energy_wh:number[]|null,repeat_runtime_h:number[]|null,auxiliary_a:number|null}}} Summary */
+ * energy?:{duration_s:number,peak_rpm:number,energy_wh:number[]|null,repeat_runtime_h:number[]|null,auxiliary_a:number|null},
+ * motion?:boolean}} Summary */
+/** @typedef {{at_s:number,label:string,kind:string,check?:string}} Moment */
+/** @typedef {{available:boolean,reason?:string,duration_s:number,timestep_s:number,samples:number,
+ * trace:Record<string,number[]>,tool:{part:string,at:number[]}|null,
+ * target:{requirement:string,tolerance_mm:number,path:number[][]}|null,
+ * chains:Record<string,{joint:string,axis:number[],origin:number[]}[]>,
+ * placement:{status:string,worst_mm:number|null},marks:Moment[]}} Motion */
 /** @typedef {{title:string, render:(body:HTMLElement)=>void, scroll?:number, restore?:number}} View */
 
 const get = (id) => document.getElementById(id);
@@ -37,6 +44,8 @@ let parts = [],
 let stack = [];
 /** @type {HTMLElement|null} */
 let opener = null;
+/** Where the preview's origin sits in the plan's coordinates, when the build recorded it. */
+let frameOrigin = null;
 
 function node(tag, text, parent, css = "") {
   const element = document.createElement(tag);
@@ -140,6 +149,7 @@ get("close").onclick = close;
 
 /** @returns {boolean} true when Escape did something */
 function escape() {
+  if (playback) return stopMotion(), true;
   if (trialActive) return choose(null), true;
   if (tool) return done(), true;
   if (!get("menu").hidden) return menu(false), true;
@@ -452,6 +462,7 @@ function reviewView() {
     render(body) {
       const block = node("section", "", body, "lead");
       node("h3", overview(), block);
+      if (info.motion) button("Play motion", block, play, "primary").dataset.action = "motion";
       if (demo) {
         const notes = {
           running_fit: "Can both wheels spin freely?",
@@ -516,6 +527,12 @@ function technicalView() {
         const item = button("", list, () => push(make()));
         node("span", title, item);
         node("small", note, item);
+      }
+      if (info.motion) {
+        const item = button("", list, play);
+        item.dataset.action = "motion";
+        node("span", "Motion", item);
+        node("small", "Replay the saved simulation", item);
       }
       const note = node("p", "", body, "quiet");
       note.textContent = d.approval.allowed
@@ -706,6 +723,329 @@ function support(block, balance) {
   block.append(svg);
 }
 
+// Motion playback replays the saved trace: the server has checked it against this run's files.
+// Nothing is simulated, rebuilt or written. Parts move only when the saved joints reproduce the
+// recorded tool position, and only in a preview that records its origin; otherwise paths only.
+const INK = [39, 40, 36],
+  TRACE = [200, 110, 0];
+let playback = null,
+  motionTicket = 0;
+const clock = (s) => s.toFixed(2) + " s";
+const mm = (n) => n.toFixed(2);
+const moment = (m) => (m.kind === "failure" ? human(m.check) + " fails" : m.label);
+
+// Rigid transforms as a 3x3 rotation then a translation, the same rule simulate.py replays.
+function turn(axis, angle, origin) {
+  const [x, y, z] = axis,
+    c = Math.cos(angle),
+    s = Math.sin(angle),
+    k = 1 - c;
+  const r = [
+    c + x * x * k, x * y * k - z * s, x * z * k + y * s,
+    y * x * k + z * s, c + y * y * k, y * z * k - x * s,
+    z * x * k - y * s, z * y * k + x * s, c + z * z * k,
+  ];
+  return [...r, ...origin.map((o, i) => o - r[3 * i] * origin[0] - r[3 * i + 1] * origin[1] - r[3 * i + 2] * origin[2])];
+}
+const shift = (v) => [1, 0, 0, 0, 1, 0, 0, 0, 1, ...v];
+function compose(a, b) {
+  const m = [];
+  for (let i = 0; i < 3; i++)
+    for (let j = 0; j < 3; j++) m[3 * i + j] = a[3 * i] * b[j] + a[3 * i + 1] * b[3 + j] + a[3 * i + 2] * b[6 + j];
+  for (let i = 0; i < 3; i++)
+    m[9 + i] = a[3 * i] * b[9] + a[3 * i + 1] * b[10] + a[3 * i + 2] * b[11] + a[9 + i];
+  return m;
+}
+const apply = (m, p) => [0, 1, 2].map((i) => m[3 * i] * p[0] + m[3 * i + 1] * p[1] + m[3 * i + 2] * p[2] + m[9 + i]);
+
+// The last sample at or before a time, and the channels interpolated between it and the next.
+function locate(times, t) {
+  let low = 0,
+    high = times.length - 1;
+  if (t >= times[high]) return high;
+  while (high - low > 1) {
+    const mid = (low + high) >> 1;
+    if (times[mid] <= t) low = mid;
+    else high = mid;
+  }
+  return low;
+}
+function sample(t) {
+  const trace = playback.record.trace,
+    times = trace.time_s;
+  const index = locate(times, t),
+    next = Math.min(index + 1, times.length - 1);
+  const f = next > index ? Math.min(1, Math.max(0, (t - times[index]) / (times[next] - times[index]))) : 0;
+  return { index, value: (name) => trace[name][index] + f * (trace[name][next] - trace[name][index]) };
+}
+// Each part in the preview frame: into the plan's frame, along its joints and the body, and back.
+function poses(value) {
+  const { record, origin } = playback,
+    trace = record.trace;
+  const x0 = trace.x_mm[0],
+    y0 = trace.y_mm[0];
+  const yaw = ((value("heading_deg") - trace.heading_deg[0]) * Math.PI) / 180;
+  const body = compose(shift([value("x_mm") - x0, value("y_mm") - y0, 0]), turn([0, 0, 1], yaw, [x0, y0, 0]));
+  const into = shift(origin),
+    out = shift(origin.map((v) => -v));
+  const found = new Map();
+  for (const m of parts) {
+    let pose = body;
+    for (const link of record.chains[m.id] ?? [])
+      pose = compose(pose, turn(link.axis, (value(link.joint + "_deg") * Math.PI) / 180, link.origin));
+    found.set(m.id, compose(out, compose(pose, into)));
+  }
+  return found;
+}
+// The point the path follows: the tool tip when there is one, otherwise the drive centre.
+function tracked(value) {
+  const { record, origin } = playback;
+  const [x, y] = record.tool ? [value("tool_x_mm"), value("tool_y_mm")] : [value("x_mm"), value("y_mm")];
+  return [x - origin[0], y - origin[1], (record.tool?.at[2] ?? 0) - origin[2]];
+}
+const at = (index) => (name) => playback.record.trace[name][index];
+
+// Fix the camera once around everything the run reaches, so playback never rescales the view.
+function scene(record, showParts) {
+  const samples = record.trace.time_s.length,
+    stride = Math.max(1, Math.floor(samples / 1500));
+  /** @type {[number[], number][]} points and the radius around each */
+  const reach = [];
+  for (let n = 0; n < samples + stride - 1; n += stride) {
+    const i = Math.min(n, samples - 1); // Always include the last sample
+    reach.push([tracked(at(i)), 0]);
+    if (!showParts) continue;
+    const placed = poses(at(i));
+    for (const m of parts) {
+      const size = Math.hypot(...m.high.map((v, k) => v - m.low[k])) / 2;
+      reach.push([apply(placed.get(m.id), m.center), size]);
+    }
+  }
+  for (const point of playback.requested) reach.push([point, 0]);
+  const low = [0, 1, 2].map((k) => Math.min(...reach.map(([p, r]) => p[k] - r)));
+  const high = [0, 1, 2].map((k) => Math.max(...reach.map(([p, r]) => p[k] + r)));
+  const center = low.map((v, k) => (v + high[k]) / 2);
+  const radius = Math.max(1, ...reach.map(([p, r]) => Math.hypot(...p.map((v, k) => v - center[k])) + r));
+  // Paths alone have no parts around them, so leave room for the readout over the corner.
+  return { center, radius: showParts ? radius : 1.3 * radius };
+}
+
+async function play(e) {
+  const from = /** @type {HTMLElement} */ (e.currentTarget);
+  const ticket = ++motionTicket,
+    id = run;
+  say("Reading the saved motion…");
+  /** @type {Motion} */
+  let record;
+  try {
+    record = await read(id + "/motion");
+  } catch (error) {
+    record = /** @type {Motion} */ ({ available: false, reason: error.message });
+  }
+  if (ticket !== motionTicket || id !== run || !info || !from.isConnected) return;
+  const trace = record.trace;
+  const drives = record.available && trace.x_mm.some((x, i) => x !== trace.x_mm[0] || trace.y_mm[i] !== trace.y_mm[0]);
+  const showParts = record.available && Boolean(frameOrigin) && record.placement.status !== "mismatch";
+  if (record.available && !showParts && !record.tool && !drives)
+    record = { ...record, available: false, reason: "This run’s 3D preview predates motion playback. Rebuild to replay it." };
+  if (!record.available) {
+    say("");
+    return push({
+      title: "Motion",
+      render(body) {
+        const block = node("section", "", body, "lead");
+        node("h3", "This run’s motion can’t be replayed", block);
+        node("p", record.reason, block);
+      },
+    });
+  }
+  enter(record, showParts, drives);
+}
+
+function enter(record, showParts, drives) {
+  const top = stack.at(-1);
+  if (top) {
+    top.scroll = get("body").scrollTop;
+    top.restore = [...get("body").querySelectorAll("button, a")].indexOf(document.activeElement);
+  }
+  const origin = showParts ? frameOrigin : [0, 0, 0];
+  const z = record.tool?.at[2] ?? 0;
+  const samples = record.trace.time_s.length,
+    stride = Math.max(1, Math.ceil(samples / 4000));
+  playback = {
+    record,
+    origin,
+    showParts,
+    drives,
+    stride,
+    time: 0,
+    playing: false,
+    frame: 0,
+    last: 0,
+    requested: (record.target?.path ?? []).map(([x, y]) => [x - origin[0], y - origin[1], z - origin[2]]),
+    track: [],
+    stack,
+    opener,
+    camera: view.save(),
+    hidden: parts.filter((m) => !m.input.checked),
+  };
+  for (let i = 0; i < samples; i += stride) playback.track.push(tracked(at(i)));
+  stack = [];
+  get("panel").hidden = true;
+  document.body.dataset.panel = "";
+  document.body.dataset.mode = "motion";
+  get("result").hidden = true;
+  view.highlight([]);
+  for (const m of parts) m.input.checked = showParts;
+  view.stage(scene(record, showParts));
+  // Look down on the floor the path is drawn on. Back restores the earlier camera.
+  if (!showParts) view.top();
+  else view.orbit(0, Math.max(0, 0.95 - view.save().tilt));
+
+  const slider = /** @type {HTMLInputElement} */ (get("time"));
+  slider.max = String(record.duration_s);
+  const ticks = get("ticks");
+  ticks.replaceChildren();
+  for (const m of record.marks) {
+    const tick = node("i", "", ticks, m.kind);
+    tick.style.left = (100 * m.at_s) / record.duration_s + "%";
+    tick.title = moment(m);
+  }
+  const legend = get("play-legend");
+  legend.replaceChildren();
+  const keys = playback.requested.length ? [["dashed", "Requested path"]] : [];
+  for (const [css, text] of [...keys, ["solid", "Simulated path"]]) {
+    const item = node("span", "", legend);
+    node("i", "", item, css);
+    item.append(text);
+  }
+  const note = record.placement.status === "mismatch"
+    ? `Paths only: the saved joints miss the recorded tool path by ${mm(record.placement.worst_mm)} mm.`
+    : !showParts
+      ? "Paths only: this run’s 3D preview predates motion playback. Rebuild to see the parts move."
+      : record.placement.status === "unchecked"
+        ? "This run records no tool point, so part positions are unchecked."
+        : "";
+  get("play-note").textContent = note;
+  get("play-note").hidden = !note;
+  get("play").textContent = "Play";
+  seek(0);
+  get("playinfo").hidden = get("playbar").hidden = false;
+  get("play").focus();
+  say(`Motion ready, ${clock(record.duration_s)}, paused at the start.`);
+}
+
+function seek(time) {
+  const p = playback,
+    record = p.record;
+  p.time = Math.min(record.duration_s, Math.max(0, time));
+  const { index, value } = sample(p.time);
+  const tool = record.tool;
+  const now = tracked(value);
+  /** @type {import("./viewport.js").Line[]} */
+  const lines = [];
+  if (p.requested.length) lines.push({ points: p.requested, rgb: INK, width: 1.5, dash: [6, 5] });
+  lines.push({ points: [...p.track.slice(0, Math.floor(index / p.stride) + 1), now], rgb: TRACE, width: 2.5 });
+  view.pose(p.showParts ? poses(value) : new Map(), { lines, dots: [{ at: now, rgb: TRACE }], moving: p.playing });
+
+  const times = record.trace.time_s;
+  const here = record.marks.find((m) => Math.abs(m.at_s - p.time) < ((times[1] ?? 1) - times[0]) / 2);
+  let status;
+  if (tool) {
+    status = `${named(tool.part)} at (${mm(value("tool_x_mm"))}, ${mm(value("tool_y_mm"))}) mm`;
+    if (record.target) status += ` · ${mm(value("path_error_mm"))} mm from the requested path`;
+  } else if (p.drives) {
+    status = `Drive centre at (${mm(value("x_mm"))}, ${mm(value("y_mm"))}) mm`;
+  } else {
+    const joints = record.channels.filter((name) => name.endsWith("_deg") && name !== "heading_deg");
+    status = joints.map((name) => `${human(name.slice(0, -4))} ${value(name).toFixed(1)}°`).join(" · ");
+  }
+  const line = get("play-status");
+  line.replaceChildren();
+  if (here) node("b", moment(here), line).after(" · ");
+  line.append(status);
+  const slider = /** @type {HTMLInputElement} */ (get("time"));
+  slider.value = String(p.time);
+  get("clock").textContent = `${clock(p.time)} / ${clock(record.duration_s)}`;
+  if (!p.playing)
+    slider.setAttribute("aria-valuetext", `${clock(p.time)} of ${clock(record.duration_s)}${here ? ", " + moment(here) : ""}`);
+}
+
+function tick(now) {
+  const p = playback;
+  if (!p?.playing) return;
+  const next = p.time + Math.min(0.25, (now - p.last) / 1000);
+  p.last = now;
+  if (next >= p.record.duration_s) {
+    seek(p.record.duration_s);
+    return pause();
+  }
+  seek(next);
+  p.frame = requestAnimationFrame(tick);
+}
+function resume() {
+  const p = playback;
+  if (p.time >= p.record.duration_s) seek(0);
+  p.playing = true;
+  p.last = performance.now();
+  get("play").textContent = "Pause";
+  p.frame = requestAnimationFrame(tick);
+}
+function pause() {
+  const p = playback;
+  if (!p?.playing) return;
+  p.playing = false;
+  cancelAnimationFrame(p.frame);
+  get("play").textContent = "Play";
+  seek(p.time); // Redraw at full resolution
+}
+function stopMotion(restore = true) {
+  const p = playback;
+  if (!p) return;
+  motionTicket++;
+  cancelAnimationFrame(p.frame);
+  playback = null;
+  document.body.dataset.mode = "";
+  get("playinfo").hidden = get("playbar").hidden = true;
+  view.stage(null);
+  for (const m of parts) m.input.checked = !p.hidden.includes(m);
+  view.restore(p.camera);
+  view.highlight(selected ? [selected] : []);
+  get("result").hidden = false;
+  if (!restore) return;
+  stack = p.stack;
+  opener = p.opener;
+  if (stack.length) render(stack.at(-1).scroll, stack.at(-1).restore);
+  else canvas.focus();
+}
+get("play").onclick = () => (playback.playing ? pause() : resume());
+get("stop-motion").onclick = () => stopMotion();
+get("time").oninput = () => {
+  pause();
+  seek(Number(/** @type {HTMLInputElement} */ (get("time")).value));
+};
+// Arrows move 0.1 s, Shift and an arrow one sample, Page Up and Page Down to the next marked moment.
+get("time").onkeydown = (e) => {
+  const p = playback,
+    times = p.record.trace.time_s,
+    end = p.record.duration_s,
+    t = p.time;
+  const forward = ["ArrowRight", "ArrowUp", "PageUp", "End"].includes(e.key);
+  if (!["ArrowRight", "ArrowUp", "ArrowLeft", "ArrowDown", "PageUp", "PageDown", "Home", "End"].includes(e.key)) return;
+  e.preventDefault();
+  let next;
+  if (e.key === "Home" || e.key === "End") next = forward ? end : 0;
+  else if (e.key.startsWith("Page")) {
+    const at = p.record.marks.map((m) => m.at_s);
+    next = forward ? (at.find((s) => s > t + 1e-9) ?? end) : (at.reverse().find((s) => s < t - 1e-9) ?? 0);
+  } else if (e.shiftKey) {
+    const index = locate(times, t);
+    next = forward ? (times[index + 1] ?? end) : times[times[index] < t ? index : index - 1] ?? 0;
+  } else next = t + (forward ? 0.1 : -0.1);
+  pause();
+  seek(next);
+};
+
 async function read(route) {
   const res = await fetch(route);
   if (!res.ok) throw new Error("Artifact missing or changed. Rebuild and reopen Studio.");
@@ -723,6 +1063,7 @@ async function load() {
   message.hidden = false;
   message.textContent = "Reading assembly…";
   canvas.style.visibility = "hidden";
+  stopMotion(false);
   const keep = stack.at(-1)?.title ?? "";
   const keepOpener = opener;
   if (inspecting) leave();
@@ -742,6 +1083,7 @@ async function load() {
     info = summary;
     runs = summary.history;
     parts = view.load(model);
+    frameOrigin = Array.isArray(model.origin_mm) ? model.origin_mm : null;
     if (previewCamera) {
       view.restore(previewCamera);
       previewCamera = null;
@@ -772,8 +1114,9 @@ async function refresh() {
     const changed = JSON.stringify(summary) !== JSON.stringify(info);
     info = summary;
     runs = summary.history;
-    const historyOpen = stack.at(-1)?.title === "History";
     if (!changed) return;
+    stopMotion();
+    const historyOpen = stack.at(-1)?.title === "History";
 
     // Panel renderers capture evidence. Recreate them before presenting changed results.
     const focused = document.activeElement?.getAttribute("data-action");
@@ -793,6 +1136,7 @@ async function refresh() {
     say(simpleReview() ? overview() : info.decision.headline);
   } catch (error) {
     if (n !== request) return;
+    stopMotion(false);
     if (inspecting) leave();
     else if (stack.length) close();
     info = null;
@@ -803,6 +1147,7 @@ async function refresh() {
   }
 }
 document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "hidden") pause();
   if (document.visibilityState === "visible") {
     if (trialActive) return;
     if (info) refresh();

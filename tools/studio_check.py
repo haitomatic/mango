@@ -11,7 +11,9 @@ access, provider account or WebGL is used. Keep the output local: vendor models 
 
 import argparse
 import base64
+import csv
 import json
+import math
 import os
 import shutil
 import socket
@@ -170,8 +172,8 @@ class Page:
         raise TimeoutError(expression)
 
     def key(self, key, shift=False):
-        codes = {"Tab": 9, "Enter": 13, "Escape": 27, "ArrowLeft": 37, "ArrowUp": 38, "ArrowRight": 39,
-                 "ArrowDown": 40, "+": 187, "-": 189}
+        codes = {"Tab": 9, "Enter": 13, "Escape": 27, "PageUp": 33, "PageDown": 34, "End": 35, "Home": 36,
+                 "ArrowLeft": 37, "ArrowUp": 38, "ArrowRight": 39, "ArrowDown": 40, "+": 187, "-": 189}
         text = {"Enter": "\r"}.get(key, key if len(key) == 1 else "")
         params = {
             "key": key,
@@ -489,13 +491,148 @@ def access(page, url, out, label):
     return result
 
 
-def tasks(page, url, out, label):
+# Keep what the viewport hands the rasteriser, so a check can compare drawn poses with the trace.
+CAPTURE = """(() => {
+  const draw = window.raster, main = document.querySelector("main canvas");
+  window.raster = (canvas, ctx, meshes, options) => {
+    if (canvas === main) window.__drawn = { meshes: meshes.map((m) => ({ id: m.id, pose: m.pose, offset: m.offset,
+      shown: m.input.checked })), dots: options.dots, lines: options.lines };
+    return draw(canvas, ctx, meshes, options);
+  };
+  return true;
+})()"""
+
+
+def files_state(project):
+    return {str(p.relative_to(project)): (p.stat().st_size, p.stat().st_mtime_ns) for p in project.rglob("*") if p.is_file()}
+
+
+def motion_playback(page, url, out, label, project):
+    """Play a run's saved motion from Review and scrub to its last corner with the keyboard only.
+
+    The pen drawn on screen, the dot and the readout must all agree with trace.csv, the wheels must
+    turn by the recorded joint angle, and nothing in the project may change.
+    """
+    emulate(page, "desktop-1440")
+    page.send("Page.navigate", url=url)
+    ready(page)
+    if not page.evaluate("fetch('latest/summary').then((r) => r.json()).then((s) => !!s.motion)"):
+        return {"skipped": "no motion record"}
+    run = page.evaluate("fetch('runs').then((r) => r.json()).then((rows) => rows[0].id)")
+    folder = project / "runs" / run
+    record = json.loads((folder / "simulation.json").read_text(encoding="utf-8"))
+    rows = list(csv.DictReader((folder / "trace.csv").read_text(encoding="utf-8").splitlines()))
+    corners = record["metrics"]["motion_corners"]["corners"]
+    motion = page.evaluate(f"fetch('{run}/motion').then((r) => r.json()).then((m) => ({{tool: m.tool, chains: m.chains}}))")
+    origin = page.evaluate(f"fetch('{run}/model').then((r) => r.json()).then((m) => m.origin_mm)")
+    before = files_state(project)
+    page.evaluate(CAPTURE)
+    s = Steps(page)
+    s.snapshot("start")
+    s.tab_to("a.dataset.action === 'review'")
+    s.key("Enter")
+    s.tab_to("a.dataset.action === 'motion'")
+    s.key("Enter")
+    page.wait("!document.getElementById('playbar').hidden")
+    s.expect("Playback starts paused with focus on Play",
+             "document.activeElement.id === 'play' && document.activeElement.textContent === 'Play'")
+    s.expect("The panel gives the model the full width", "document.getElementById('panel').hidden")
+    s.tab_to("a.id === 'time'")
+    tool = motion["tool"]
+    heading = float(rows[0]["heading_deg"])
+
+    def rotation(pose):
+        return [[pose[3 * i + j] for j in range(3)] for i in range(3)]
+
+    def turned(r, axis, angle):
+        # Rodrigues: the trace of a rotation is 1 + 2 cos θ, and its skew part is sin θ times the axis.
+        cos = (r[0][0] + r[1][1] + r[2][2] - 1) / 2
+        sin = [(r[2][1] - r[1][2]) / 2, (r[0][2] - r[2][0]) / 2, (r[1][0] - r[0][1]) / 2]
+        return abs(cos - math.cos(angle)) < 1e-6 and max(abs(v - math.sin(angle) * a) for v, a in zip(sin, axis)) < 1e-6
+
+    # Page Up visits every corner. At each one the readout, the dot, the drawn pen, the body's heading
+    # and every wheel must match the trace row recorded at that instant.
+    for number, corner in enumerate(corners, 1):
+        for _ in range(3):
+            if page.evaluate(f"/Corner {number}\\b/.test(document.getElementById('time').getAttribute('aria-valuetext'))"):
+                break
+            s.key("PageUp")
+        row = next(r for r in rows if abs(float(r["time_s"]) - corner["at_s"]) < 1e-9)
+        tool_x, tool_y = float(row["tool_x_mm"]), float(row["tool_y_mm"])
+        named = page.evaluate(f"/Corner {number}\\b/.test(document.getElementById('time').getAttribute('aria-valuetext'))")
+        shown = page.evaluate(
+            f"document.getElementById('play-status').textContent.includes('({tool_x:.2f}, {tool_y:.2f}) mm')")
+        page.evaluate(FRAME)
+        drawn = page.evaluate("window.__drawn")
+        dot = drawn["dots"][0]["at"]
+        expected = [tool_x - origin[0], tool_y - origin[1], tool["at"][2] - origin[2]]
+        poses = {m["id"]: m["pose"] for m in drawn["meshes"]}
+        pen = poses[tool["part"]]
+        local = [a - o for a, o in zip(tool["at"], origin)]
+        placed = [sum(pen[3 * i + j] * local[j] for j in range(3)) + pen[9 + i] for i in range(3)]
+        ok = {
+            "named": named,
+            "readout": shown,
+            "dot": max(abs(a - b) for a, b in zip(dot, expected)) < 1e-9,
+            "pen tip": max(abs(a - b) for a, b in zip(placed, dot)) < 1e-3,
+        }
+        if not motion["chains"].get(tool["part"]):
+            body = rotation(pen)
+            ok["heading"] = turned(body, [0, 0, 1], math.radians(float(row["heading_deg"]) - heading))
+            for part, chain in motion["chains"].items():
+                if len(chain) == 1:
+                    part_r = rotation(poses[part])
+                    relative = [[sum(body[k][i] * part_r[k][j] for k in range(3)) for j in range(3)] for i in range(3)]
+                    angle = math.radians(float(row[chain[0]["joint"] + "_deg"]))
+                    ok[part] = turned(relative, chain[0]["axis"], angle)
+        failed = [name for name, good in ok.items() if not good]
+        s.checks.append({"check": f"Corner {number} matches trace.csv at {corner['at_s']} s"
+                         + (f" ({', '.join(failed)} differ)" if failed else ""), "ok": not failed})
+        if number == 3:
+            page.screenshot(out / f"{label}-motion-corner.png")
+    page.screenshot(out / f"{label}-motion.png")
+    s.key("Home")
+    s.expect("Home returns to the start", "document.getElementById('clock').textContent.startsWith('0.00 s')")
+    s.key("Tab", shift=True)
+    s.key("Enter")
+    s.expect("Play starts the clock", "document.getElementById('play').textContent === 'Pause'")
+    time.sleep(0.6)
+    s.key("Enter")
+    s.expect("Pause stops it partway",
+             "document.getElementById('play').textContent === 'Play' && !document.getElementById('clock').textContent.startsWith('0.00 s')")
+    s.key("Escape")
+    s.expect("Escape returns to Review", "document.getElementById('panel-title').textContent === 'Review'")
+    s.expect("Focus returns to Play motion", "document.activeElement.dataset.action === 'motion'")
+    s.key("Escape")
+    s.expect("The camera and parts are restored", s.same("start"))
+    for check in s.checks:
+        if not check["ok"]:
+            raise AssertionError(check["check"])
+    after = files_state(project)
+    if before != after:
+        raise AssertionError("Playback changed the project: " + ", ".join(sorted(set(before) ^ set(after)))[:200])
+    emulate(page, "phone-390")
+    page.send("Page.navigate", url=url)
+    ready(page)
+    page.tap("#actions button.primary")
+    page.evaluate(FRAME)
+    page.tap("[data-action=motion]")
+    page.wait("!document.getElementById('playbar').hidden")
+    page.evaluate("document.getElementById('time').value = String(" + str(corners[2 if len(corners) > 2 else -1]["at_s"]) + "); "
+                  "document.getElementById('time').dispatchEvent(new Event('input'))")
+    page.evaluate(FRAME)
+    page.screenshot(out / f"{label}-phone-motion.png")
+    return {"steps": s.count, "checks": s.checks, "project_unchanged": True}
+
+
+def tasks(page, url, out, label, project):
     found = {}
     for name, task in (("keyboard review", keyboard_review), ("keyboard part", keyboard_part)):
         found[name] = task(page, url)
     found["touch"] = touch_review(page, url, out, label)
     found["sources"] = sources(page, url)
     found["access"] = access(page, url, out, label)
+    found["motion"] = motion_playback(page, url, out, label, project)
     return found
 
 
@@ -524,7 +661,7 @@ def main(argv=None):
                     label = project.resolve().name
                     entry = {"layout": baseline(page, url, opts.out, label)}
                     if opts.tasks:
-                        entry["tasks"] = tasks(page, url, opts.out, label)
+                        entry["tasks"] = tasks(page, url, opts.out, label, project.resolve())
                     report[label] = entry
                 finally:
                     httpd.shutdown()

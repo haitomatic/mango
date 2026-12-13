@@ -1,5 +1,8 @@
 // A CPU depth buffer keeps the file usable offline without WebGL or a graphics library.
-function raster(canvas, ctx, meshes, { zoom, yaw, tilt, panX, panY, radius, clip, selected, pick }) {
+// A mesh may carry a pose: a 3x3 rotation then a translation, applied before its offset.
+// Lines and dots are drawn over the shaded image: lines only where no surface is nearer.
+function raster(canvas, ctx, meshes, options) {
+  const { zoom, yaw, tilt, panX, panY, radius, clip, selected, pick, lines = [], dots = [] } = options;
   const { width: w, height: h } = canvas;
   const frame = ctx.createImageData(w, h),
     pixels = frame.data;
@@ -11,20 +14,21 @@ function raster(canvas, ctx, meshes, { zoom, yaw, tilt, panX, panY, radius, clip
     s = Math.sin(yaw),
     u = Math.cos(tilt),
     v = Math.sin(tilt);
+  const project = (x, y, z) => {
+    const d = c * y - s * x;
+    return [originX + scale * (c * x + s * y), originY - scale * (v * d + u * z), scale * (u * d - v * z), x];
+  };
   for (const [index, mesh] of meshes.entries()) {
-    const { input, points, faces, rgb, offset = [0, 0, 0] } = mesh;
+    const { input, points, faces, rgb, offset = [0, 0, 0], pose } = mesh;
     if (!input.checked) continue;
     const view = points.map(([x, y, z]) => {
-      x += offset[0];
-      y += offset[1];
-      z += offset[2];
-      const d = c * y - s * x;
-      return [
-        originX + scale * (c * x + s * y),
-        originY - scale * (v * d + u * z),
-        scale * (u * d - v * z),
-        x,
-      ];
+      if (pose)
+        [x, y, z] = [
+          pose[0] * x + pose[1] * y + pose[2] * z + pose[9],
+          pose[3] * x + pose[4] * y + pose[5] * z + pose[10],
+          pose[6] * x + pose[7] * y + pose[8] * z + pose[11],
+        ];
+      return project(x + offset[0], y + offset[1], z + offset[2]);
     });
     for (const [a, b, t] of faces) {
       const [x, y, z] = view[a],
@@ -81,4 +85,64 @@ function raster(canvas, ctx, meshes, { zoom, yaw, tilt, panX, panY, radius, clip
         for (let i = 0; i < 3; i++) pixels[4 * k + i] *= 0.8;
     }
   ctx.putImageData(frame, 0, 0);
+  const px = w / canvas.clientWidth;
+  const open = (i, j, d) =>
+    i < 0 || j < 0 || i > w - 1 || j > h - 1 || d - 2 * px <= depth[Math.round(j) * w + Math.round(i)];
+  ctx.lineCap = ctx.lineJoin = "round";
+  for (const { points, rgb, width = 2, dash = [], offset = [0, 0, 0] } of lines) {
+    ctx.strokeStyle = `rgb(${rgb})`;
+    ctx.lineWidth = width * px;
+    ctx.setLineDash(dash.map((n) => n * px));
+    // Runs behind a part are drawn faintly, like hidden lines, and each run keeps its place in the
+    // dash pattern. Points carry the distance travelled along the line as a fourth value.
+    let run = [],
+      seen = true,
+      travelled = 0,
+      last = null;
+    const finish = () => {
+      if (run.length > 1) {
+        ctx.globalAlpha = seen ? 1 : 0.35;
+        ctx.lineDashOffset = run[0][3];
+        ctx.beginPath();
+        run.forEach(([i, j], n) => (n ? ctx.lineTo(i, j) : ctx.moveTo(i, j)));
+        ctx.stroke();
+      }
+      run = [];
+    };
+    for (const [x, y, z] of points) {
+      const next = project(x + offset[0], y + offset[1], z + offset[2]);
+      const from = last ?? next,
+        length = Math.hypot(next[0] - from[0], next[1] - from[1]),
+        steps = Math.ceil(length / 2);
+      for (let n = last ? 1 : 0; n <= steps; n++) {
+        const f = steps ? n / steps : 1;
+        if (n) travelled += length / steps;
+        const at = [0, 1, 2].map((k) => from[k] + f * (next[k] - from[k]));
+        at.push(travelled);
+        const visible = open(at[0], at[1], at[2]);
+        if (run.length && visible !== seen) {
+          const joint = run.at(-1);
+          finish();
+          run.push(joint);
+        }
+        seen = visible;
+        run.push(at);
+      }
+      last = next;
+    }
+    finish();
+  }
+  ctx.globalAlpha = 1;
+  ctx.setLineDash([]);
+  // A dot marks a point that matters even inside a part, such as a pen tip, so it is never hidden.
+  for (const { at, rgb, size = 5, offset = [0, 0, 0] } of dots) {
+    const [i, j] = project(at[0] + offset[0], at[1] + offset[1], at[2] + offset[2]);
+    ctx.beginPath();
+    ctx.arc(i, j, size * px, 0, 2 * Math.PI);
+    ctx.fillStyle = `rgb(${rgb})`;
+    ctx.fill();
+    ctx.lineWidth = 2 * px;
+    ctx.strokeStyle = "#fffefa";
+    ctx.stroke();
+  }
 }

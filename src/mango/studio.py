@@ -11,7 +11,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from zipfile import BadZipFile
 
-from . import SKILL, runner
+from . import SKILL, playback, runner
 
 ASSETS = Path(__file__).parent / "web"
 STATIC = {
@@ -36,11 +36,13 @@ def encode(data):
     return json.dumps(data, allow_nan=False, separators=(",", ":")).encode()
 
 
-def read(run, name, hashes=None):
+def read(run, name, hashes=None, limit=None):
     # All names here are code constants, never manifest-supplied paths.
     path = run / name
     if any(p.is_symlink() for p in (run.parent, run, path.parent, path)) or not path.is_file():
         raise ValueError("Missing or linked artifact")
+    if limit is not None and path.stat().st_size > limit:
+        raise ValueError("Artifact larger than supported")  # Refuse before reading it
     data = path.read_bytes()
     if hashes is not None and hashlib.sha256(data).hexdigest() != hashes.get(name):
         raise ValueError("Artifact differs from manifest")
@@ -71,6 +73,8 @@ def artifact(run, name, candidate, context=None, history=None):
         # Older builds embed centered meshes in an offline HTML viewer. Extract JSON only.
         data = read(run, "preview.html", hashes).partition(MODEL_TAG)[2].partition(b"</script>")[0]
         return encode(json.loads(data))
+    if name == "motion":
+        return encode(motion(run, hashes))
     if name != "summary":
         raise ValueError("Unknown artifact")
     report = json.loads(read(run, "report.json", hashes))
@@ -80,6 +84,8 @@ def artifact(run, name, candidate, context=None, history=None):
         "intent": read(run, "source/intent.txt", hashes).decode(),
         "checks": report["checks"],
         "downloads": sorted(DOWNLOADS.intersection(hashes)),
+        # Playback is offered when the build recorded a replay. RUN/motion checks it when asked.
+        "motion": {"simulation.json", "trace.csv"} <= set(hashes),
     }
     missing, studies = [], {}
     plan = optional(run, "source/plan.json", hashes, missing) or {}
@@ -101,6 +107,22 @@ def artifact(run, name, candidate, context=None, history=None):
     state["missing"] = missing + state.get("missing", [])
     summary["decision"] = runner.decision.decide(state, plan, studies, runner.decision.BROWSER)
     return encode(summary)
+
+
+def motion(run, hashes):
+    """The recorded replay, checked against this run's manifest and plan. Never replays anything."""
+    if not {"simulation.json", "trace.csv"} <= set(hashes):
+        return {"format_version": playback.FORMAT, "available": False, "reason": "This run has no motion record."}
+    try:
+        record = json.loads(read(run, "simulation.json", hashes, playback.MAX_TRACE_BYTES))
+        plan = json.loads(read(run, "source/plan.json", hashes))
+        trace = read(run, "trace.csv", hashes, playback.MAX_TRACE_BYTES)
+        return playback.recorded(record, trace, plan, hashes)
+    except playback.Unavailable as exc:
+        reason = str(exc)
+    except ValueError as exc:  # Changed, missing or oversized evidence. Name it without serving it.
+        reason = f"The motion record differs from this run's manifest ({exc}). Rebuild to replay it."
+    return {"format_version": playback.FORMAT, "available": False, "reason": reason}
 
 
 def approved(project, number, candidate):

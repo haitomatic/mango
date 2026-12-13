@@ -1,5 +1,7 @@
 import hashlib
 import json
+import math
+import sys
 import tempfile
 import threading
 import unittest
@@ -7,9 +9,15 @@ import zipfile
 from contextlib import contextmanager
 from http.client import HTTPConnection
 from pathlib import Path
+from unittest.mock import patch
 from urllib.parse import urlsplit
 
-from mango import studio
+from mango import playback, studio
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.append(str(ROOT / ".agents/skills/mango/scripts"))  # Appended, so the mango package still wins
+
+import simulate  # noqa: E402
 
 PLAN = {"requirements": [{"id": "R1", "text": "Stay under 120 mm."}], "checks": []}
 BALANCE = {
@@ -218,3 +226,222 @@ class StudioTests(unittest.TestCase):
                 found = json.loads(get("001/summary")[1])["decision"]
                 self.assertEqual(found["state"], "stale")
                 self.assertFalse(found["approval"]["allowed"])
+
+
+def sha(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def doodle():
+    return json.loads((ROOT / "examples/doodle/plan.json").read_text(encoding="utf-8"))
+
+
+def recorded(plan, step=b"assembly"):
+    """The files a build saves for a replay, written by the simulator itself."""
+    result = simulate.simulate(plan, {})
+    source = json.dumps(plan).encode()
+    inputs = {"source/plan.json": sha(source), "assembly.step": sha(step)}
+    record = simulate.rounded(result.record(inputs))
+    return {
+        "source/plan.json": source,
+        "assembly.step": step,
+        "simulation.json": json.dumps(record).encode(),
+        "trace.csv": simulate.trace(result.replay).encode(),
+    }
+
+
+def offset_doodle():
+    """Doodle with its drive centre and pen moved off the origin and a different starting heading."""
+    plan = doodle()
+    motion = plan["motion"]
+    motion["frame"]["forward"] = "-x"
+    joints = {joint["id"]: joint for joint in motion["joints"]}
+    joints["left_axle"]["origin"], joints["left_axle"]["axis"] = [10, -31, 20], [0, 1, 0]
+    joints["right_axle"]["origin"], joints["right_axle"]["axis"] = [10, 61, 20], [0, 1, 0]
+    motion["tool"]["at"] = [-7, 18, 0]
+    return plan
+
+
+def flag():
+    """A hinged flag on a fixed base: one revolute joint, no drive and no tool."""
+    return {
+        "format_version": 3,
+        "name": "Flag",
+        "assumptions": [],
+        "interfaces": [],
+        "parameters": {},
+        "requirements": [{"id": "R1", "text": "Wave the flag."}],
+        "parts": [
+            {"id": "base", "name": "Base", "material": "PLA", "process": "FDM"},
+            {"id": "flag", "name": "Flag", "material": "PLA", "process": "FDM"},
+        ],
+        "features": [{"id": "body", "depends_on": [], "operation": "Extrude."}],
+        "checks": [{"id": "wave", "requirement": "R1", "kind": "review", "method": "Wave it by hand."}],
+        "motion": {
+            "frame": {"forward": "+y", "origin": "Centre of the base on the ground"},
+            "joints": [{"id": "hinge", "type": "revolute", "parent": "base", "child": "flag",
+                        "origin": [20, 0, 10], "axis": [0, 1, 0], "limits_deg": [-5, 95]}],
+            "actuators": [{"id": "servo", "part": "base", "joint": "hinge", "counts_per_rev": 360, "direction": 1}],
+            "commands": [{"start_s": 0, "duration_s": 1, "counts": {"servo": 90}}],
+        },
+    }
+
+
+def cell(lines, row, column, value):
+    """Replace one value in a trace given as lines, header first."""
+    cells = lines[row].split(",")
+    cells[column] = value
+    return lines[:row] + [",".join(cells)] + lines[row + 1 :]
+
+
+class MotionTests(unittest.TestCase):
+    """RUN/motion serves a recorded replay as data, checked against the run before any playback."""
+
+    def serve(self, files):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        project = Path(folder.name)
+        make_run(project, "001", files)
+        context = session(project)
+        get = context.__enter__()
+        self.addCleanup(context.__exit__, None, None, None)
+        return project, get
+
+    def motion(self, files):
+        project, get = self.serve(files)
+        status, body = get("001/motion")
+        self.assertEqual(status, 200)
+        return json.loads(body)
+
+    def test_doodle_replay_matches_its_trace(self):
+        files = recorded(doodle())
+        project, get = self.serve(files)
+        before = {p: p.read_bytes() for p in project.rglob("*") if p.is_file()}
+        self.assertTrue(json.loads(get("001/summary")[1])["motion"])
+        found = json.loads(get("001/motion")[1])
+        self.assertTrue(found["available"])
+        self.assertEqual(found["units"], {"time": "s", "length": "mm", "angle": "deg"})
+        self.assertEqual((found["samples"], found["duration_s"], found["timestep_s"]), (801, 8, 0.01))
+        self.assertEqual(found["channels"][4:6], ["tool_x_mm", "tool_y_mm"])
+        self.assertTrue(all(len(found["trace"][name]) == 801 for name in found["channels"]))
+        # The pen reaches each corner of the square in order, and placement reproduces the trace.
+        corners = [m for m in found["marks"] if m["kind"] == "corner"]
+        self.assertEqual([m["label"] for m in corners], [f"Corner {i}" for i in range(1, 6)])
+        self.assertEqual(found["placement"]["status"], "checked")
+        self.assertLessEqual(found["placement"]["worst_mm"], playback.AGREE_MM)
+        self.assertEqual(sorted(found["chains"]), ["left_wheel", "right_wheel"])
+        self.assertEqual(found["tool"], {"part": "marker", "at": [0, 0, 0]})
+        self.assertEqual(found["target"]["path"][0], found["target"]["path"][-1])
+        trace = found["trace"]
+        final = corners[-1]["at_s"]
+        index = min(range(801), key=lambda i: abs(trace["time_s"][i] - final))
+        end = found["target"]["path"][-1]
+        self.assertLess(math.dist((trace["tool_x_mm"][index], trace["tool_y_mm"][index]), end), 1)
+        # Reading evidence never writes to the project.
+        self.assertEqual(before, {p: p.read_bytes() for p in project.rglob("*") if p.is_file()})
+
+    def test_placement_with_an_offset_drive_and_tool_and_another_heading(self):
+        found = self.motion(recorded(offset_doodle()))
+        self.assertTrue(found["available"])
+        self.assertEqual(found["trace"]["heading_deg"][0], 180)
+        self.assertEqual((found["trace"]["x_mm"][0], found["trace"]["y_mm"][0]), (10, 15))
+        self.assertEqual(found["placement"]["status"], "checked")
+        self.assertLessEqual(found["placement"]["worst_mm"], playback.AGREE_MM)
+        # This pen misses the square, so the first failure is marked as well as the corners.
+        self.assertIn("failure", {m["kind"] for m in found["marks"]})
+        times = [m["at_s"] for m in found["marks"]]
+        self.assertEqual(times, sorted(times))
+
+    def test_a_joint_without_a_tool_is_placed_but_unchecked(self):
+        found = self.motion(recorded(flag()))
+        self.assertTrue(found["available"])
+        self.assertEqual(found["chains"], {"flag": [{"joint": "hinge", "axis": [0, 1, 0], "origin": [20, 0, 10]}]})
+        self.assertEqual(found["channels"], ["time_s", "x_mm", "y_mm", "heading_deg", "hinge_deg"])
+        self.assertEqual(found["placement"], {"status": "unchecked", "worst_mm": None})
+        self.assertEqual((found["tool"], found["target"]), (None, None))
+        self.assertAlmostEqual(found["trace"]["hinge_deg"][-1], 90)
+
+    def test_a_tool_at_the_end_of_two_joints(self):
+        # A pennant hinged on the flag about another axis carries the tool. Both joints turn at once.
+        plan = flag()
+        plan["parts"].append({"id": "pennant", "name": "Pennant", "material": "PLA", "process": "FDM"})
+        motion = plan["motion"]
+        motion["joints"].append({"id": "twist", "type": "revolute", "parent": "flag", "child": "pennant",
+                                 "origin": [20, 0, 40], "axis": [0, 0, 1]})
+        motion["actuators"].append({"id": "spin", "part": "flag", "joint": "twist", "counts_per_rev": 360,
+                                    "direction": -1})
+        motion["commands"][0]["counts"]["spin"] = 120
+        motion["tool"] = {"part": "pennant", "at": [35, 6, 52]}
+        found = self.motion(recorded(plan))
+        self.assertEqual([link["joint"] for link in found["chains"]["pennant"]], ["hinge", "twist"])
+        self.assertEqual(found["placement"]["status"], "checked")
+        self.assertLessEqual(found["placement"]["worst_mm"], playback.AGREE_MM)
+        start = (found["trace"]["tool_x_mm"][0], found["trace"]["tool_y_mm"][0])
+        end = (found["trace"]["tool_x_mm"][-1], found["trace"]["tool_y_mm"][-1])
+        self.assertGreater(math.dist(start, end), 10)  # The tool really moved
+
+    def test_a_disagreeing_tool_column_offers_paths_only(self):
+        files = recorded(doodle())
+        lines = files["trace.csv"].decode().splitlines()
+        shifted = [lines[0]]
+        for line in lines[1:]:
+            cells = line.split(",")
+            cells[4] = f"{float(cells[4]) + 0.5:.6f}"
+            shifted.append(",".join(cells))
+        files["trace.csv"] = ("\n".join(shifted) + "\n").encode()
+        found = self.motion(files)
+        self.assertTrue(found["available"])
+        self.assertEqual(found["placement"]["status"], "mismatch")
+        self.assertAlmostEqual(found["placement"]["worst_mm"], 0.5, places=5)
+
+    def test_unusable_records_are_refused_with_a_reason(self):
+        def edit_record(change):
+            files = recorded(doodle())
+            record = json.loads(files["simulation.json"])
+            change(record)
+            files["simulation.json"] = json.dumps(record).encode()
+            return files
+
+        def edit_trace(change):
+            files = recorded(doodle())
+            lines = files["trace.csv"].decode().splitlines()
+            files["trace.csv"] = ("\n".join(change(lines)) + "\n").encode()
+            return files
+
+        cases = {
+            "unsupported format": edit_record(lambda r: r.update(format_version=2)),
+            "unsupported simulator": edit_record(lambda r: r["simulator"].update(version=99)),
+            "does not match source/plan.json": edit_record(lambda r: r["inputs"].update({"source/plan.json": "0" * 64})),
+            "does not match assembly.step": edit_record(lambda r: r["inputs"].pop("assembly.step")),
+            "unsupported number of samples": edit_record(lambda r: r.update(samples=10**7)),
+            "rows do not match": edit_record(lambda r: r.update(samples=800)),
+            "recorded duration": edit_record(lambda r: r.update(duration_s=9)),
+            "columns do not match": edit_trace(lambda lines: [lines[0].replace("tool_x_mm", "pen_x_mm")] + lines[1:]),
+            "non-finite x_mm": edit_trace(lambda lines: cell(lines, 1, 1, "nan")),
+            "non-numeric y_mm": edit_trace(lambda lines: cell(lines, 5, 2, "y")),
+            "does not start at 0 s": edit_trace(lambda lines: cell(lines, 1, 0, "0.005000")),
+            "not in order": edit_trace(lambda lines: lines[:2] + [lines[3], lines[2]] + lines[4:]),
+        }
+        for reason, files in cases.items():
+            with self.subTest(reason):
+                found = self.motion(files)
+                self.assertFalse(found["available"])
+                self.assertIn(reason, found["reason"])
+
+    def test_changed_oversized_or_absent_evidence(self):
+        files = recorded(doodle())
+        project, get = self.serve(files)
+        (project / "runs/001/trace.csv").write_bytes(files["trace.csv"] + b"0,0,0,0,0,0,0,0,0\n")
+        found = json.loads(get("001/motion")[1])
+        self.assertFalse(found["available"])
+        self.assertIn("differs from this run's manifest", found["reason"])
+        self.assertIn("Rebuild", found["reason"])
+        with patch.object(playback, "MAX_TRACE_BYTES", 1000):
+            found = self.motion(recorded(doodle()))
+        self.assertFalse(found["available"])
+        self.assertIn("larger than supported", found["reason"])
+        static = self.serve({})[1]
+        self.assertFalse(json.loads(static("001/summary")[1])["motion"])
+        self.assertEqual(json.loads(static("001/motion")[1]),
+                         {"format_version": 1, "available": False, "reason": "This run has no motion record."})
+
