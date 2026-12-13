@@ -73,7 +73,7 @@ class Transport:
             raise KeyError
         target, operation = match.groups()
         fields = {"request"}
-        prompt, base = "", ""
+        prompt, base, part = "", "", ""
         if not isinstance(body, dict):
             raise ValueError
         if self.design and not operation:
@@ -95,6 +95,11 @@ class Transport:
                 if not isinstance(base, str) or not re.fullmatch(r"[0-9]{3,}-[a-f0-9]{12}", base):
                     raise ValueError
                 operation = "revise"
+                if "part" in body:
+                    fields.add("part")
+                    part = body["part"]
+                    if not workflow.schema.identifier(part):
+                        raise ValueError
         elif not operation:
             prompt = Doodle.prompt
         if set(body) != fields:
@@ -104,7 +109,7 @@ class Transport:
             raise ValueError
         command = Command(
             self.workspace.name, request, operation or "create",
-            prompt=prompt, base=base, target=target or "",
+            prompt=prompt, base=base, target=target or "", part=part,
         )
         return {"job": self.jobs.submit(command)}
 

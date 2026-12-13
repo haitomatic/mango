@@ -4,7 +4,7 @@
 /**
  * Draw an assembly on a 2D canvas and turn pointer and key input into camera moves.
  * @param {HTMLCanvasElement} canvas
- * @param {{select:(id:string|null)=>void, escape:()=>boolean}} hooks
+ * @param {{select:(id:string|null)=>void, escape:()=>boolean, fitAll?:boolean}} hooks
  */
 export function viewport(canvas, hooks) {
   const ctx = canvas.getContext("2d");
@@ -42,12 +42,12 @@ export function viewport(canvas, hooks) {
     pending = true;
   }
   function fit() {
-    const active = meshes.filter((m) => m.input.checked);
+    const active = meshes.filter((m) => hooks.fitAll || m.input.checked);
     let low = [Infinity, Infinity, Infinity],
       high = low.map((v) => -v);
     for (const m of meshes) {
       m.delta = m.center.map((v) => v * spread * 0.75);
-      if (!m.input.checked) continue;
+      if (!hooks.fitAll && !m.input.checked) continue;
       for (let k = 0; k < 3; k++) {
         low[k] = Math.min(low[k], m.low[k] + m.delta[k]);
         high[k] = Math.max(high[k], m.high[k] + m.delta[k]);
@@ -57,7 +57,7 @@ export function viewport(canvas, hooks) {
     let radius = 1;
     for (const m of meshes) {
       m.offset = m.delta.map((v, k) => v - center[k]);
-      if (!m.input.checked) continue;
+      if (!hooks.fitAll && !m.input.checked) continue;
       for (const [x, y, z] of m.points)
         radius = Math.max(radius, Math.hypot(x + m.offset[0], y + m.offset[1], z + m.offset[2]));
     }

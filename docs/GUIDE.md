@@ -21,6 +21,14 @@ To try it directly from the repo without adding a command to your PATH, run `uv 
 4. **Stop** pauses work. Use **Resume** to continue, or refresh the page to reconnect. If Mango cannot complete the design, select **Edit** to add a correction. Only the latest version accepts changes.
 5. Copy the printed `mango studio --design ID` command to return later. Browser projects live in `~/.mango/studio/designs/ID/project`. The adjacent journal tracks jobs. Existing folders opened with `mango studio PROJECT` remain read-only.
 
+## Change one part
+
+Select a part on the model or choose it from **Explore parts**. On the latest version, select **Change this part**. Check the name above the prompt, then type a change like “Make it 70 mm wide.” Clear the name with × to return to a whole-design request. Mango asks the designer to preserve unrelated parts. Review the assembly for other changes.
+
+Choose **Compare** from the part or its entry in **Conversation**. Turn or zoom the part and switch between **Before** and **After**. The camera stays fixed. The comparison uses the previous reviewable version, skipping incomplete builds. Size changes are measured from the 3D preview along the assembly axes. Matching outer dimensions do not rule out other changes, such as a new hole.
+
+![Before and after comparison of a base plate, from 75 to 70 mm wide](part-comparison.png)
+
 ## Try Doodle
 
 **No account needed for the demo.** Run `mango demo` or press **Ctrl+D** in the workspace. Doodle is a small drawing robot with two wheels and a marker. The first CAD build may take a minute. The result leads with how closely the pen followed the square and the check that most needs you, with up to three actions. Select **Open 3D**, then drag to orbit, scroll to zoom, or open **Parts** and hide the deck to inspect the motors.

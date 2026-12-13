@@ -150,6 +150,7 @@ function escape() {
   return false;
 }
 document.addEventListener("keydown", (e) => {
+  if (document.querySelector("dialog[open]")) return;
   if (e.key === "Escape" && e.target !== canvas && escape()) e.preventDefault();
 });
 
@@ -331,6 +332,7 @@ function partView(id) {
   return {
     title: named(id),
     render(body) {
+      const canEdit = composer && simpleReview() && !trialActive;
       const actions = node("div", "", body, "inline");
       if (isolated) button("Show all", actions, () => (showAll(), view.highlight([id]), render()), "primary");
       else
@@ -340,13 +342,24 @@ function partView(id) {
           view.fit();
           say("Showing only " + part.name);
           render();
-        }, "primary");
+        }, canEdit ? "" : "primary");
       button(part.input.checked ? "Hide" : "Show", actions, () => {
         part.input.checked = !part.input.checked;
         view.redraw();
         render();
       });
       const block = node("section", "", body);
+      const changes = node("div", "", block, "part-actions");
+      if (canEdit) {
+        button("Change this part", changes, () => {
+          leave();
+          showAll();
+          composer.selectPart({ id, name: named(id), base: info.candidate });
+        }, "primary");
+      }
+      if (runs.some(row => Number(row.id) < Number(run))) {
+        button("Compare", changes, () => comparePart(id, run));
+      }
       const details = node("details", "", block);
       node("summary", "Technical details", details);
       if (named(id) !== part.name) pair(details, "Name", part.name);
@@ -699,6 +712,7 @@ async function read(route) {
   return res.json();
 }
 function switchRun(id) {
+  composer?.clear();
   run = id;
   return load();
 }
@@ -941,11 +955,95 @@ async function connect() {
   }
 }
 
+// Compare a single stable part ID using two verified meshes and one shared camera.
+let comparison;
+async function comparePart(id, number) {
+  if (!comparison) {
+    const dialog = document.createElement("dialog");
+    dialog.id = "comparison";
+    dialog.setAttribute("aria-labelledby", "compare-title");
+    dialog.innerHTML = `
+      <div class="bar"><h2 id="compare-title"></h2><button aria-label="Close comparison">×</button></div>
+      <canvas tabindex="0" aria-label="Part comparison. Drag to turn, scroll to zoom."></canvas>
+      <output></output>
+      <div class="versions">
+        <button>Before</button><button>After</button>
+      </div>`;
+    document.body.append(dialog);
+    dialog.querySelector("button").onclick = () => dialog.close();
+    const camera = viewport(dialog.querySelector("canvas"), { select() {}, escape: () => false, fitAll: true });
+    comparison = { dialog, camera, generation: 0 };
+    dialog.onclose = () => { comparison.generation++; };
+  }
+  const { dialog, camera } = comparison;
+  const version = ++comparison.generation;
+  const title = dialog.querySelector("h2");
+  const controls = dialog.querySelector(".versions");
+  const output = dialog.querySelector("output");
+  const scene = dialog.querySelector("canvas");
+  controls.hidden = scene.hidden = true;
+  title.textContent = "Comparing…";
+  output.textContent = "";
+  dialog.showModal();
+  try {
+    const history = await read("runs");
+    const index = history.findIndex(row => row.id === number);
+    if (index < 0 || !history[index + 1]) throw new Error();
+    const previous = history[index + 1].id;
+    const models = await Promise.all([previous, number].map(key => read(key + "/model")));
+    if (comparison.generation !== version) return;
+    const meshes = models.map(model => model.meshes.find(mesh => mesh.id === id));
+    if (!meshes.every(Boolean)) {
+      title.textContent = "Part missing from one version";
+      return;
+    }
+    title.textContent = meshes[1].name;
+    // Preview coordinates are relative to the assembly. Align the two part centers
+    // and fit their union once so toggling never rescales a changed dimension away.
+    const aligned = meshes.map(mesh => {
+      const center = [0, 1, 2].map(axis => {
+        let lo = Infinity, hi = -Infinity;
+        for (const point of mesh.points) {
+          lo = Math.min(lo, point[axis]);
+          hi = Math.max(hi, point[axis]);
+        }
+        return (lo + hi) / 2;
+      });
+      return { ...mesh, points: mesh.points.map(point => point.map((x, i) => x - center[i])) };
+    });
+    scene.hidden = controls.hidden = false;
+    const pair = camera.load({ size: models[1].size, meshes: aligned });
+    const changes = ["Width", "Depth", "Height"].flatMap((label, axis) => {
+      const [before, after] = pair.map(mesh => +(mesh.high[axis] - mesh.low[axis]).toFixed(2));
+      return before === after ? [] : [label + " " + before + " → " + after + " mm"];
+    });
+    output.textContent = changes.join(" · ") || "Same outer dimensions";
+    const buttons = controls.querySelectorAll("button");
+    function show(index) {
+      pair.forEach((part, i) => {
+        part.input.checked = index === i;
+        buttons[i].setAttribute("aria-pressed", String(index === i));
+      });
+      camera.redraw();
+    }
+    buttons.forEach((button, i) => {
+      button.textContent = i ? "After · " + number : "Before · " + previous;
+      button.onclick = () => show(i);
+    });
+    show(1);
+  } catch {
+    if (comparison.generation === version) title.textContent = "Comparison unavailable";
+  }
+}
+
+let composer;
 async function startWorkspace() {
   const mode = document.documentElement.dataset.workspace;
   if (mode === "design") {
     const { design } = await import("./composer.js");
-    return design({
+    composer = await design({
+      compare: comparePart,
+      highlight: id => view.highlight(id ? [id] : []),
       current: () => info,
       openRun: switchRun,
       setBusy(busy) {
@@ -953,6 +1051,7 @@ async function startWorkspace() {
         document.body.toggleAttribute("data-building", busy);
       },
     });
+    return;
   }
   if (mode === "doodle") return connect();
   // Already-running trial servers serve new assets without the workspace attribute.

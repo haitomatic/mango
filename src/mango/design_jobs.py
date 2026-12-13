@@ -58,6 +58,13 @@ class WorkflowAdapter:
         return result.run.name
 
 
+def selected_part(project, part_id):
+    for part in workflow.design(project)["plan"]["parts"]:
+        if part["id"] == part_id:
+            return part
+    raise Conflict("This version does not contain that part")
+
+
 class Design(WorkflowAdapter):
     kinds = ("design", "revision")
     phases = ("design", "publish", "build")
@@ -76,6 +83,8 @@ class Design(WorkflowAdapter):
                 raise Conflict("Expected a completed design")
             if not workflow.editable(project, state):
                 raise Conflict("Custom models require a separate project")
+            if command.part:
+                selected_part(project, command.part)
         elif command.operation == "correct":
             if (state.get("attempt") != command.target or state.get("phase") != "design"
                     or state.get("inputs") != workflow.digests(project)):
@@ -92,10 +101,16 @@ class Design(WorkflowAdapter):
         state = workflow.design_request(command.prompt, provider, model)
         if command.operation == "correct":
             state.update(kind=previous["kind"], intent=previous["intent"] + "\n\nCorrection: " + state["request"])
+            if previous.get("focus"):
+                state["focus"] = previous["focus"]
+        turn = command.prompt.strip()
         if command.operation == "revise":
-            if workflow.prepare_revision(project, state) is not None:
+            part = selected_part(project, command.part) if command.part else None
+            if workflow.prepare_revision(project, state, part=part) is not None:
                 raise Conflict("Cannot revise this model in place")
-        state["turns"] = [*previous.get("turns", []), command.prompt.strip()]
+            if part:
+                turn = f"{part['name']} · {turn}"
+        state["turns"] = [*previous.get("turns", []), turn]
         state["replies"] = previous.get("replies", {})
         state["inputs"] = workflow.digests(project)
         return state

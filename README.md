@@ -13,7 +13,7 @@ uv tool install --python 3.12 .
 mango studio
 ```
 
-Try “Make a two-wheel robot that draws a square.” Then ask “Move the pen to the center and make the body narrower.” Studio keeps the previous model visible while it works. Open **Conversation** to see your requests and versions.
+Try “Make a two-wheel robot that draws a square.” Then ask “Move the pen to the center and make the body narrower.” Studio keeps the previous model visible while it works. Select a part in 3D and choose **Change this part** to focus a request. Open **Conversation** to compare the result with the previous version.
 
 Save the reopen command printed in the terminal. Press Ctrl+C to stop Studio. Run `mango` for the terminal workspace.
 
