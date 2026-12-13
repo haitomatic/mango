@@ -259,6 +259,10 @@ class InterruptionTests(unittest.IsolatedAsyncioTestCase):
         self.enterContext(patch.object(workflow.runner, "run", self.builds))
         self.count = 0
 
+    async def asyncSetUp(self):
+        # The matrix saves many files between awaits by design. Debug mode would report that as slow.
+        asyncio.get_running_loop().slow_callback_duration = 5
+
     def project(self, name):
         return workflow.begin("Make a plate.", "codex", destination=self.root / name)
 

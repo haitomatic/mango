@@ -85,10 +85,12 @@ The skill and CLI share the [project format](.agents/skills/mango/references/pro
 
 ```sh
 uv sync --frozen --python 3.12
-uv run --frozen python -m unittest discover -s tests -v
+uv run --frozen python tools/parallel_tests.py
 uv run --no-project --python 3.12 tools/smoke.py
 ```
 
+`tools/parallel_tests.py` runs the same tests as `python -m unittest discover -s tests`, with one worker per CPU. Most of the suite's time goes into independent CAD builds, so this is two to three times faster. Name modules, classes or tests to run only those, for example `tools/parallel_tests.py test_workflow`.
+
 Tests use disposable workspaces, mock provider responses and real CAD exports. The suite includes terminal controls, cancellation, repair limits, approval integrity and the contents of the built distributions.
 
-`tools/smoke.py` builds the sdist and wheel and rejects missing resources or private files. It installs the wheel outside the checkout with no provider CLI on PATH, then runs the Doodle demo, a deliberate failure, a rebuild and an approval. Every log and a `smoke-report.json` stay in its work folder. CI runs the suite and the smoke test on macOS and Linux. The [development plan](docs/PLAN.md) describes the milestones. Future work includes motion and load simulation, measured component libraries and hardware test feedback.
+`tools/smoke.py` builds the sdist and wheel and rejects missing resources or private files. It installs the wheel outside the checkout with no provider CLI on PATH, then runs the Doodle demo, a deliberate failure, a rebuild and an approval. Every log and a `smoke-report.json` stay in its work folder. CI runs the suite and the smoke test side by side on macOS and Linux. The [development plan](docs/PLAN.md) describes the milestones. Future work includes motion and load simulation, measured component libraries and hardware test feedback.

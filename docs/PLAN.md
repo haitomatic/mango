@@ -74,7 +74,7 @@ uv run --frozen python -m unittest discover -s tests -v
 uv run --frozen python examples/doodle/extras/square.py
 ```
 
-For a focused run replace the discovery arguments with `discover -s tests -p test_workflow.py -v`. `uv run --no-project --python 3.12 tools/smoke.py` automates the next two sections and writes `smoke-report.json` with every assertion. Run the full suite before merging. When diagnosing a failure, record the OS, architecture, Python, uv, package and provider CLI versions, exact command, fixture and first failing check. Redact account details and private project contents.
+For a focused run replace the discovery arguments with `discover -s tests -p test_workflow.py -v`. `uv run --frozen python tools/parallel_tests.py` runs the same suite with one worker per CPU. `uv run --no-project --python 3.12 tools/smoke.py` automates the next two sections and writes `smoke-report.json` with every assertion. Run the full suite before merging. When diagnosing a failure, record the OS, architecture, Python, uv, package and provider CLI versions, exact command, fixture and first failing check. Redact account details and private project contents.
 
 ### Test the distribution in isolation
 
