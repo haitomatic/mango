@@ -72,6 +72,8 @@ Open **Wiring** in the generated review to inspect the 16 proposed nets. **Conne
 
 For **Doodle Power**, add the [Pololu 4013 STEP model](https://www.pololu.com/product/4013/resources) as `regulator.step` alongside the two drive files. Run `mango --plain demo --cad-dir PATH --power`. The review compares pack current and converter losses at three assumed loads. The underlying inputs and limitations are in the [power study](docs/milestones/M3.2.md#doodle-power).
 
+Open **Motion energy estimate** in the review for wheel speeds and pack current over one square. The [motion study](docs/milestones/M3.2.md#motion-energy) explains the ramped model, editable assumptions and why a repeated-cycle runtime estimate depends heavily on the auxiliary current. Existing projects keep their original inputs.
+
 Use `mango bom doodle-power` to inspect the cost table, or `mango bom doodle-drive --compare doodle-power` to see substitutions and affected checks. Add `--plain` for JSON. New runs with component records include `costs.csv` and `costs.json`. The [pricing guide](docs/milestones/M3.2.md#costs-and-substitutions) explains how to supply your own listings. Prices are dated US estimates. Unpriced components remain visible.
 
 Builds with component records now produce `quantities.csv` for grouped parts, consumables and tools alongside the per-instance `BOM.csv`. Both belong to the candidate. Proposed components stay visibly unverified.

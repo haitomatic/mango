@@ -10,6 +10,7 @@
     "mass_g": 11,
     "nominal_v": 6,
     "stall_a_estimate": 0.67,
+    "stall_kgf_cm_estimate": 0.33,
     "no_load_a": 0.07,
     "no_load_rpm": 720,
     "gear_ratio": 29.86,

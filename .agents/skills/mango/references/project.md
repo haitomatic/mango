@@ -143,6 +143,10 @@ Builds include `wiring.svg`, `connections.csv` and `electrical.json` in the revi
 
 The optional `doodle-power-v1` profile adds a Spektrum SPMX8001S30 pack, Pololu 4013 boost stage and a `scenario` object. The pack serves VSYS and regulator VIN, while regulator VOUT serves the driver. Keep the pack voltage interval (`low_v`, `high_v`), interpolated motor current fraction (`load_fraction`, 0–1) and assumed direct input load (`auxiliary_a`) separate from manufacturer ratings. Review the `power_study` cases as estimates only.
 
+## Optional motion energy estimate
+
+For a regulated Doodle Power design, `extras/motion-load.json` format 1 requires `mass_kg`, `yaw_radius_m`, `rolling_coefficient`, `ramp_s`, `driver_efficiency` and `usable_fraction`. The radius is the yaw radius of gyration. Keep each assumption visible in the guide. The study uses rest-to-rest ramps independent of the constant-speed path verifier. Inspect `energy.json`, the phase table in `energy.csv` and the chart in `energy.svg` when available. Missing inputs or infeasible motion can suppress estimates. Never present repeated-cycle hours as a verified runtime.
+
 ## Geometry
 
 ```python

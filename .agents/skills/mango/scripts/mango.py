@@ -107,7 +107,7 @@ def write_csv(path, rows):
         csv.writer(out).writerows([literal(cell) for cell in row] for row in rows)
 
 
-def review(run, plan, report, simulation=None, records=None, electrical=None):
+def review(run, plan, report, simulation=None, records=None, electrical=None, motion_energy=None):
     fields = ("id", "name", "material", "process")
     rows = [fields, *([part[k] for k in fields] for part in plan["parts"])]
     write_csv(run / "BOM.csv", rows)
@@ -160,6 +160,10 @@ def review(run, plan, report, simulation=None, records=None, electrical=None):
         from power import summary as power_summary
 
         lines.extend(["", *power_summary(electrical["power_study"])])
+    if motion_energy:
+        from energy import summary as energy_summary
+
+        lines.extend(["", *energy_summary(motion_energy)])
     if records:
         from components import summary
 
@@ -289,6 +293,25 @@ def build(project):
             taken = {row["id"] for row in checks} & {row["id"] for row in rows}
             require(not taken, f"Rename check {', '.join(sorted(taken))}. Electrical rows use that ID")
             checks.extend(rows)
+        motion_energy = None
+        load_path = source / "extras" / "motion-load.json"
+        if load_path.exists():
+            import energy
+
+            require(simulation and records, "motion-load.json needs a motion replay and component records")
+            require(all(r["id"] != "motion_energy" for r in checks), "Rename the motion_energy check")
+            motion_energy, phases = energy.analyze(load(load_path), simulation.replay, records, electrical)
+            dump(run / "energy.json", motion_energy)
+            if phases:
+                columns = tuple(phases[0])
+                write_csv(run / "energy.csv", [columns, *([row[c] for c in columns] for row in phases)])
+            if motion_energy["status"] == "estimate":
+                (run / "energy.svg").write_text(energy.chart(motion_energy, phases), encoding="utf-8")
+            checks.append({
+                "id": "motion_energy",
+                "status": "manual",
+                "detail": motion_energy.get("reason", "Review assumed motion loads and usable capacity in energy.json."),
+            })
         for row in sorted(checks, key=lambda row: row["status"] == "manual"):
             say(row["status"], f"{row['id']}  ·  {row['detail']}")
         counts = Counter(row["status"] for row in checks)
@@ -314,7 +337,7 @@ def build(project):
             # A candidate must describe the files the reviewer will approve. Never issue a stale one.
             failed = True
             report.update(status="failed", error="Design files changed during the build. Rebuild them.")
-        review(run, plan, report, simulation, records, electrical)
+        review(run, plan, report, simulation, records, electrical, motion_energy)
         dump(run / "report.json", report)
         if not failed:
             dump(run / "manifest.json", manifest(run, files(run)))
