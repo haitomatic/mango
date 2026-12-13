@@ -1,5 +1,8 @@
 /** @typedef {{id:string,name:string,color:string,points:number[][],faces:number[][]}} Mesh */
 /** @typedef {{yaw:number,tilt:number,zoom:number,panX:number,panY:number,spread:number,cut:number|null}} View */
+/** @typedef {{points:number[][],rgb:number[],width?:number,dash?:number[]}} Line */
+/** @typedef {{at:number[],rgb:number[],size?:number}} Dot */
+/** @typedef {{center:number[],radius:number}} Scene */
 
 /**
  * Draw an assembly on a 2D canvas and turn pointer and key input into camera moves.
@@ -25,23 +28,36 @@ export function viewport(canvas, hooks) {
     spread = 0,
     cut = null,
     width = 0;
+  // While a scene is staged the camera holds still around it and parts move by pose.
+  /** @type {Scene|null} */
+  let stage = null;
+  /** @type {{lines:Line[],dots:Dot[],moving:boolean}} */
+  let overlay = { lines: [], dots: [], moving: false };
   function draw() {
     pending = false;
     if (!canvas.clientWidth || !canvas.clientHeight) return;
     const w = canvas.clientWidth,
       h = canvas.clientHeight;
-    const ratio = Math.min(drag ? 0.8 : 1.6, Math.sqrt(1600000 / (w * h)));
+    const ratio = Math.min(drag || overlay.moving ? 0.8 : 1.6, Math.sqrt(1600000 / (w * h)));
     canvas.width = Math.round(w * ratio);
     canvas.height = Math.round(h * ratio);
     camera.pick = new Uint32Array(canvas.width * canvas.height);
-    camera.clip = cut == null ? null : (width * cut) / 100;
-    window.raster(canvas, ctx, meshes, camera);
+    camera.clip = cut == null || stage ? null : (width * cut) / 100;
+    const offset = stage ? stage.center.map((v) => -v) : [0, 0, 0];
+    const lines = overlay.lines.map((line) => ({ ...line, offset }));
+    const dots = overlay.dots.map((dot) => ({ ...dot, offset }));
+    window.raster(canvas, ctx, meshes, { ...camera, lines, dots });
   }
   function redraw() {
     if (!pending) requestAnimationFrame(draw);
     pending = true;
   }
   function fit() {
+    if (stage) {
+      for (const m of meshes) m.offset = stage.center.map((v) => -v);
+      Object.assign(camera, { radius: stage.radius, zoom: 0.94, panX: 0, panY: 0 });
+      return redraw();
+    }
     const active = meshes.filter((m) => hooks.fitAll || m.input.checked);
     let low = [Infinity, Infinity, Infinity],
       high = low.map((v) => -v);
@@ -110,7 +126,7 @@ export function viewport(canvas, hooks) {
     else orbit(-dx * 0.009, dy * 0.009);
   };
   canvas.onpointerup = (e) => {
-    if (drag?.moved < 4 && camera.pick) {
+    if (drag?.moved < 4 && camera.pick && !stage) {
       const x = Math.floor((e.offsetX * canvas.width) / canvas.clientWidth);
       const y = Math.floor((e.offsetY * canvas.height) / canvas.clientHeight);
       hooks.select(meshes[camera.pick[y * canvas.width + x] - 1]?.id ?? null);
@@ -192,6 +208,28 @@ export function viewport(canvas, hooks) {
       });
       redraw();
     },
+    /**
+     * Hold the camera on a fixed scene, assembled and uncut, or return to fitting the parts.
+     * @param {Scene|null} scene in the preview frame
+     */
+    stage(scene) {
+      stage = scene;
+      if (!scene) {
+        for (const m of meshes) delete m.pose;
+        overlay = { lines: [], dots: [], moving: false };
+      }
+      fit();
+    },
+    /**
+     * Place parts and paths for one moment of the staged scene. Lower resolution while moving.
+     * @param {Map<string, number[]>} poses rotation then translation, by part ID
+     * @param {{lines:Line[],dots:Dot[],moving:boolean}} marks
+     */
+    pose(poses, marks) {
+      for (const m of meshes) m.pose = poses.get(m.id);
+      overlay = marks;
+      redraw();
+    },
     /** @param {string[]} ids parts to highlight, empty for none */
     highlight(ids) {
       camera.selected = ids.length ? new Set(ids) : null;
@@ -200,6 +238,8 @@ export function viewport(canvas, hooks) {
     /** @param {{size:number[],meshes:Mesh[]}} model */
     load(model) {
       width = model.size[0];
+      stage = null;
+      overlay = { lines: [], dots: [], moving: false };
       camera.selected = null;
       meshes = model.meshes.map((m) => {
         const low = [Infinity, Infinity, Infinity],

@@ -50,6 +50,21 @@
         <output id="amount-value" for="amount"></output>
         <button id="done">Done</button>
       </div>
+      <div id="playinfo" hidden>
+        <p id="play-status"></p>
+        <p id="play-legend"></p>
+        <p id="play-note"></p>
+      </div>
+      <div id="playbar" hidden role="group" aria-label="Motion">
+        <button id="play">Play</button>
+        <span class="track">
+          <input id="time" type="range" min="0" max="1" step="any" value="0" aria-label="Time" aria-describedby="time-keys" />
+          <span id="ticks" aria-hidden="true"></span>
+        </span>
+        <output id="clock" for="time"></output>
+        <button id="stop-motion">Back</button>
+        <span id="time-keys" class="sr">Page Up and Page Down move between marked moments. Shift with an arrow key moves one sample.</span>
+      </div>
       <p id="announce" class="sr" aria-live="polite"></p>
     </article>
     <aside id="panel" hidden aria-labelledby="panel-title">
