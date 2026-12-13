@@ -1,11 +1,12 @@
 # Mango development plan and engineering handoff
 
-**Handoff · 13 December 2026.** The checkout declares 0.3.0 and supports plan format 3. Distinguish it from older installed distributions. M1 through M3.1 are implemented. M3.2 is underway. The first read-only browser workspace is available. Design jobs in Studio precede cross-platform desktop.
+**Handoff · 13 December 2026.** The checkout declares 0.3.0 and supports plan format 3. Distinguish it from older installed distributions. M1 through M3.1 are implemented. M3.2 is underway. The first read-only browser workspace is available. Simplify the review experience before adding browser design jobs. Cross-platform desktop follows later.
 
 ## 1. Start here
 
-1. Read the [reference drive study](milestones/M3.2.md) and the [software sequence](#4-software-development-sequence).
-2. Follow [the contributor setup](#3-reproduce-the-baseline), run the offline demo and inspect a failed build. Keep generated projects and private provider state out of distributions.
+1. Start with the [product experience](#product-experience) and its [implementation sequence](#implementation-sequence-and-ownership).
+2. Read the [reference drive study](milestones/M3.2.md) and the [software sequence](#4-software-development-sequence).
+3. Follow [the contributor setup](#3-reproduce-the-baseline), run the offline demo and inspect a failed build. Keep generated projects and private provider state out of distributions.
 
 ### What works today
 
@@ -25,12 +26,130 @@
 - Let requirements determine the checks. A repair must preserve acceptance criteria. A user-requested change may revise them with a visible explanation and a fresh review.
 - Distinguish measured, simulated, estimated and physically observed evidence. Unavailable evidence stays open. Preserve the original inputs, failed runs and the specific version the user reviewed.
 
+## Product experience
+
+**Next product priority · simplify the existing review before adding browser editing.** Someone opening Mango should be able to describe a product, see what it would do, resolve the most important uncertainty and leave with a reproducible digital design. A returning engineer should be able to reopen the exact revision and reach the evidence behind any claim. Use the same experience for both. Doodle is the working example inside Mango.
+
+This section specifies proposed changes. Today the terminal starts and revises designs, Studio W1 inspects saved runs, and the portable viewer opens offline. Browser generation, interactive playback and browser approval belong to later increments. The [Studio handoff](milestones/M3.3.md) describes the current interface.
+
+### How much to show
+
+Give each state **one question, one primary action and up to two supporting actions**. A fourth visible control is reserved for an essential escape such as Stop, Cancel or Return to latest. Fewer is fine. Count visible feature entry points, including the toolbar and persistent navigation. A row repeated for each part is one selection task. Do not use that exception to put a toolbar on every row.
+
+1. **First glance.** Show the product, the answer to the current question and the next useful action. For an assembly, show at most three facts chosen from its requirements. Keep any blocking issue visible even when that displaces a metric. Do not prompt for approval on first sight.
+2. **One deliberate action.** Open the selected part, the most important issue or a focused task list. Replace the previous panel. Closing it restores the selection, camera, scroll position and keyboard focus.
+3. **Evidence on demand.** From a claim, reach its source within two actions. Show the requirement, observed and target values, units, evidence type, assumptions, revision and supporting file. Keep full logs, raw IDs, hashes and complete tables available here and through the CLI.
+
+Before adding a control, name the decision it enables, when it becomes relevant and which existing control it replaces. A menu of every engineering discipline still asks the user to understand the implementation. Use task names such as “Check fit”, “See motion” and “Review cost”. Keep selections, warnings and the current revision visible as context. For example, show the run name as text and offer history inside Review.
+
+### The shortest useful path
+
+The table describes the target interaction. The first action in each row gets visual priority. The prompt and its submit button form one action. These are states of one workspace. Users do not have to visit every row or pass through a setup wizard.
+
+| Moment | What the user needs to know | Actions in view, in order |
+| --- | --- | --- |
+| First visit | What can I make? One focused input with a concrete example and a short note explaining where the brief goes. | Create design · Try Doodle · Open project |
+| Return | Which version was I working on? Show the last local project and its actual state. Skip this screen for a direct project link. | Continue project · New design · Other projects |
+| One necessary question | Which choice changes feasibility? State the consequence and offer a recommended answer when supported. | Use suggestion · Enter another value · Edit brief |
+| Building | What is happening now? Show one actual stage, elapsed time and the most recent meaningful output. Mark any retained model “Previous revision”. | Stop · Show progress details |
+| Interrupted | What is saved and what would repeat? Explain whether retry uses provider capacity. | Resume · View last result · Discard request |
+| First result | Does this meet my brief? Show the assembly, most relevant measured result and highest-priority open issue. | Review result · Request change · Inspect |
+| Failed requirement | What failed and where? Show the affected geometry, actual value, limit and one proposed correction. | Try correction · Change constraint · See evidence |
+| Selected part | What is this and what depends on it? Show its identity, fit or role and one relevant uncertainty. | Isolate · Request change · Part evidence · Back |
+| Revision | What will change? Show the request, affected outputs and requirements that stay fixed. | Apply change · Edit request · Cancel |
+| Compare | Is the revision better? Show the largest consequential differences, regressions first, with the same camera. | Review new version · Keep previous · All differences |
+| Review | Which claims are supported? Summarize limits, unresolved evidence and what approval covers. | Approve digital design · Request change · View evidence · Cancel |
+| Handoff | Which files and revision am I taking away? Show the approved ID, contents and any sharing restrictions. | Save bundle · Inspect files · Continue designing |
+
+**State overrides.** A failed requirement takes priority over review. If no supported correction exists, lead with “Describe a change”. A missing provider offers native sign-in and the offline example while retaining the prompt. An expired session preserves the draft. A stale tab offers “Return to latest” and “Compare” with approval unavailable. A missing artifact names the affected study and offers a rebuild where supported. Never substitute an older result without its revision label. Confirm discard only when it loses work. Keep completed runs immutable when choosing a previous version.
+
+**One prompt by default.** Infer reversible choices, record them and make them editable from the result. Ask only when an answer materially changes feasibility, privacy, cost authorization or an explicit requirement. For “Draw a 50 mm square on paper”, proceed with a proposed drive layout. For “Fit my existing motor”, request its model or dimensions if missing. A provider change, attachment upload or change to an acceptance threshold must be visible before it happens. An automatic repair can change geometry while preserving the target. It cannot relax the target to clear a failure.
+
+### Simplify the current surfaces
+
+| Surface | Keep in the foreground | Move into context |
+| --- | --- | --- |
+| Browser W1.1 | A large assembly, quiet project and revision label, one sentence about the result. Default controls are **Review**, **Inspect** and **Export**. A consequential issue gives Review a specific label such as “Review balance”. | Collapse the persistent brief and parts rail. Inspect opens the parts list or selected object. Review opens the highest-priority finding. Its task list offers Checks, Costs and History. Keep the brief with the requirement it explains. |
+| 3D inspection | Direct orbit and selection. When inspection is active show **Fit**, **View tools**, **Parts** and **Back**. | Replace the seven-button strip. Put view presets, explode and section in View tools. Selecting a tool replaces that menu with its parameter and Done. Keep zoom, pan, reset and a keyboard-accessible camera alternative. Show the cut position only while slicing. |
+| Terminal home and work | Keep the focused prompt, offline demo and recent project. During work show the current operation and Stop. | Provider choice belongs next to the first provider-backed request or in settings. Retain Ctrl+P. Fold the scrolling log behind Details and announce only stage changes. |
+| Terminal results | A short outcome, one actionable finding and **Review**, **Revise**, **Open 3D**. Incomplete work gets the recovery actions instead. | Put guide, files, full checks and history inside Review. Offer approval only from the review summary. Preserve existing commands, shortcuts, redirected output, JSON fields and exit codes. |
+| Portable viewer and reports | Open on the model or a short decision summary. Let the recipient identify the run and outstanding issues immediately. | Keep camera tools and parts available on demand. Put detailed evidence beneath linked headings. Preserve standalone offline operation and the full artifact set. |
+| Skill, future desktop and firmware | Use the same outcome, next decision and evidence labels. A firmware result answers whether simulated behavior matched the target. | Keep provider setup, compiler logs, pin maps and controller traces in the relevant details. Reuse the browser interaction model on desktop. |
+
+In W2 the change composer replaces the read-only export shortcut when the user starts editing. Keep individual downloads under Review. In W4 distinguish **Download draft files** from **Save approved bundle**. A download never implies acceptance. Engineering domains such as electronics, firmware and simulation enter through a requirement or a selected part. Adding a discipline should not add a permanent top-level tab.
+
+### Doodle as the usability benchmark
+
+Use **one “Try Doodle” entry**. Start with the existing offline demo and a visible 50 mm square goal. No sign-in, vendor downloads or choice among fixtures. Preserve the example and create an independent project for edits. Offer a saved preview while the first build runs only if it is clearly labeled “Example” and can be distributed. Otherwise show the goal and build stage. The drive and power variants remain optional engineering fixtures. When playback arrives, let a user watch the pen trace the square once and then ask for a different shape in the same workspace. Never show their results on the basic demo.
+
+For the recorded Doodle Power run, the following is an example of the proposed summary. Generate every value from the selected candidate. Do not hard-code Doodle copy or thresholds in shared UI.
+
+> **Doodle Power · Run 002**
+>
+> The simulated pen stayed within 0.192 mm of the 50 mm square. The allowed deviation was 1 mm.
+>
+> **Balance needs review.** Six part masses are estimated.
+>
+> **Review balance** · Inspect assembly · Export draft
+
+Opening **Review balance** shows the support triangle and explains that the estimated centre lies 3.45 mm inside the supports, but the uncertainty bounds extend 18.32 mm outside. Lead with “Review mass inputs”. Offer the source records and calculation next. The overview does not need an inertia tensor, a list of sixteen manual checks or a runtime chart.
+
+Apply this pattern to fit, cost, behavior and revisions.
+
+- **Fit.** Show measured width 113 mm against the under-120 mm requirement. Selecting the dimension reveals the measured assembly, axes, tolerance and STEP file. A width failure should highlight the geometry responsible.
+- **Cost.** Show “$94.38 priced so far · 11 unpriced items”. A comparison with Doodle Drive must explain that the earlier battery had no price. Never call the $18.94 difference a verified increase in total cost.
+- **Behavior.** Open on the requested path and observed deviation. In W3, play or scrub to the first divergence. Show energy estimates separately. Repeated-cycle hours must travel with the assumed auxiliary current and a sensitivity explanation.
+- **Change.** Try “Make it narrower and keep the same square”. Preserve the 50 mm target and original tolerance. Show width, clearance and path changes first. Flag new conflicts before offering approval. If a cheaper motor is proposed, identify affected mounts, encoder scale, wiring, control and cost evidence before substitution.
+
+Repeat the tasks on an articulated mechanism before accepting the interaction model. Its first result should explain reach, motion limits or clearance as applicable. It should never inherit a wheel, battery or drawing-specific panel.
+
+### Visual language and access
+
+- Keep the current warm paper ground, charcoal type and mango accent. Reserve the strongest filled treatment for one next action. Use a restrained text label and icon for status. Separate the selected-part highlight from warning colors. Do not rely on hue alone.
+- Use one main canvas and one temporary side panel. At desktop widths target at least two thirds of the working area for the model in the default state. Align controls on an 8 px spacing scale, use a small consistent type hierarchy and align numeric columns with tabular figures. Avoid decorative cards around every measurement.
+- On narrow screens keep the product visible above a single bottom sheet. Show the result and next action in its collapsed state. Expanding a part or issue replaces the previous sheet. Provide explicit close and back controls, 44 px touch targets, readable labels and no essential hover-only actions. Avoid covering the model with the software keyboard.
+- Preserve orbit, zoom, selection and the linked requirement when moving between views. Reset only on request or when a replacement assembly cannot fit. Announce the change. Keep focus visible, restore it on close, support Escape and reduced motion, and provide a text equivalent for every plot and geometry-only selection.
+- Use familiar words first and units beside values. Label evidence “Measured in CAD”, “Simulated”, “Estimated”, “Missing” or “Verified by reviewer” as applicable. Never imply physical validation through a green status, successful build, design approval or export.
+
+### Implementation sequence and ownership
+
+| Order | Owner and files | Deliverable and exit condition |
+| --- | --- | --- |
+| UX0 · Baseline | Product and verification, [Studio](../src/mango/web/), [terminal](../src/mango/ui.py) | Capture the existing task paths, default screenshots, keyboard steps, time and misunderstandings for all three Doodle fixtures. Preserve these before changing defaults. |
+| UX1 · Shared result | Engineering core, [runner](../src/mango/runner.py), [Studio service](../src/mango/studio.py), [report writer](../.agents/skills/mango/scripts/mango.py) | Define a small read-only summary derived from existing evidence. Return the same priority finding, revision and allowed actions across surfaces. Test pending, missing, failed, ready, approved and stale snapshots. |
+| UX2 · W1.1 and terminal | Product engineering, [browser client](../src/mango/web/studio.js), [viewport](../src/mango/web/viewport.js), [terminal styles](../src/mango/studio.tcss) | Ship the simpler default workspace, contextual inspection and compact terminal output together. Retain a route to every existing action. Prove keyboard and touch parity and pass the review tasks below before adding write controls. |
+| UX3 · W2 | Workflow and browser leads, [workflow](../src/mango/workflow.py) and Studio service | Reuse the prompt for create and revise. Add stop, resume, reconnection and preserved drafts. Introduce authenticated write access separately. A double submission must produce one job. |
+| UX4 · W3 and W4 | Verification and release leads | Link a failure to its evidence, compare versions and approve an exact candidate. A stale, interrupted or failed run cannot receive approval. Verify the same archive from CLI and browser. |
+| UX5 · M4–M6 | Domain and desktop owners | Add new evidence through existing decisions. Repeat the usability tasks on another mechanism and desktop before adding permanent navigation. |
+
+**Shared selection rules.** Use a pure function of candidate identity, request state, freshness, requirements, checks, available artifacts and surface capabilities. Return the current state, one leading finding with requirement and part references, up to three summary facts, ordered actions and evidence links. Each fact carries a value, unit, evidence classification and source artifact where available. Keep raw files authoritative. Use the same decision data for terminal and browser wording. Derive legacy summaries at read time without rewriting approved manifests.
+
+Resolve stale or interrupted state first. For a valid current result, prioritize failed explicit requirements, then unresolved evidence that could overturn a requirement, then other manual checks, then passed goals. Group repeated symptoms by requirement and part. Break ties in brief order, then stable check ID. Include the count and path to all remaining findings. If relevance is unknown, say so and show the original check. A summary cannot hide a failure, infer a pass from a missing file or authorize an action the underlying workflow refuses.
+
+### Usability acceptance
+
+The following targets are proposals. No user study has been completed as part of this plan. Run the baseline before setting release thresholds. For the first round recruit five people new to Mango, including hobbyists, and three people who review engineering designs. Use the same saved evidence and scripted provider for both versions. Alternate the order of equivalent tasks. Give the person the goal without naming the control. Record where they hesitate before offering help.
+
+| Task | Initial target |
+| --- | --- |
+| Start offline from a clean launch | At least 4 of 5 newcomers start Doodle in 20 seconds without signing in or reading setup docs. |
+| Understand the first result | At least 4 of 5 identify the square goal, the simulated outcome and the main uncertainty within 30 seconds of display. |
+| Inspect a part and return | At least 4 of 5 find a motor, isolate it and restore the assembly in 45 seconds without losing the previous camera context. |
+| Understand cost and balance | All reviewers can reach the source behind a price and a mass in two actions from the claim. Nobody mistakes an incomplete subtotal for a total or the nominal margin for proof of stability. |
+| Recover and revise in W2–W3 | At least 4 of 5 recover an interrupted job, correct a failed requirement and locate the changed value without retyping the brief. Zero duplicate jobs or silently changed targets. |
+| Hand off in W4 | All reviewers select the intended revision, describe the unresolved evidence and identify the approved bundle. Zero stale approvals or mistaken draft exports. |
+
+Measure active time separately from provider and CAD waiting time. Record median time, completion without help, unnecessary backtracks, prompts re-entered and critical misunderstandings. Compare like tasks with the baseline. Target a 25% reduction in median active time for inspection and revision with no loss of accuracy. Treat these small samples as formative. Any mistaken approval, hidden failure or misread cost or stability claim requires correction and a repeat of that task. Keep observations local and anonymized. Do not collect prompts, files or account data by default.
+
+For every UI change, exercise desktop widths 1440 and 1024, tablet 768, phone 390 and 320, 200% zoom, keyboard only, reduced motion, no color, and terminal sizes 80 × 24 and 60 × 18. Capture default, selection, interruption, failure and review states where supported. Check that the principal action is reachable without horizontal scrolling, primary controls stay within budget, selected evidence matches the visible revision and closing a detail restores focus. Keep automated checks local while hosted CI is paused.
+
 ## 2. Architecture and change map
 
 The terminal and skill share one build pipeline. Keep engineering decisions in the workflow and verifier so the TUI, plain CLI and skill report the same result.
 
 | If changing… | Start in | Check alongside |
 | --- | --- | --- |
+| Browser review and local session | [Studio service](../src/mango/studio.py), [browser client](../src/mango/web/), [shared renderer](../.agents/skills/mango/scripts/raster.js) | [Studio tests](../tests/test_web_studio.py), portable preview and [usability acceptance](#usability-acceptance) |
 | Commands, flags, project lookup | [cli.py](../src/mango/cli.py) | [CLI tests](../tests/test_cli.py), redirected stdin and exit codes |
 | Screens, progress, keyboard shortcuts | [ui.py](../src/mango/ui.py), [studio.tcss](../src/mango/studio.tcss) | [Terminal tests](../tests/test_studio.py), real terminal |
 | Provider launch, login, timeout, cancellation | [providers.py](../src/mango/providers.py) | [Adapter tests](../tests/test_providers.py) |
@@ -133,12 +252,13 @@ Restore the saved plan and rebuild. Confirm that the failed run remains readable
 
 **Owner:** product and application engineering. See the [Studio handoff](milestones/M3.3.md) for commands, local API and acceptance checks. The first interactive release depends on stable project, job and evidence interfaces. Use a thin local Python service and a typed browser client. Keep the terminal and browser on the same build and review functions.
 
-- **W1 — Open a project.** Define read-only project, run, manifest and artifact endpoints. Load a saved run with no provider call. Present one large 3D viewport, a compact prompt and revision history panel, and a contextual inspector. Use warm neutral surfaces, mango accents, crisp type and consistent selection states. Render actual exported meshes. Keep STEP for measurements and export. Provide orbit, fit, section, explode, hide, isolate, keyboard focus and a reset camera.
+- **W1 — Open a project, shipped.** The read-only local workspace serves recorded runs, actual preview meshes, an inspector, checks, saved costs and selected exports. Preserve the existing offline viewer, keyboard controls and STEP access.
+- **W1.1 — Simplify review, next.** Complete [UX0 through UX2](#implementation-sequence-and-ownership) before introducing browser editing. Replace simultaneous panels with a decision summary and contextual inspection. Keep open evidence visible. Use the [surface plan](#simplify-the-current-surfaces) for control placement.
 - **W2 — Design from a prompt.** Stream ordered job events for requirements, CAD, electronics, verification and repair. Support cancellation, reconnection from the last event, retry and resume. Show the last valid assembly while a revision builds and clearly mark it as previous. No optimistic pass badges. Use a mobile inspector sheet and a reduced-motion mode.
 - **W3 — Investigate failures.** Link mesh, feature, BOM line, pin, check and trace by stable ID. Scrub simulation time and highlight the first failure at its pose. Compare revisions using geometry overlays, dimension deltas, signal changes, price and code diffs. Let the user request a targeted revision with the selected part as context.
 - **W4 — Review.** Show assumptions and open evidence before approval. Submit the exact displayed candidate ID, revalidate on the server and reject a stale tab. Export the same archive as the CLI. Never expose provider credentials, arbitrary filesystem paths or generic command execution to browser requests. Bind locally by default, authenticate the session and restrict origins and artifact access.
 
-**Exit test.** With a scripted provider, create a project, disconnect during generation, reconnect, select a collision, request a fix, replay and export. Compare the candidate and measurements with CLI status. Cover simultaneous tabs, hostile filenames, inaccessible resources, missing WebGL and offline viewing. Inspect 1440, 1024, 768 and 390 px layouts. Ask five new users to find a failed requirement and repair it. Target four independent completions and zero unnoticed stale approvals.
+**Exit test.** With a scripted provider, create a project, disconnect during generation, reconnect, select a collision, request a fix, replay and export. Compare the candidate and measurements with CLI status. Cover simultaneous tabs, hostile filenames, inaccessible resources, missing WebGL and offline viewing. Inspect 1440, 1024, 768 and 390 px layouts. Run the [usability acceptance tasks](#usability-acceptance) for each supported state. Require zero unnoticed stale approvals.
 
 ### M4 · Firmware and software-in-the-loop
 
@@ -177,6 +297,7 @@ Revisit manufacturing only after the software release gates above, separate user
 | Contract or prompt change | Replay fixed valid, malformed, incomplete and contradictory responses. Include a response that attempts to change limits or supply code. | Parsed fields, rejection reasons, call counts and unchanged source hashes |
 | CAD or verifier change | Rebuild Doodle. Test touching bodies, volume overlap, a missed cut, rotated print orientation, duplicate instance labels, invalid topology and a changed print bed. | STEP measurements, failed check IDs, print meshes and before/after reports |
 | Terminal change | Use Textual pilot tests and a real terminal at 80 × 24 and 60 × 18. Test keyboard-only operation, resize, no color, cancellation, restore, failed provider login and approval cancellation. Repeat a build with redirected stdout. | Screen captures, exit codes, evidence of terminal restoration and no orphan process |
+| User journey or control change | Compare the supported states against the [interaction table](#the-shortest-useful-path). Test keyboard, touch, focus return, stale data and access to evidence. | Before and after task paths, screenshots, timings and unresolved misunderstandings |
 | Preview change | Open offline at desktop and phone widths. Orbit, pan, zoom, reset, hide parts and restore them. Try long names and literal HTML-like labels. | Screenshots, matching part counts and no unexpected network requests |
 | Provider adapter change | Run fake executable tests first. Check timeouts, rate limits, missing executables, shell characters, file references, child cleanup and diagnostic redaction. | Sanitized outcome per adapter, including whether generation was simulated or live |
 | State or release change | Test interrupted writes, concurrent changes, wrong IDs, modified sources and artifacts, repeated approval, missing files, symlinks and disk-full errors. | Original digest, rejection reason and absence of partial or overwritten releases |
@@ -233,11 +354,13 @@ Physical tests, authorization and outstanding checks
 Artifact identifiers and checksums
 Known risks, decision owner and next experiment
 Rollback distribution and backup location
+Usability tasks completed, observed friction and remaining access gaps
 First task for the next contributor
 ```
 
 ### First assignments
 
 - Engineering core — preserve all three Doodle fixtures and the original missing supply case. Compare the static mass scenario to motion assumptions. Add explicit selection of inertia inputs and load sensitivity before changing energy defaults.
-- Browser lead — start W2 with the local job and event contract. Preserve read-only mode and show the previous confirmed candidate during generation.
+- Product lead — baseline the existing terminal and browser journeys before changing controls. Record the top three sources of hesitation and the evidence people missed.
+- Browser and terminal leads — implement the shared result summary and W1.1 first. Keep read-only Studio available. Prepare the W2 job contract separately from visible editing controls.
 - Verification lead — prepare the missing-rating, incompatible-pin and stale-revision cases before enabling edits. Choose the first firmware target only after reviewing its interface data.
