@@ -1,0 +1,104 @@
+import json
+import tempfile
+import threading
+import unittest
+from contextlib import contextmanager
+from http.client import HTTPConnection
+from pathlib import Path
+from urllib.parse import urlsplit
+
+from mango import cli, studio, workflow
+from mango.studio_jobs import managed
+from test_web_studio import make_run
+
+
+@contextmanager
+def api(project, trial=None):
+    server, url = studio.server(project, trial=trial)
+    origin = url.rstrip("/").rsplit("/", 1)[0]
+    thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.02})
+    thread.start()
+
+    def call(route, body=None, **headers):
+        conn = HTTPConnection("127.0.0.1", server.server_port, timeout=45)
+        try:
+            defaults = {"Origin": origin, "Content-Type": "application/json"}
+            if trial:
+                defaults["X-Mango-Token"] = trial.token
+            conn.request("GET" if body is None else "POST", urlsplit(url).path + route,
+                         None if body is None else json.dumps(body), {**defaults, **headers})
+            res = conn.getresponse()
+            data = res.read()
+            if res.getheader("Content-Type") == "application/json":
+                data = json.loads(data)
+            return res.status, data
+        finally:
+            conn.close()
+
+    try:
+        yield call
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join()
+
+
+class TransportTests(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+
+    def test_read_only_and_workspace_boundary(self):
+        self.assertTrue(cli.arguments(["studio", "--doodle-jobs"]).doodle_jobs)
+        self.assertFalse(cli.arguments(["studio", "doodle"]).doodle_jobs)
+        make_run(self.root, "001")
+        with api(self.root) as call:
+            self.assertEqual(call("jobs/session")[0], 404)
+            self.assertEqual(call("jobs", {"request": "a"})[0], 404)
+        for value in ("../project", "f" * 32):
+            with self.assertRaises(ValueError), managed(value, self.root):
+                self.fail("Opened an unmanaged project")
+
+    def test_rejections_do_not_start_work(self):
+        with managed(root=self.root) as trial, api(trial.project, trial) as call:
+            with self.assertRaises(workflow.locks.Busy), managed(trial.workspace.name, self.root):
+                self.fail("Opened two writers")
+            self.assertEqual(call("jobs/session")[1]["token"], trial.token)
+            self.assertEqual(call("latest/summary")[0], 404)
+            for headers, expected in [
+                ({"Origin": "null"}, 404), ({"Host": "other"}, 404),
+                ({"X-Mango-Token": "bad"}, 403), ({"Content-Type": "text/plain"}, 400),
+            ]:
+                self.assertEqual(call("jobs", {"request": "a"}, **headers)[0], expected)
+            for field in ("path", "command", "prompt", "project", "base", "operation"):
+                self.assertEqual(call("jobs", {"request": "a", field: "other"})[0], 400)
+            self.assertEqual(call("jobs", {"request": "x" * 2000})[0], 413)
+            self.assertEqual(call("jobs/" + "e" * 32)[0], 404)
+            self.assertEqual(call("jobs/session")[1]["job"], None)
+            self.assertFalse((trial.project / "runs").exists())
+
+    def test_stop_reopen_resume_and_replay(self):
+        with managed(root=self.root) as trial, api(trial.project, trial) as call:
+            identifier, token = trial.workspace.name, trial.token
+            status, data = call("jobs", {"request": "first"})
+            self.assertEqual(status, 202)
+            job = data["job"]
+            self.assertEqual(call("jobs", {"request": "first"})[1], data)
+            self.assertEqual(call("jobs", {"request": "other"})[0], 409)
+            self.assertEqual(call(f"jobs/{job}/stop", {"request": "stop"})[0], 202)
+            self.assertIn(b'"interrupted"', call(f"jobs/{job}/events")[1])
+        with managed(identifier, self.root) as trial, api(trial.project, trial) as call:
+            self.assertEqual(call("jobs/session")[1]["job"], job)
+            route = f"jobs/{job}/resume"
+            self.assertEqual(call(route, {"request": "retry"}, **{"X-Mango-Token": token})[0], 403)
+            status, data = call(route, {"request": "retry"})
+            self.assertEqual(status, 202)
+            next_job = data["job"]
+            self.assertNotEqual(next_job, job)
+            status, stream = call(f"jobs/{next_job}/events?after=1")
+            self.assertEqual(status, 200)
+            events = [json.loads(line[6:]) for line in stream.splitlines() if line.startswith(b"data: ")]
+            self.assertEqual([e["sequence"] for e in events], list(range(2, len(events) + 2)))
+            self.assertEqual(events[-1]["state"], "completed")
+            self.assertEqual(call(f"jobs/{next_job}")[1], events[-1])
+            self.assertEqual(call(f"jobs/{next_job}/events?after=999")[0], 409)
+            self.assertEqual(call("latest/summary")[0], 200)

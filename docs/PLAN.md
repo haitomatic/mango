@@ -1,6 +1,6 @@
 # Mango development plan and engineering handoff
 
-**Handoff · 13 December 2026.** The checkout declares 0.3.0 and supports plan format 3. Distinguish it from older installed distributions. M1 through M3.1 are implemented. M3.2 is underway. The read-only browser workspace and its simplified W1.1 review are implemented. W2.1 runs a managed Doodle build locally and reconciles interrupted jobs. Prompt and revision adapters are next. Cross-platform desktop follows later.
+**Handoff · 13 December 2026.** The checkout declares 0.3.0 and supports plan format 3. Distinguish it from older installed distributions. M1 through M3.1 are implemented. M3.2 is underway. The read-only browser workspace and its simplified W1.1 review are implemented. W2.1 runs local Doodle, prompt and revision jobs with checkpoint recovery. W2.2 exposes a managed Doodle API on loopback. W2.3 adds browser controls next. Cross-platform desktop follows later.
 
 ## 1. Start here
 
@@ -12,7 +12,7 @@
 
 [Quick start](../README.md) · [User guide](GUIDE.md) · [Studio walkthrough](milestones/M3.3.md)
 
-**Current checkout · 0.3.0 · 13 December 2026.** The terminal is the creation and revision workspace. Studio W1.1 is available for read-only review. The W2 browser design jobs below are planned.
+**Current checkout · 0.3.0 · 13 December 2026.** The terminal is the creation and revision workspace. Studio W1.1 is available for read-only review. The W2 Doodle API is opt-in. Browser creation controls are pending.
 
 | Area | Working behavior | Boundary |
 | --- | --- | --- |
@@ -274,7 +274,7 @@ Keep manufacturing and physical testing outside this sequence. A digital release
 
 - **W1 — Open a project, shipped.** The read-only local workspace serves recorded runs, actual preview meshes, an inspector, checks, saved costs and selected exports. Preserve the existing offline viewer, keyboard controls and STEP access.
 - **W1.1 — Simplify review, implemented.** [UX0 through UX2](#implementation-sequence-and-ownership) are complete. Studio opens on the model with **Review**, **Inspect** and **Export**. One shared decision summary leads both surfaces with the highest-priority finding. Parts, view tools and evidence open in context, one panel at a time. Open evidence stays visible, and approval stays in the terminal. The [Studio handoff](milestones/M3.3.md) records the baseline, results and open items.
-- **W2 — Design from a prompt, next.** Stream ordered job events for requirements, CAD, electronics, verification and repair. Support cancellation, reconnection from the last event, retry and resume. Show the last valid assembly while a revision builds and clearly mark it as previous. No optimistic pass badges. Use a mobile inspector sheet and a reduced-motion mode.
+- **W2 — Design from a prompt, in progress.** Stream ordered job events for requirements, CAD, electronics, verification and repair. Support cancellation, reconnection from the last event, retry and resume. Show the last valid assembly while a revision builds and clearly mark it as previous. No optimistic pass badges. Use a mobile inspector sheet and a reduced-motion mode.
 - **W3 — Investigate failures.** Link mesh, feature, BOM line, pin, check and trace by stable ID. Scrub simulation time and highlight the first failure at its pose. Compare revisions using geometry overlays, dimension deltas, signal changes, price and code diffs. Let the user request a targeted revision with the selected part as context.
 - **W4 — Review.** Show assumptions and open evidence before approval. Submit the exact displayed candidate ID, revalidate on the server and reject a stale tab. Export the same archive as the CLI. Never expose provider credentials, arbitrary filesystem paths or generic command execution to browser requests. Bind locally by default, authenticate the session and restrict origins and artifact access.
 
@@ -382,5 +382,5 @@ First task for the next contributor
 
 - Engineering core — preserve all three Doodle fixtures and the original missing supply case. Compare the static mass scenario to motion assumptions. Add explicit selection of inertia inputs and load sensitivity before changing energy defaults.
 - Product lead — the automated W1 baseline is recorded. Run the participant sessions on W1 and W1.1 with the same saved evidence. Record the top three sources of hesitation and the evidence people missed.
-- Browser and terminal leads — the shared result summary and W1.1 are implemented in the terminal, Studio, `review.md` and the portable viewer. Keep read-only Studio available. Continue [W2.1](milestones/W2.md#w21--workflow-integration-and-recovery) with trusted prompt and revision workflows. Preserve the single writer lock and prove that restart never repeats a saved provider response.
+- Browser and terminal leads — the shared result summary and W1.1 are implemented in the terminal, Studio, `review.md` and the portable viewer. Keep read-only Studio available. Start [W2.3](milestones/W2.md#w23--browser-rollout) with Try Doodle, Stop and Resume. Reconnect from the last sequence and open the recorded run without resubmitting the request.
 - Verification lead — prepare the missing-rating, incompatible-pin and stale-revision cases before enabling edits. Choose the first firmware target only after reviewing its interface data.

@@ -19,6 +19,10 @@ class Conflict(ValueError):
     """Refresh the displayed state before issuing a new command."""
 
 
+class Paused(RuntimeError):
+    """The adapter retained a checkpoint for explicit retry."""
+
+
 class Stage(StrEnum):
     REQUIREMENTS = "Reading requirements"
     CAD = "Building geometry"
@@ -78,6 +82,13 @@ class Jobs:
                 stage TEXT, message TEXT, run TEXT, PRIMARY KEY(job, sequence)
             );
         """)
+
+    def latest_job(self) -> str | None:
+        row = self.db.execute(
+            "SELECT job FROM commands WHERE project = ? ORDER BY rowid DESC LIMIT 1",
+            (self.project_id,),
+        ).fetchone()
+        return row[0] if row else None
 
     def events(self, job: str, after: int = 0) -> list[Event]:
         rows = self.db.execute(
@@ -221,6 +232,9 @@ class Jobs:
                 run = await self.adapter.execute(self.project, job, command, progress)
                 if not run.isascii() or not run.isdigit():
                     raise ValueError("Invalid run number")
+        except Paused:
+            with self.db:
+                self._record(job, "interrupted", "Provider unavailable. Resume to retry.")
         except asyncio.CancelledError:
             with self.db:
                 self._record(job, "interrupted", "Interrupted")

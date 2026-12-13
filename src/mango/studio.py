@@ -1,4 +1,4 @@
-"""Serve only reviewed snapshots on a temporary loopback URL. Never execute project content."""
+"""Read-only project review with a separate opt-in managed Doodle trial."""
 
 import hashlib
 import json
@@ -132,10 +132,12 @@ def contexts(project, runs):
     return found
 
 
-def server(project):
+def server(project, *, trial=None):
+    if trial is not None and project != trial.project:
+        raise ValueError("Trial workspace mismatch")
     runs = {}
     discover(project, runs)
-    if not runs:
+    if not runs and trial is None:
         raise ValueError("Build a reviewable run before opening Studio.")
     # Request threads share the run map. Each reads it under the lock and never sees a half update.
     guard = threading.Lock()
@@ -160,20 +162,34 @@ def server(project):
         def log_message(self, *_):
             pass  # Do not log the session URL.
 
-        def do_GET(self):
+        def allowed(self, write=False):
             host = f"127.0.0.1:{self.server.server_port}"
-            if (
-                self.headers.get("Host") != host
-                or not self.path.startswith(prefix)
-                or self.headers.get("Origin", f"http://{host}") != f"http://{host}"
-            ):
+            origins = self.headers.get_all("Origin", [])
+            return (
+                self.headers.get_all("Host", []) == [host]
+                and self.path.startswith(prefix)
+                and (origins == [f"http://{host}"] or (not write and not origins))
+            )
+
+        def do_POST(self):
+            if trial is None or not self.allowed(write=True):
+                self.send_error(404)
+                return
+            trial.post(self, self.path[len(prefix):])
+
+        def do_GET(self):
+            if not self.allowed():
                 self.send_error(404)
                 return
             route = self.path[len(prefix) :]
             mime = "application/json"
             download = None
             try:
-                if route in STATIC:
+                if trial and route.startswith("jobs/"):
+                    if "/events" in route:
+                        return trial.stream(self, route)
+                    data = encode(trial.call(trial.read, route))
+                elif route in STATIC:
                     filename, mime = STATIC[route]
                     data = (ASSETS / filename).read_bytes()
                 elif route == "raster.js":
@@ -188,7 +204,7 @@ def server(project):
                         # One freshness check supplies both the active decision and its history.
                         known, found = current()
                         if number == "latest":
-                            number = next(iter(known))
+                            number = next(iter(known), None)
                         candidate = known[number]
                         context = found[number]
                         history = listing(known, found)
@@ -202,7 +218,10 @@ def server(project):
             except (ValueError, KeyError, TypeError, OSError, AttributeError):
                 self.send_error(404)
                 return
-            self.send_response(200)
+            self.reply(data, mime, download)
+
+        def reply(self, data, mime="application/json", download=None, status=200):
+            self.send_response(status)
             self.send_header("Content-Type", mime)
             self.send_header("Content-Length", str(len(data)))
             self.send_header("Cache-Control", "no-store")
@@ -221,10 +240,11 @@ def server(project):
     return httpd, f"http://127.0.0.1:{httpd.server_port}{prefix}"
 
 
-def serve(project, launch):
-    httpd, url = server(project)
+def serve(project, launch, *, trial=None):
+    httpd, url = server(project, trial=trial)
     with httpd:
-        print(f"Mango Studio · {url}\nRead only. Press Ctrl+C to stop.", flush=True)
+        mode = "Doodle API trial" if trial else "Read only"
+        print(f"Mango Studio · {url}\n{mode}. Press Ctrl+C to stop.", flush=True)
         if launch:
             webbrowser.open(url)
         try:
