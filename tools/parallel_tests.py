@@ -108,7 +108,15 @@ def run(names):
     return summarize(result, time.perf_counter() - start, output.getvalue())
 
 
+def tolerate_console():
+    """Print a placeholder for characters the console cannot show, such as on a cp1252 console."""
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(errors="replace")
+
+
 def main(argv=None):
+    tolerate_console()  # A report must never crash while printing a failure
     parser = argparse.ArgumentParser(description="Run the test suite in parallel worker processes.")
     parser.add_argument("names", nargs="*", help="test modules, classes or methods (default: discover all)")
     parser.add_argument("-s", "--start", type=Path, default=TESTS, help="test folder (default: tests)")

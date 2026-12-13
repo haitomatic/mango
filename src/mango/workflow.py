@@ -257,7 +257,18 @@ def records(project):
     for record in data.get("components", []) if isinstance(data, dict) else []:
         if isinstance(record, dict) and isinstance(record.get("verified"), dict):
             record["verified"] = {"date": record["verified"].get("date")}
-    return redact(json.dumps(data, ensure_ascii=False), project)
+
+    # Redact each string before encoding. JSON doubles the backslashes of a Windows path.
+    def scrub(value):
+        if isinstance(value, str):
+            return redact(value, project)
+        if isinstance(value, list):
+            return [scrub(item) for item in value]
+        if isinstance(value, dict):
+            return {scrub(key): scrub(item) for key, item in value.items()}
+        return value
+
+    return json.dumps(scrub(data), ensure_ascii=False)
 
 
 def instructions(intent, previous, issue, components=None):
