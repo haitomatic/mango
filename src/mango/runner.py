@@ -17,8 +17,22 @@ from .providers import stop_process
 
 locks = skill_module("lock")
 schema = skill_module("plan")
+decision = skill_module("decision")
 STATE = ".mango.json"
 PENDING = {"design", "publish", "build", "demo"}
+STUDIES = ("balance", "costs", "energy")
+
+
+class DesignChanged(ValueError):
+    """The editable files no longer match the latest run's snapshot."""
+
+
+class EvidenceChanged(ValueError):
+    """A recorded file no longer matches what the run recorded."""
+
+    def __init__(self, message, names):
+        super().__init__(message)
+        self.names = names
 
 
 @dataclass
@@ -32,6 +46,8 @@ class Snapshot:
     error: str = ""
     archive: Path | None = None
     pending: str = ""  # A requested change that has no reviewed candidate yet
+    freshness: str = "current"  # "changed" when the design files moved on after the run
+    missing: list[str] = field(default_factory=list)  # Recorded files that no longer match
 
 
 def _files(path: Path):
@@ -58,19 +74,25 @@ def _candidate(project: Path, latest: Path) -> str:
     manifest = latest / "manifest.json"
     artifacts = {p.relative_to(latest).as_posix(): _digest(p) for p in _files(latest) if p != manifest}
     listing = manifest.read_bytes()
-    if artifacts != json.loads(listing):
-        raise ValueError("Candidate contents changed. Rebuild before approval.")
+    recorded = json.loads(listing)
+    if artifacts != recorded:
+        names = sorted(k for k in artifacts.keys() | recorded.keys() if artifacts.get(k) != recorded.get(k))
+        raise EvidenceChanged("Candidate contents changed. Rebuild before approval.", names)
     inputs = ["intent.txt", "plan.json", "model.py", "guide.md"]
     for optional in ("components.json", "extras"):
         if (project / optional).exists() or (project / optional).is_symlink():
             inputs.append(optional)
-    source = {
-        f"source/{p.relative_to(project).as_posix()}": _digest(p)
-        for name in inputs
-        for p in _files(project / name)
-    }
+    try:
+        source = {
+            f"source/{p.relative_to(project).as_posix()}": _digest(p)
+            for name in inputs
+            for p in _files(project / name)
+        }
+    except ValueError as exc:
+        # A removed or linked design file is a design change, not a change to the run.
+        raise DesignChanged(f"{exc}. Rebuild before approval.") from exc
     if source != {k: v for k, v in artifacts.items() if k.startswith("source/")}:
-        raise ValueError("Design changed. Rebuild before approval.")
+        raise DesignChanged("Design changed. Rebuild before approval.")
     return f"{latest.name}-{hashlib.sha256(listing).hexdigest()[:12]}"
 
 
@@ -158,15 +180,56 @@ def snapshot(project: Path) -> Snapshot:
             with ZipFile(archive) as z:
                 receipt = json.loads(z.read("approval.json"))
             if not isinstance(receipt, dict) or receipt.get("candidate") != candidate:
-                raise ValueError("Release belongs to a different candidate. Rebuild.")
+                raise EvidenceChanged(
+                    "Release belongs to a different candidate. Rebuild.", [f"releases/{archive.name}"]
+                )
             result.archive = archive
         result.status = "approved" if result.archive else "review"
         result.candidate = candidate
+    except DesignChanged as exc:
+        result.error, result.freshness = str(exc), "changed"
+    except EvidenceChanged as exc:
+        result.error, result.missing = str(exc), exc.names
     except (OSError, ValueError, TypeError, BadZipFile, KeyError) as exc:
         result.error = str(exc)
         if result.status == "draft":
             result.status = "failed"
+        elif result.status == "stale":
+            # The report passed but its files could not be read back. Never treat that as current.
+            result.missing = ["recorded files"]
     return result
+
+
+def studies(run: Path) -> dict:
+    """Optional analyses saved with a run, read as data. An unreadable file is left out."""
+    found = {}
+    for name in STUDIES:
+        with suppress(OSError, ValueError, TypeError):
+            found[name] = _read(run / f"{name}.json")
+    with suppress(OSError, ValueError, TypeError):
+        found["components"] = _read(run / "source" / "components.json")
+    return found
+
+
+def summarize(result: Snapshot, surface=decision.TERMINAL) -> dict:
+    """The shared result summary for a snapshot's latest run. Derived at read time, never saved."""
+    plan, found = {}, {}
+    if result.run:
+        with suppress(OSError, ValueError, TypeError):
+            plan = _read(result.run / "source" / "plan.json")
+        found = studies(result.run)
+    state = {
+        "run": result.run.name if result.run else None,
+        "candidate": result.candidate,
+        "status": "review" if result.candidate else "failed",
+        "checks": result.checks,
+        "error": result.error,
+        "pending": result.pending,
+        "approved": bool(result.archive),
+        "freshness": result.freshness,
+        "missing": result.missing,
+    }
+    return decision.decide(state, plan, found, surface)
 
 
 async def run(

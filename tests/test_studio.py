@@ -18,6 +18,11 @@ from mango.ui import Approval, Studio
 LEGACY = Path(__file__).resolve().parent / "fixtures/legacy-0.1.0.zip"
 
 
+def actions(app):
+    """The result buttons a person sees, in order."""
+    return [b.id for b in app.query_one("#details .actions").children if b.display]
+
+
 class StudioTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         # Rendering on a busy machine can pass asyncio's 0.1 s debug warning. It is not a failure.
@@ -52,11 +57,20 @@ class StudioTests(unittest.IsolatedAsyncioTestCase):
             # Mango resolves the folder. Windows may report the working folder by its short name.
             self.assertEqual(app.result.project, (Path.cwd() / "robots/doodle").resolve())
             self.assertFalse((app.result.project / "releases").exists())
-            await pilot.click("#guide")
-            self.assertEqual(str(app.query_one("#guide").label), "Checks")
+            # The build log stays folded. The result leads with an outcome, never with approval.
+            self.assertFalse(app.query_one("#log").display)
+            self.assertEqual(actions(app), ["review", "revise", "view"])
+            self.assertIn("Simulated: The tool stays within", app.outcome.plain)
+            self.assertIn("Running fit needs a check", app.outcome.plain)
             await pilot.click("#revise")
             self.assertEqual(app.focused.id, "change")
             await pilot.press("escape")
+            self.assertEqual(app.focused.id, "review")
+            await pilot.click("#review")
+            self.assertEqual(actions(app), ["approve", "guide", "back"])
+            self.assertIn("component_drive_motor", app.report.plain)
+            await pilot.click("#guide")
+            self.assertEqual(str(app.query_one("#guide").label), "Checks")
             await pilot.click("#approve")
             self.assertIsInstance(app.screen, Approval)
             await pilot.press("escape")
@@ -67,6 +81,13 @@ class StudioTests(unittest.IsolatedAsyncioTestCase):
             await self.settle(pilot, app, lambda: app.result.archive is not None)
             self.assertTrue(app.result.archive.is_file())
             self.assertFalse(app.query_one("#approve").display)
+            self.assertEqual(app.decision["state"], "approved")
+            await pilot.pause()
+            await pilot.click("#review")
+            self.assertEqual(actions(app), ["guide", "back"])
+            self.assertIn("already approved", app.report.plain)
+            await pilot.press("escape")
+            self.assertEqual(app.page, "details")
             await pilot.press("escape")
             self.assertEqual(app.page, "home")
             self.assertIn(app.project, app.paths)
@@ -81,14 +102,17 @@ class StudioTests(unittest.IsolatedAsyncioTestCase):
         async with app.run_test(size=(80, 24)) as pilot:
             await pilot.pause()
             self.assertIn("Unfinished request  Make the plate 70 mm wide.", app.report.plain)
-            self.assertTrue(app.query_one("#resume").display)
-            self.assertTrue(app.query_one("#discard").display)
-            self.assertFalse(app.query_one("#approve").display)
+            self.assertEqual(actions(app), ["resume", "discard", "review"])
+            self.assertIn("Unfinished request: Make the plate 70 mm wide.", app.outcome.plain)
+            await pilot.click("#review")
+            self.assertNotIn("approve", actions(app))
+            await pilot.press("escape")
             await pilot.click("#discard")
             await pilot.pause()
             self.assertEqual(app.result.pending, "")
+            self.assertNotIn("discard", actions(app))
+            await pilot.click("#review")
             self.assertTrue(app.query_one("#approve").display)
-            self.assertFalse(app.query_one("#discard").display)
         self.generate.assert_not_awaited()
 
     async def test_a_failed_replay_shows_when_and_where(self):
@@ -108,7 +132,12 @@ class StudioTests(unittest.IsolatedAsyncioTestCase):
             # Failures come first, with the part, the first contact time and the requirement's check.
             self.assertIn("×  motion_clear_block   deck touches obstacle block at 0.561 s", report)
             self.assertLess(report.index("motion_clear_block"), report.index("motion_path"))
-            self.assertFalse(app.query_one("#approve").display)
+            # The summary names the failure and leads with a change, not approval.
+            self.assertIn("Motion clear block failed", app.outcome.plain)
+            self.assertEqual(actions(app)[0], "revise")
+            await pilot.click("#review")
+            self.assertNotIn("approve", actions(app))
+            self.assertIn("Failed checks block approval.", app.report.plain)
         self.generate.assert_not_awaited()
 
     async def test_prompt_failure_and_resume(self):
@@ -119,7 +148,8 @@ class StudioTests(unittest.IsolatedAsyncioTestCase):
             await pilot.press("enter")
             await app.workers.wait_for_complete()
             self.assertIn("Provider disconnected", app.report.plain)
-            self.assertTrue(app.query_one("#resume").display)
+            self.assertIn("Provider disconnected", app.outcome.plain)
+            self.assertEqual(actions(app)[0], "resume")
             self.assertFalse(app.query_one("#approve").display)
             await pilot.press("ctrl+p")
             await pilot.click("#resume")

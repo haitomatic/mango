@@ -1,7 +1,12 @@
 /** @typedef {{id:string,name:string,color:string,points:number[][],faces:number[][]}} Mesh */
+/** @typedef {{yaw:number,tilt:number,zoom:number,panX:number,panY:number,spread:number,cut:number|null}} View */
 
-/** @param {HTMLCanvasElement} canvas @param {(id:string|null)=>void} select */
-export function viewport(canvas, select) {
+/**
+ * Draw an assembly on a 2D canvas and turn pointer and key input into camera moves.
+ * @param {HTMLCanvasElement} canvas
+ * @param {{select:(id:string|null)=>void, escape:()=>boolean}} hooks
+ */
+export function viewport(canvas, hooks) {
   const ctx = canvas.getContext("2d");
   const camera = {
     yaw: 0,
@@ -17,7 +22,8 @@ export function viewport(canvas, select) {
   let meshes = [],
     drag = null,
     pending = false,
-    exploded = false,
+    spread = 0,
+    cut = null,
     width = 0;
   function draw() {
     pending = false;
@@ -28,6 +34,7 @@ export function viewport(canvas, select) {
     canvas.width = Math.round(w * ratio);
     canvas.height = Math.round(h * ratio);
     camera.pick = new Uint32Array(canvas.width * canvas.height);
+    camera.clip = cut == null ? null : (width * cut) / 100;
     window.raster(canvas, ctx, meshes, camera);
   }
   function redraw() {
@@ -39,7 +46,7 @@ export function viewport(canvas, select) {
     let low = [Infinity, Infinity, Infinity],
       high = low.map((v) => -v);
     for (const m of meshes) {
-      m.delta = m.center.map((v) => (exploded ? v * 0.75 : 0));
+      m.delta = m.center.map((v) => v * spread * 0.75);
       if (!m.input.checked) continue;
       for (let k = 0; k < 3; k++) {
         low[k] = Math.min(low[k], m.low[k] + m.delta[k]);
@@ -58,12 +65,9 @@ export function viewport(canvas, select) {
     redraw();
   }
   function reset() {
-    exploded = false;
-    Object.assign(camera, { yaw: 0.68, tilt: 0.58, clip: null });
-    for (const id of ["cut", "explode"])
-      document.getElementById(id).setAttribute("aria-pressed", "false");
-    slider.hidden = true;
-    slider.value = "0";
+    spread = 0;
+    cut = null;
+    Object.assign(camera, { yaw: 0.68, tilt: 0.58 });
     fit();
   }
   function orbit(x, y) {
@@ -75,31 +79,11 @@ export function viewport(canvas, select) {
     camera.zoom = Math.max(0.15, Math.min(10, camera.zoom * factor));
     redraw();
   }
-  const slider = /** @type {HTMLInputElement} */ (document.getElementById("slice"));
-  slider.oninput = () => {
-    camera.clip = (width * Number(slider.value)) / 100;
+  function pan(x, y) {
+    camera.panX += x;
+    camera.panY += y;
     redraw();
-  };
-  document.getElementById("cut").onclick = (e) => {
-    slider.hidden = !slider.hidden;
-    /** @type {HTMLElement} */ (e.currentTarget).setAttribute("aria-pressed", String(!slider.hidden));
-    camera.clip = slider.hidden ? null : (width * Number(slider.value)) / 100;
-    redraw();
-  };
-  document.getElementById("explode").onclick = (e) => {
-    exploded = !exploded;
-    /** @type {HTMLElement} */ (e.currentTarget).setAttribute("aria-pressed", String(exploded));
-    fit();
-  };
-  document.getElementById("fit").onclick = fit;
-  document.getElementById("reset").onclick = reset;
-  document.getElementById("top").onclick = () => {
-    camera.yaw = 0;
-    camera.tilt = Math.PI / 2;
-    fit();
-  };
-  document.getElementById("plus").onclick = () => zoom(1.2);
-  document.getElementById("minus").onclick = () => zoom(1 / 1.2);
+  }
   canvas.onpointerdown = (e) => {
     canvas.setPointerCapture(e.pointerId);
     drag = { x: e.clientX, y: e.clientY, moved: 0 };
@@ -109,17 +93,14 @@ export function viewport(canvas, select) {
     const dx = e.clientX - drag.x,
       dy = e.clientY - drag.y;
     drag = { x: e.clientX, y: e.clientY, moved: drag.moved + Math.hypot(dx, dy) };
-    if (e.shiftKey) {
-      camera.panX += dx / canvas.clientWidth;
-      camera.panY += dy / canvas.clientHeight;
-      redraw();
-    } else orbit(-dx * 0.009, dy * 0.009);
+    if (e.shiftKey) pan(dx / canvas.clientWidth, dy / canvas.clientHeight);
+    else orbit(-dx * 0.009, dy * 0.009);
   };
   canvas.onpointerup = (e) => {
     if (drag?.moved < 4 && camera.pick) {
       const x = Math.floor((e.offsetX * canvas.width) / canvas.clientWidth);
       const y = Math.floor((e.offsetY * canvas.height) / canvas.clientHeight);
-      select(meshes[camera.pick[y * canvas.width + x] - 1]?.id ?? null);
+      hooks.select(meshes[camera.pick[y * canvas.width + x] - 1]?.id ?? null);
     }
   };
   canvas.onlostpointercapture = () => {
@@ -139,19 +120,65 @@ export function viewport(canvas, select) {
     };
     if (moves[e.key]) {
       e.preventDefault();
-      orbit(...moves[e.key]);
+      const [x, y] = moves[e.key];
+      if (e.shiftKey) pan(x / 4, -y / 4);
+      else orbit(x, y);
     }
     if (e.key === "+" || e.key === "=") zoom(1.2);
     if (e.key === "-") zoom(1 / 1.2);
-    if (e.key === "Escape") select(null);
-    if (e.key === "f") fit();
+    if (e.key === "f" || e.key === "F") fit();
+    if (e.key === "r" || e.key === "R") reset();
+    if (e.key === "Escape" && hooks.escape()) e.stopPropagation();
   };
   new ResizeObserver(redraw).observe(canvas);
   return {
     fit,
     redraw,
-    highlight(id) {
-      camera.selected = id;
+    reset,
+    zoom,
+    top() {
+      camera.yaw = 0;
+      camera.tilt = Math.PI / 2;
+      fit();
+    },
+    /** @param {number} amount from 0 (assembled) to 1 */
+    explode(amount) {
+      spread = amount;
+      fit();
+    },
+    /** @param {number|null} position percent of the width from the centre, or null for no cut */
+    section(position) {
+      cut = position;
+      redraw();
+    },
+    get spread() {
+      return spread;
+    },
+    get cut() {
+      return cut;
+    },
+    /** @returns {View} */
+    save() {
+      const { yaw, tilt, zoom, panX, panY } = camera;
+      return { yaw, tilt, zoom, panX, panY, spread, cut };
+    },
+    /** @param {View} state */
+    restore(state) {
+      spread = state.spread;
+      cut = state.cut;
+      fit();
+      Object.assign(camera, {
+        yaw: state.yaw,
+        tilt: state.tilt,
+        zoom: state.zoom,
+        panX: state.panX,
+        panY: state.panY,
+      });
+      redraw();
+    },
+    /** @param {string[]} ids parts to highlight, empty for none */
+    highlight(ids) {
+      camera.selected = ids.length ? new Set(ids) : null;
       redraw();
     },
     /** @param {{size:number[],meshes:Mesh[]}} model */

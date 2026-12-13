@@ -11,7 +11,8 @@ Screen {
 }
 #brand { margin-top: 1; width: 12; color: #ffb446; text-style: bold; }
 #crumb { margin-top: 1; width: 1fr; color: #99a69f; }
-#provider { width: auto; min-width: 17; color: #8adbb5; background: transparent; }
+#options { height: 1; }
+#provider { width: auto; min-width: 17; height: 1; color: #8adbb5; background: transparent; padding: 0 1; margin-left: 2; }
 #frame { width: 100%; max-width: 96; padding: 0 3; height: 1fr; }
 #home { align: center middle; }
 #logo { content-align: center middle; height: 5; margin-bottom: 1; }
@@ -54,8 +55,11 @@ Button.primary:focus, Button.primary:hover { background: #ffdb8c; text-style: bo
 #working, #details { padding: 1 0; }
 .title { text-style: bold; color: #f0f3e9; height: auto; max-height: 3; }
 #elapsed, #summary { margin: 1 0; color: #ffb446; }
+#stage { color: #edf0e9; height: auto; max-height: 3; }
+#outcome { background: #17221e; padding: 1 2; height: 1fr; }
 #log, #scroll { background: #17221e; border: none; padding: 1 2; height: 1fr; scrollbar-size: 1 1; scrollbar-color: #788b80; }
-#stop, #change, .actions { margin-top: 1; }
+#change, .actions { margin-top: 1; }
+#working .actions { height: 3; }
 #change { height: 3; width: 100%; }
 .actions { height: 3; }
 .actions Button { margin-right: 1; }
@@ -71,7 +75,7 @@ Screen.short .caption { margin: 1 0 0 1; }
 Screen.tiny #logo { display: none; }
 Screen.short #working, Screen.short #details { padding: 0; }
 Screen.short #summary { margin: 0 0 1 0; }
-Screen.short #scroll { padding: 0 1; }
+Screen.short #scroll, Screen.short #outcome { padding: 0 1; }
 Screen.tiny .actions Button { min-width: 5; padding: 0; height: 1; }
 Screen.tiny .actions { height: 1; }
 Screen.tiny #keys { display: none; }

@@ -2,53 +2,582 @@ import { viewport } from "./viewport.js";
 
 /** @typedef {{id:string, mass_g:number|null, source:string}} PartMass */
 /** @typedef {{parts:PartMass[], status:string, missing:string[], centre_mm:number[], centre_bounds_mm:number[][],
- * support_mm:number[][], margin_mm:number, margin_lower_mm:number, inertia_kg_m2:number, total_g:number, sourced_g:number}} Balance */
-/** @typedef {{name:string,instances:string[],part_number:string|null,quote:{unit_cents:number}|null,extended_cents:number|null}} Cost */
-/** @typedef {{candidate:string,intent:string,downloads:string[],checks:{id:string,status:string,detail:string}[],
- * balance?:Balance,costs?:{lines:Cost[],known_subtotal_cents:number|null,basis:string},
- * energy?:{duration_s:number,peak_rpm:number,energy_wh:number[]|null}}} Summary */
-/** @type {Summary|null} */
-let info=null;
-const buttons = selector => /** @type {NodeListOf<HTMLButtonElement>} */ (document.querySelectorAll(selector));
+ * support_mm:number[][], margin_mm:number, margin_lower_mm:number, inertia_kg_m2:number, total_g:number,
+ * sourced_g:number, extras_g:number, model:string}} Balance */
+/** @typedef {{name:string,instances:string[],part_number:string|null,quantity:number,unit:string,
+ * quote:{unit_cents:number,seller:string,date:string,url:string}|null,extended_cents:number|null}} Cost */
+/** @typedef {{id:string,status:string,detail:string,requirement:string|null,requirement_text:string|null,
+ * shown:string|null,evidence:string,sources:string[],topic:string,parts:string[]}} Row */
+/** @typedef {{title:string,detail:string,status:string,tier:number,requirement?:string|null,
+ * requirement_text?:string|null,checks:string[],parts:string[],evidence?:string,sources:string[],action:string}} Finding */
+/** @typedef {{state:string,revision:string,headline:string,finding:Finding|null,facts:Row[],
+ * actions:{id:string,label:string}[],approval:{allowed:boolean,reason:string},counts:Record<string,number>,
+ * findings:Finding[],checks:Row[],candidate:string,run:string}} Decision */
+/** @typedef {{candidate:string,intent:string,downloads:string[],requirements:{id:string,text:string}[],
+ * decision:Decision,balance?:Balance,costs?:{lines:Cost[],known_subtotal_cents:number|null,basis:string,unpriced:string[]},
+ * energy?:{duration_s:number,peak_rpm:number,energy_wh:number[]|null,repeat_runtime_h:number[]|null,auxiliary_a:number|null}}} Summary */
+/** @typedef {{title:string, render:(body:HTMLElement)=>void, scroll?:number, restore?:number}} View */
+
 const get = (id) => document.getElementById(id);
-const view = viewport(document.querySelector("canvas"), select);
+const canvas = document.querySelector("canvas");
+const view = viewport(canvas, { select: choose, escape });
+/** @type {Summary|null} */
+let info = null;
+/** @type {{id:string,candidate:string,approved:boolean,current:boolean}[]} */
+let runs = [];
 let parts = [],
   selected = null,
-  tab = "assembly",
-  request = 0;
+  request = 0,
+  run = "",
+  inspecting = false,
+  isolated = null,
+  tool = "";
+/** @type {View[]} */
+let stack = [];
+/** @type {HTMLElement|null} */
+let opener = null;
+
 function node(tag, text, parent, css = "") {
   const element = document.createElement(tag);
   element.textContent = text;
-  element.className = css;
+  if (css) element.className = css;
   parent.append(element);
   return element;
 }
-function section(title) {
-  const block = node("section", "", get("panel"));
-  node("h2", title, block);
-  return block;
+function button(text, parent, action, css = "") {
+  const element = /** @type {HTMLButtonElement} */ (node("button", text, parent, css));
+  element.onclick = action;
+  return element;
 }
-function pair(block, title, value) {
-  const line = node("div", "", block, "pair");
+function pair(parent, title, value, note = "") {
+  const line = node("div", "", parent, "pair");
   node("span", title, line);
-  node("b", value, line);
+  const b = node("b", value, line);
+  if (note) node("small", note, b);
+  return line;
+}
+const usd = (cents) => (cents == null ? "Unpriced" : "$" + (cents / 100).toFixed(2));
+const human = (key) => key.charAt(0).toUpperCase() + key.slice(1).replaceAll("_", " ");
+const named = (id) => parts.find((m) => m.id === id)?.name ?? id;
+const MARKS = { fail: ["×", "Failed"], manual: ["◇", "Open"], pass: ["✓", "Passed"], state: ["!", "Attention"] };
+function mark(status, parent) {
+  const [symbol, word] = MARKS[status] ?? ["·", status];
+  const tag = node("span", "", parent, "mark " + status);
+  node("i", symbol, tag).setAttribute("aria-hidden", "true");
+  node("span", word, tag);
+  return tag;
+}
+function say(text) {
+  get("announce").textContent = text;
+}
+
+// One temporary panel. Opening a task replaces it; Back returns one level and Close restores focus.
+function render(scroll = 0, restore = -1) {
+  const current = stack.at(-1);
+  get("panel").hidden = false;
+  document.body.dataset.panel = "open";
+  context();
+  get("panel-title").textContent = current.title;
+  get("back").hidden = stack.length < 2;
+  const body = get("body");
+  body.replaceChildren();
+  current.render(body);
+  body.scrollTop = scroll;
+  // Back returns focus to the row that opened the view, so a keyboard user keeps their place.
+  const target = restore >= 0 ? body.querySelectorAll("button, a")[restore] : null;
+  /** @type {HTMLElement} */ (target || get("panel-title")).focus({ preventScroll: restore >= 0 });
+}
+/** @param {View} next @param {HTMLElement|null} from */
+function start(next, from) {
+  opener = from ?? /** @type {HTMLElement} */ (document.activeElement);
+  stack = [next];
+  render();
+}
+/** @param {View} next */
+function push(next) {
+  const top = stack.at(-1);
+  top.scroll = get("body").scrollTop;
+  top.restore = [...get("body").querySelectorAll("button, a")].indexOf(document.activeElement);
+  stack.push(next);
+  render();
+}
+function back() {
+  if (stack.length < 2) return close();
+  stack.pop();
+  render(stack.at(-1).scroll, stack.at(-1).restore);
+}
+function close() {
+  stack = [];
+  get("panel").hidden = true;
+  document.body.dataset.panel = "";
+  if (!inspecting) get("context").textContent = "";
+  view.highlight(selected ? [selected] : []);
+  const target = opener && opener.isConnected && !opener.closest("[hidden]") ? opener : canvas;
+  opener = null;
+  target.focus();
+}
+get("back").onclick = back;
+// On a phone the result sits below the model, so the canvas ends where the sheet starts.
+new ResizeObserver(() => document.body.style.setProperty("--result", get("result").offsetHeight + "px")).observe(
+  get("result"),
+);
+get("close").onclick = close;
+
+/** @returns {boolean} true when Escape did something */
+function escape() {
+  if (tool) return done(), true;
+  if (!get("menu").hidden) return menu(false), true;
+  if (stack.length > 1) return back(), true;
+  if (stack.length) return close(), true;
+  if (inspecting) return leave(), true;
+  if (selected) return choose(null), true;
+  return false;
+}
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && e.target !== canvas && escape()) e.preventDefault();
+});
+
+// The default state: the model, one sentence and up to three actions.
+function result() {
+  const d = info.decision;
+  get("headline").textContent = d.headline;
+  const finding = d.finding;
+  get("finding").hidden = !finding;
+  get("mark").replaceChildren();
+  if (finding) {
+    mark(finding.status, get("mark"));
+    get("finding-title").textContent = finding.title + ".";
+    get("finding-detail").textContent = finding.detail.split(/(?<=\.) /)[0];
+  }
+  const row = get("actions");
+  row.replaceChildren();
+  d.actions.forEach((action, index) => {
+    const handler = {
+      review: (e) => start(reviewView(), e.currentTarget),
+      inspect: (e) => inspect(e.currentTarget),
+      export: (e) => start(exportView(), e.currentTarget),
+      latest: () => switchRun(runs[0].id),
+    }[action.id];
+    if (handler) button(action.label, row, handler, index ? "" : "primary").dataset.action = action.id;
+  });
+  get("revision").textContent = d.revision;
+  get("context").textContent = "";
+  get("result").hidden = false;
+}
+
+// Inspection: the canvas toolbar appears with Fit, View tools, Parts and Back.
+function inspect(from) {
+  inspecting = true;
+  document.body.dataset.mode = "inspect";
+  get("viewbar").hidden = false;
+  get("result").hidden = true;
+  context();
+  start(selected ? partView(selected) : partsView(), from);
+  opener = get("actions").querySelector("[data-action=inspect]") ?? from;
+}
+function leave() {
+  inspecting = false;
+  document.body.dataset.mode = "";
+  menu(false);
+  if (tool) done();
+  get("viewbar").hidden = true;
+  if (isolated) showAll();
+  choose(null, false);
+  stack = [];
+  get("panel").hidden = true;
+  document.body.dataset.panel = "";
+  get("context").textContent = "";
+  get("result").hidden = false;
+  /** @type {HTMLElement} */ (get("actions").querySelector("[data-action=inspect]") ?? canvas).focus();
+}
+// While the result card is out of view, the header keeps the leading finding as context.
+function context() {
+  const finding = info?.decision.finding;
+  get("context").textContent = finding ? finding.title : "";
+}
+get("fit").onclick = () => view.fit();
+get("partlist").onclick = (e) => start(partsView(), /** @type {HTMLElement} */ (e.currentTarget));
+get("leave").onclick = leave;
+get("tools").onclick = () => menu(get("menu").hidden);
+function menu(open) {
+  get("menu").hidden = !open;
+  get("tools").setAttribute("aria-expanded", String(open));
+  if (open) /** @type {HTMLElement} */ (get("menu").querySelector("button")).focus();
+}
+for (const item of /** @type {NodeListOf<HTMLButtonElement>} */ (document.querySelectorAll("#menu button"))) {
+  item.onclick = () => {
+    const key = item.dataset.tool;
+    if (key === "reset") view.reset();
+    if (key === "top") view.top();
+    if (key === "in") return view.zoom(1.2);
+    if (key === "out") return view.zoom(1 / 1.2);
+    menu(false);
+    if (key === "explode" || key === "section") return setting(key);
+    get("tools").focus();
+  };
+}
+// A tool replaces the menu with its one parameter and Done. The cut position shows only while slicing.
+function setting(key) {
+  tool = key;
+  const amount = /** @type {HTMLInputElement} */ (get("amount"));
+  const section = key === "section";
+  get("amount-label").textContent = section ? "Section along X" : "Explode";
+  amount.min = section ? "-50" : "0";
+  amount.max = section ? "50" : "100";
+  amount.value = String(section ? (view.cut ?? 0) : Math.round(view.spread * 100) || 100);
+  amount.oninput = () => {
+    const value = Number(amount.value);
+    if (section) view.section(value);
+    else view.explode(value / 100);
+    get("amount-value").textContent = section ? value + "%" : value + "%";
+  };
+  amount.oninput(null);
+  get("viewbar").hidden = true;
+  get("setting").hidden = false;
+  amount.focus();
+}
+function done() {
+  if (tool === "section") view.section(null);
+  tool = "";
+  get("setting").hidden = true;
+  get("viewbar").hidden = !inspecting;
+  get("tools").focus();
+}
+get("done").onclick = done;
+
+function choose(id, announce = true) {
+  selected = id;
+  view.highlight(id ? [id] : []);
+  if (announce) say(id ? "Selected " + named(id) : "Selection cleared");
+  if (!id) return;
+  if (!inspecting) return inspect(canvas), void (opener = canvas);
+  start(partView(id), opener ?? canvas);
+}
+function showAll() {
+  for (const m of parts) m.input.checked = true;
+  if (isolated) view.restore(isolated);
+  isolated = null;
+  view.redraw();
+}
+
+/** @returns {View} */
+function partsView() {
+  return {
+    title: `Parts · ${parts.length}`,
+    render(body) {
+      const list = node("div", "", body, "rows");
+      list.dataset.rows = "parts";
+      for (const m of parts) {
+        const row = button("", list, () => {
+          if (!m.input.checked) {
+            m.input.checked = true;
+            view.redraw();
+          }
+          selected = m.id;
+          view.highlight([m.id]);
+          push(partView(m.id));
+        });
+        row.classList.toggle("selected", m.id === selected);
+        node("i", "", row, "swatch").style.backgroundColor = m.color;
+        node("span", m.name, row);
+        if (!m.input.checked) node("small", "Hidden", row);
+      }
+      if (parts.some((m) => !m.input.checked)) button("Show all", body, () => (showAll(), render()), "wide");
+    },
+  };
+}
+/** @returns {View} */
+function partView(id) {
+  const part = parts.find((m) => m.id === id);
+  return {
+    title: part.name,
+    render(body) {
+      const actions = node("div", "", body, "inline");
+      if (isolated) button("Show all", actions, () => (showAll(), view.highlight([id]), render()), "primary");
+      else
+        button("Isolate", actions, () => {
+          isolated = view.save();
+          for (const m of parts) m.input.checked = m === part;
+          view.fit();
+          say("Showing only " + part.name);
+          render();
+        }, "primary");
+      button(part.input.checked ? "Hide" : "Show", actions, () => {
+        part.input.checked = !part.input.checked;
+        view.redraw();
+        render();
+      });
+      const block = node("section", "", body);
+      pair(block, "Part ID", part.id);
+      pair(block, "Size", part.high.map((v, k) => +(v - part.low[k]).toFixed(2)).join(" × ") + " mm", "Measured in CAD");
+      const body_ = info.balance?.parts?.find((row) => row.id === id);
+      if (body_)
+        pair(block, "Mass", body_.mass_g ? body_.mass_g + " g" : "Unknown",
+          body_.mass_g == null ? "Missing" : body_.source === "estimated" ? "Estimated" : "From records");
+      const line = info.costs?.lines.find((row) => row.instances.includes(id));
+      if (line?.part_number) pair(block, "Part number", line.part_number, "From records");
+      if (line) pair(block, "Unit price", line.quote ? usd(line.quote.unit_cents) : "Unpriced",
+        line.quote ? `${line.quote.seller}, ${line.quote.date}` : "");
+      const related = info.decision.checks.filter((row) => row.parts.includes(id));
+      if (related.length) evidenceList(body, "Checks about this part", related);
+    },
+  };
+}
+function evidenceList(body, title, rows) {
+  const block = node("section", "", body);
+  node("h3", title, block);
+  const list = node("div", "", block, "rows");
+  list.dataset.rows = title;
+  for (const row of rows) {
+    const item = button("", list, () => push(evidenceView(row)));
+    mark(row.status, item);
+    node("span", human(row.id), item);
+    if (row.shown) node("b", row.shown, item);
+  }
+}
+/** @returns {View} */
+function evidenceView(row) {
+  return {
+    title: human(row.id),
+    render(body) {
+      const block = node("section", "", body);
+      mark(row.status, block);
+      node("p", row.detail, block);
+      if (row.requirement) pair(block, "Requirement", row.requirement, row.requirement_text ?? "");
+      if (row.shown) pair(block, "Observed", row.shown);
+      pair(block, "Evidence", row.evidence);
+      pair(block, "Revision", info.decision.revision.split(" · ")[0], info.candidate);
+      if (row.parts.length) pair(block, "Parts", row.parts.map(named).join(", "));
+      study(body, row.id);
+      files(body, row.sources);
+    },
+  };
+}
+// The estimates behind the balance and energy checks, with the assumptions they rest on.
+function study(body, id) {
+  const b = info.balance,
+    e = info.energy;
+  if (id === "static_balance" && b?.status === "estimate") {
+    const block = node("section", "", body);
+    node("h3", "Estimate", block);
+    pair(block, "Support margin", b.margin_mm.toFixed(2) + " mm", "Lower bound " + b.margin_lower_mm.toFixed(2) + " mm");
+    pair(block, "Scenario mass", b.total_g + " g", b.sourced_g + " g from records");
+    pair(block, "Yaw inertia", b.inertia_kg_m2.toPrecision(3) + " kg·m²", "Estimated");
+    node("p", b.model, block, "quiet");
+  }
+  if (id === "motion_energy" && e?.energy_wh) {
+    const block = node("section", "", body);
+    node("h3", "Estimate", block);
+    pair(block, "Cycle", e.duration_s + " s");
+    pair(block, "Energy per cycle", e.energy_wh.map((n) => (1000 * n).toFixed(3)).join("–") + " mWh", "Estimated");
+    pair(block, "Peak wheel speed", e.peak_rpm.toFixed(1) + " rpm", "Simulated");
+    if (e.repeat_runtime_h)
+      pair(block, "Repeated cycles", e.repeat_runtime_h.map((n) => n.toFixed(1)).join("–") + " h",
+        e.auxiliary_a != null ? `Assumes ${e.auxiliary_a} A auxiliary current` : "Estimated");
+    node("p", "Uses its own assumed mass and inertia, separate from the balance study.", block, "quiet");
+  }
+}
+function files(body, names) {
+  const block = node("section", "", body);
+  node("h3", "Supporting files", block);
+  for (const name of names) {
+    if (info.downloads.includes(name)) {
+      const link = node("a", name, block, "file");
+      link.href = run + "/" + name;
+      link.download = name;
+    } else node("p", name + (name.endsWith(".json") || name.endsWith(".csv") ? " · in the run folder" : ""), block, "file");
+  }
+}
+
+/** @returns {View} */
+function reviewView() {
+  const d = info.decision;
+  return {
+    title: "Review",
+    render(body) {
+      const finding = d.finding;
+      if (finding) {
+        const block = node("section", "", body, "lead");
+        mark(finding.status, block);
+        node("h3", finding.title, block);
+        node("p", finding.detail, block);
+        if (finding.requirement) node("p", `${finding.requirement} · ${finding.requirement_text ?? ""}`, block, "quiet");
+        if (finding.parts.length) node("p", "Parts: " + finding.parts.map(named).join(", "), block, "quiet");
+        view.highlight(finding.parts.filter((id) => parts.some((m) => m.id === id)));
+        const lead = finding.checks.length === 1 && finding.checks[0] === "static_balance" && info.balance;
+        if (lead) button("Review mass inputs", block, () => push(massView()), "primary");
+        else if (finding.checks.length) {
+          const rows = d.checks.filter((row) => finding.checks.includes(row.id));
+          const open = () => push(rows.length === 1 ? evidenceView(rows[0]) : groupView(finding));
+          button("See evidence", block, open, "primary");
+        }
+      }
+      if (d.facts.length) evidenceList(body, "Results", d.facts);
+      const more = node("section", "", body);
+      node("h3", "More", more);
+      const list = node("div", "", more, "rows");
+      list.dataset.rows = "tasks";
+      const counts = d.counts;
+      const tasks = [
+        ["Checks", `${counts.fail} failed · ${counts.manual} open · ${counts.pass} passed`, checksView],
+        ["Costs", info.costs ? costLine() : "No saved estimate", costsView],
+        ["History", `${runs.length} reviewable run${runs.length === 1 ? "" : "s"}`, historyView],
+      ];
+      for (const [title, note, make] of tasks) {
+        const item = button("", list, () => push(make()));
+        node("span", title, item);
+        node("small", note, item);
+      }
+      const note = node("p", "", body, "quiet");
+      note.textContent = d.approval.allowed
+        ? `Approval happens in the terminal: mango approve PROJECT ${info.candidate}. Physical checks stay open.`
+        : "Approval: " + d.approval.reason;
+    },
+  };
+}
+const costLine = () =>
+  `${usd(info.costs.known_subtotal_cents)} priced so far · ${info.costs.unpriced.length} unpriced`;
+/** @returns {View} */
+function groupView(finding) {
+  return {
+    title: finding.title,
+    render(body) {
+      if (finding.requirement) {
+        const block = node("section", "", body);
+        pair(block, "Requirement", finding.requirement, finding.requirement_text ?? "");
+        pair(block, "Evidence", finding.evidence);
+      }
+      evidenceList(body, "Checks", info.decision.checks.filter((row) => finding.checks.includes(row.id)));
+      files(body, finding.sources);
+    },
+  };
+}
+/** @returns {View} */
+function checksView() {
+  return {
+    title: "Checks",
+    render(body) {
+      const brief = node("details", "", body, "brief");
+      node("summary", "Original brief", brief);
+      node("p", info.intent, brief);
+      const rank = { fail: 0, manual: 1, pass: 2 };
+      const rows = [...info.decision.checks].sort((a, b) => (rank[a.status] ?? 3) - (rank[b.status] ?? 3));
+      for (const requirement of info.requirements) {
+        const mine = rows.filter((row) => row.requirement === requirement.id);
+        if (mine.length) evidenceList(body, `${requirement.id} · ${requirement.text}`, mine);
+      }
+      const other = rows.filter((row) => !row.requirement);
+      if (other.length) evidenceList(body, "Other checks", other);
+    },
+  };
+}
+/** @returns {View} */
+function costsView() {
+  return {
+    title: "Costs",
+    render(body) {
+      const cost = info.costs;
+      const block = node("section", "", body);
+      if (!cost) return void node("p", "This run has no saved price estimate.", block);
+      node("h3", costLine(), block);
+      node("p", cost.basis + " Not a total.", block, "quiet");
+      const list = node("div", "", block, "rows");
+      list.dataset.rows = "costs";
+      for (const line of cost.lines) {
+        const item = button("", list, () => push(quoteView(line)));
+        node("span", line.name, item);
+        node("b", usd(line.extended_cents), item);
+      }
+    },
+  };
+}
+/** @returns {View} */
+function quoteView(line) {
+  return {
+    title: line.name,
+    render(body) {
+      const block = node("section", "", body);
+      pair(block, "Quantity", `${line.quantity} ${line.unit}`);
+      pair(block, "Part number", line.part_number ?? "None recorded");
+      if (!line.quote) return void node("p", "No quotation recorded. Unpriced lines stay out of the subtotal.", block);
+      pair(block, "Unit price", usd(line.quote.unit_cents), "From records");
+      pair(block, "Line", usd(line.extended_cents));
+      pair(block, "Seller", line.quote.seller, line.quote.date);
+      node("p", "Listing: " + line.quote.url, block, "quiet");
+      files(body, ["costs.csv", "costs.json"]);
+    },
+  };
+}
+/** @returns {View} */
+function historyView() {
+  return {
+    title: "History",
+    render(body) {
+      const list = node("div", "", body, "rows");
+      list.dataset.rows = "runs";
+      for (const row of runs) {
+        const item = button("", list, () => switchRun(row.id));
+        node("span", "Run " + row.id, item);
+        const notes = [row.current ? "Latest" : "Previous revision", row.approved ? "Approved" : ""];
+        node("small", notes.filter(Boolean).join(" · "), item);
+        if (row.id === run) item.setAttribute("aria-current", "true");
+      }
+      node("p", "Studio pins the runs when it starts. Restart it to see a newer build.", body, "quiet");
+    },
+  };
+}
+/** @returns {View} */
+function massView() {
+  const b = info.balance;
+  return {
+    title: "Mass inputs",
+    render(body) {
+      const block = node("section", "", body);
+      support(block, b);
+      node(
+        "p",
+        `Top view. The dot marks the estimated centre of mass and the dashed box shows where it could shift. ` +
+          `Nominal margin ${b.margin_mm.toFixed(2)} mm. Lower bound ${b.margin_lower_mm.toFixed(2)} mm.`,
+        block,
+      );
+      const list = node("section", "", body);
+      node("h3", `Part masses · ${b.total_g} g scenario`, list);
+      for (const row of b.parts)
+        pair(list, named(row.id), row.mass_g == null ? "Unknown" : row.mass_g + " g",
+          row.mass_g == null ? "Missing" : row.source === "estimated" ? "Estimated" : "From records");
+      if (b.extras_g) pair(list, "Unmodeled items", b.extras_g + " g", "Estimated");
+      node("p", b.model, list, "quiet");
+      files(body, ["balance.json"]);
+    },
+  };
+}
+/** @returns {View} */
+function exportView() {
+  return {
+    title: info.decision.state === "approved" ? "Export files" : "Export draft",
+    render(body) {
+      node("p", "Recorded files from this run. A download does not approve the design.", body, "quiet");
+      const list = node("div", "", body, "rows");
+      list.dataset.rows = "files";
+      for (const file of [...info.downloads, "manifest.json"]) {
+        const link = node("a", file, list, "file");
+        link.href = run + "/" + file;
+        link.download = file;
+      }
+      node("p", "STEP keeps assembly coordinates. The 3D view is centred for display.", body, "quiet");
+    },
+  };
 }
 function support(block, balance) {
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
   svg.setAttribute("viewBox", "0 0 250 154");
   svg.setAttribute("role", "img");
-  svg.setAttribute(
-    "aria-label",
-    "Top view of the wheel and glide supports with estimated centre of mass",
-  );
+  svg.setAttribute("aria-label", "Top view of the supports with the estimated centre of mass and its bounds");
   const [min, max] = balance.centre_bounds_mm;
   const points = [...balance.support_mm, min, max];
   const xs = points.map((p) => p[0]),
     ys = points.map((p) => p[1]);
-  const scale = Math.min(
-    202 / (Math.max(...xs) - Math.min(...xs)),
-    106 / (Math.max(...ys) - Math.min(...ys)),
-  );
+  const scale = Math.min(202 / (Math.max(...xs) - Math.min(...xs)), 106 / (Math.max(...ys) - Math.min(...ys)));
   const x = (v) => 125 + scale * (v - (Math.max(...xs) + Math.min(...xs)) / 2);
   const y = (v) => 77 - scale * (v - (Math.max(...ys) + Math.min(...ys)) / 2);
   function shape(name, attrs) {
@@ -62,15 +591,14 @@ function support(block, balance) {
     stroke: "#397361",
     "stroke-width": 1.5,
   });
-  for (const p of balance.support_mm)
-    shape("circle", { cx: x(p[0]), cy: y(p[1]), r: 4, fill: "#397361" });
+  for (const p of balance.support_mm) shape("circle", { cx: x(p[0]), cy: y(p[1]), r: 4, fill: "#397361" });
   shape("rect", {
     x: x(min[0]),
     y: y(max[1]),
     width: (max[0] - min[0]) * scale,
     height: (max[1] - min[1]) * scale,
     fill: "none",
-    stroke: "#b97700",
+    stroke: "#8a5a00",
     "stroke-dasharray": "4 3",
   });
   shape("circle", {
@@ -83,200 +611,52 @@ function support(block, balance) {
   });
   block.append(svg);
 }
-function inspect() {
-  const part = parts.find((m) => m.id === selected);
-  const b = info.balance;
-  if (part) {
-    const block = section(part.name);
-    const line = info.costs?.lines.find((row) => row.instances.includes(part.id));
-    const body = b?.parts.find((row) => row.id === part.id);
-    pair(block, "Part ID", part.id);
-    pair(block, "Size", part.high.map((v, k) => +(v - part.low[k]).toFixed(2)).join(" × ") + " mm");
-    if (body)
-      pair(
-        block,
-        body.source === "estimated" ? "Assumed mass" : "Mass",
-        body.mass_g ? body.mass_g + " g" : "Unknown",
-      );
-    if (line?.part_number) pair(block, "Part number", line.part_number);
-    if (line?.quote) pair(block, "Unit price", usd(line.quote.unit_cents));
-    node("button", "Isolate part", block).onclick = () => {
-      for (const m of parts) m.input.checked = m === part;
-      visibility();
-      view.fit();
-      pane("model");
-    };
-    node("button", "Back to assembly", block).onclick = () => select(null);
-  }
-  if (b?.status === "estimate") {
-    const block = section("Static balance");
-    support(block, b);
-    node(
-      "p",
-      "The dot marks the estimated centre of mass. The dashed bounds show where it could shift.",
-      block,
-    );
-    pair(block, "Support margin", b.margin_mm.toFixed(2) + " mm");
-    pair(block, "Lower bound", b.margin_lower_mm.toFixed(2) + " mm");
-    if (b.margin_lower_mm <= 0)
-      node("p", "Stability unresolved. Mass uncertainty extends beyond the supports.", block, "warn");
-    const mass = section("Mass distribution");
-    pair(mass, "Estimated total", b.total_g + " g");
-    pair(mass, "Sourced mass", b.sourced_g + " g");
-    pair(mass, "Yaw inertia", b.inertia_kg_m2.toPrecision(3) + " kg·m²");
-  } else {
-    const block = section("Assembly");
-    pair(block, "Parts", parts.length);
-    pair(block, "Open checks", info.checks.filter((c) => c.status === "manual").length);
-    node(
-      "p",
-      b ? "Missing masses for " + b.missing.join(", ") : "This run has no balance study.",
-      block,
-    );
-  }
-  if (info.energy?.energy_wh) {
-    const block = section("Motion estimate");
-    pair(block, "Cycle", info.energy.duration_s + " s");
-    pair(block, "Energy", info.energy.energy_wh.map((n) => (1000 * n).toFixed(3)).join("–") + " mWh");
-    pair(block, "Peak speed", info.energy.peak_rpm.toFixed(1) + " rpm");
-    node("p", "Uses a separate assumed mass and inertia.", block);
-  }
-}
-const usd = (cents) => (cents == null ? "Unpriced" : "$" + (cents / 100).toFixed(2));
-function showTab(next) {
-  tab = next;
-  for (const button of buttons("nav button"))
-    button.setAttribute("aria-pressed", String(button.id === tab));
-  get("panel").replaceChildren();
-  get("inspector").scrollTop = 0;
-  if (!info) return;
-  if (tab === "assembly") return inspect();
-  if (tab === "checks") {
-    const ordered = [...info.checks].sort((a, b) => a.status.localeCompare(b.status));
-    for (const check of ordered) {
-      const block = section(check.id.replaceAll("_", " "));
-      node(
-        "p",
-        check.status.toUpperCase() + " · " + check.detail,
-        block,
-        check.status === "manual" ? "warn" : check.status,
-      );
-    }
-  } else {
-    const cost = info.costs;
-    const block = section("Known subtotal");
-    if (!cost) return void node("p", "This run has no saved price estimate.", block);
-    pair(block, "USD", usd(cost.known_subtotal_cents));
-    node("p", cost.basis, block);
-    const list = section("Component costs");
-    for (const row of cost.lines) pair(list, row.name, usd(row.extended_cents));
-  }
-}
-function select(id) {
-  selected = id;
-  view.highlight(id);
-  visibility();
-  showTab("assembly");
-}
-function visibility() {
-  for (const m of parts) {
-    m.row.classList.toggle("selected", selected === m.id);
-    m.row.classList.toggle("off", !m.input.checked);
-    m.eye.setAttribute("aria-label", (m.input.checked ? "Hide " : "Show ") + m.name);
-    m.eye.title = m.eye.getAttribute("aria-label");
-  }
-  view.redraw();
-}
-function pane(name) {
-  document.body.dataset.pane = name;
-  for (const btn of buttons("footer button"))
-    btn.setAttribute("aria-pressed", String(btn.dataset.pane === name));
-}
-for (const btn of buttons("footer button")) btn.onclick = () => pane(btn.dataset.pane);
-for (const btn of buttons("nav button")) btn.onclick = () => showTab(btn.id);
-get("all").onclick = () => {
-  for (const m of parts) m.input.checked = true;
-  select(null);
-  view.fit();
-};
-function listParts() {
-  get("parts").replaceChildren();
-  get("count").textContent = String(parts.length);
-  for (const m of parts) {
-    m.row = node("div", "", get("parts"), "part");
-    const button = node("button", "", m.row);
-    node("i", "", button).style.backgroundColor = m.color;
-    node("span", m.name, button);
-    button.title = m.name;
-    button.onclick = () => {
-      if (!m.input.checked) {
-        m.input.checked = true;
-        view.fit();
-      }
-      select(m.id);
-      pane("inspector");
-    };
-    m.eye = node("button", "", m.row);
-    m.eye.innerHTML =
-      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M2 12Q12 -2 22 12Q12 26 2 12Z"/><circle cx="12" cy="12" r="3"/></svg>';
-    m.eye.onclick = () => {
-      m.input.checked = !m.input.checked;
-      if (m.input.checked) view.fit();
-      visibility();
-    };
-  }
-}
+
 async function read(route) {
   const res = await fetch(route);
   if (!res.ok) throw new Error("Artifact missing or changed. Rebuild and reopen Studio.");
   return res.json();
 }
+function switchRun(id) {
+  run = id;
+  load();
+}
 async function load() {
   const n = ++request;
-  const id = /** @type {HTMLSelectElement} */ (get("runs")).value;
   const message = get("message");
   message.hidden = false;
   message.textContent = "Reading assembly…";
-  get("files").replaceChildren();
-  document.querySelector("canvas").style.visibility = "hidden";
-  for (const key of ["intent", "parts", "panel", "name", "size", "status", "count"])
-    get(key).replaceChildren();
+  canvas.style.visibility = "hidden";
+  const keep = stack.at(-1)?.title ?? "";
+  const keepOpener = opener;
+  if (inspecting) leave();
+  get("result").hidden = true;
   info = null;
   parts = [];
+  selected = null;
+  isolated = null;
   try {
-    const [summary, model] = await Promise.all([read(id + "/summary"), read(id + "/model")]);
+    const [summary, model] = await Promise.all([read(run + "/summary"), read(run + "/model")]);
     if (n !== request) return;
     info = summary;
-    selected = null;
     parts = view.load(model);
     get("name").textContent = model.name;
     document.title = model.name + " · Mango Studio";
-    get("intent").textContent = info.intent;
-    get("size").textContent = model.size.join(" × ") + " mm";
-    get("status").textContent =
-      "Review · " + info.checks.filter((c) => c.status === "manual").length + " open";
-    for (const file of [...info.downloads, "manifest.json"]) {
-      const link = node("a", file, get("files"));
-      link.href = id + "/" + file;
-      link.download = file;
-    }
-    listParts();
-    visibility();
-    showTab(tab);
-    document.querySelector("canvas").style.visibility = "visible";
+    result();
+    canvas.style.visibility = "visible";
     message.hidden = true;
+    say(`${model.name}, ${info.decision.revision}. ${info.decision.headline}`);
+    if (keep === "History") {
+      start(reviewView(), keepOpener);
+      push(historyView());
+    }
   } catch (error) {
     if (n === request) message.textContent = error.message;
   }
 }
 try {
-  const runs = await read("runs");
-  for (const run of runs) {
-    const option = node("option", "Run " + run.id, get("runs"));
-    option.value = run.id;
-    option.title = run.candidate;
-  }
-  get("runs").onchange = load;
+  runs = await read("runs");
+  run = runs[0].id;
   await load();
 } catch (error) {
   get("message").textContent = error.message;
