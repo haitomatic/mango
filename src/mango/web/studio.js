@@ -1348,7 +1348,17 @@ function canChangeDriver() {
 }
 
 function openDriver() {
-  push(driverView(info, drivers, changeDrive, comparePart));
+  push(driverView(info, drivers, changeDrive, comparePart, null, proposeDriver));
+}
+
+/** The pre-build check of one driver against the newest reviewed run. Reading it changes nothing. */
+async function proposeDriver(number) {
+  try {
+    const response = await fetch("jobs/proposal/driver/" + encodeURIComponent(number));
+    return response.ok ? await response.json() : null;
+  } catch {
+    return null;
+  }
 }
 
 function changeDrive(number, summary, field = "motor") {
@@ -1404,7 +1414,7 @@ async function watch(job) {
         if (!before || !info || run !== update.run || !canChangeMotors()) return;
         const from = get("actions").querySelector("button");
         if (canChangeDriver() && before.drive.driver !== info.drive.driver)
-          start(driverView(info, drivers, changeDrive, comparePart, before), from);
+          start(driverView(info, drivers, changeDrive, comparePart, before, proposeDriver), from);
         else if (before.drive.number !== info.drive.number)
           start(motorView(info, motors, changeDrive, before), from);
       });
@@ -1420,6 +1430,13 @@ async function watch(job) {
     } else if (update.state === "failed") {
       stream?.close();
       card("Doodle couldn’t finish");
+      // A rebuild that fails is kept as a failed run. Open it to show which check failed.
+      read("attempts").then(([failed]) => {
+        if (!failed || Number(failed.id) <= Number(run ?? 0)) return;
+        get("intro").hidden = true;
+        delete document.body.dataset.trial;  // Show the failed run with its name and number, not the intro
+        return switchRun(failed.id);
+      }).catch(() => {});
     } else if (update.state === "stopping") {
       card("Stopping Doodle…");
     } else {

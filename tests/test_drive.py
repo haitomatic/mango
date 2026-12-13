@@ -96,7 +96,9 @@ class MotorChangeTests(unittest.TestCase):
         before = self.read("plan.json")
         with self.assertRaisesRegex(ValueError, "does not fit slot driver"):
             reference_drive.placement({**catalog(board="2135")["driver"], "step_mm": [13, 18, 3]})
-        command = replace(self.command, part="driver", prompt="2135")
+        from test_interfaces import record_base
+
+        command = replace(self.command, part="driver", prompt="2135", base=record_base(self.project))
         cache = self.project.parent / "boards" / "driver-2135.step"
         cache.parent.mkdir()
         cache.write_bytes(b"incorrect revision")

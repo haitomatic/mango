@@ -78,6 +78,19 @@ class Transport:
                 if (self.workspace / "boards").is_dir():
                     session["drivers"] = reference_drive.offered()
             return session
+        match = re.fullmatch(r"jobs/proposal/driver/([0-9A-Za-z_-]{1,64})", route)
+        if match:
+            # Checks the newest reviewed run. Reading it never writes or starts work.
+            if self.design or not (self.workspace / "boards").is_dir():
+                raise KeyError
+            if not workflow.session(self.project).get("motor"):
+                raise KeyError
+            if match[1] not in {board["number"] for board in reference_drive.offered()}:
+                raise KeyError
+            candidate = Doodle().candidate(self.project)
+            if not candidate:
+                raise KeyError
+            return reference_drive.propose(self.project, candidate, match[1])
         match = re.fullmatch(f"jobs/({ID})", route)
         if not match:
             raise KeyError

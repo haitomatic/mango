@@ -312,10 +312,7 @@ def build(project):
             electrical = electronics.analyze(load(netlist), records, plan)
             dump(run / "electrical.json", electrical)
             (run / "wiring.svg").write_text(electronics.schematic(electrical["nets"]), encoding="utf-8")
-            write_csv(run / "connections.csv", [
-                ["net", "instance", "pin"],
-                *([net, *pin.split(".", 1)] for net, pins in electrical["nets"].items() for pin in pins),
-            ])
+            write_csv(run / "connections.csv", electronics.connections(electrical["nets"]))
         before = manifest(source, files(source))
         step = run / "assembly.step"
         say("Build", "Generating assembly.step")

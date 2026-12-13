@@ -101,8 +101,24 @@ export function motorView(summary, choices, change, previous = null) {
   };
 }
 
+/** @typedef {{id:string, status:string, requirement:string|null, evidence:string, detail:string}} Finding */
+/** @typedef {{base:string, status:string, first:Finding|null, findings:Finding[], changes:{net:string}[],
+ *   alternative:string|null}} Proposal */
+
+/** What a ready proposal changes, and what only the rebuild or a person can settle. */
+function consequence(/** @type {Proposal} */ result) {
+  const passed = result.findings.filter(f => f.status === "pass").length;
+  const open = result.findings.filter(f => f.status === "unavailable").map(f => f.id.replace(/_/g, " "));
+  const nets = result.changes.length;
+  return "Fits. " + passed + " checks pass before the rebuild"
+    + (nets ? " and " + nets + (nets === 1 ? " net changes." : " nets change.") : ".")
+    + (open.length ? " Not yet checked: " + open.join(", ") + "." : "");
+}
+
 // A preview changes only the picker. Publishing the choice requires the displayed candidate.
-export function driverView(summary, boards, change, compare, previous = null) {
+// propose checks a board against the newest reviewed run before anything is rebuilt.
+/** @param {(number:string) => Promise<Proposal|null>} [propose] */
+export function driverView(summary, boards, change, compare, previous = null, propose = null) {
   const current = summary.drive.driver;
   const earlier = summary.history.findIndex(row => row.id === summary.decision.run) + 1;
   return {
@@ -113,10 +129,15 @@ export function driverView(summary, boards, change, compare, previous = null) {
       panel.innerHTML = `
         <div class="motor-options"></div>
         <p role="status"></p>
+        <p class="check" aria-live="polite"></p>
         <button class="primary" hidden>Change driver</button>
+        <button class="alternative" hidden></button>
         <a class="file" target="_blank" rel="noopener noreferrer">Manufacturer specifications</a>`;
       body.append(panel);
       const apply = /** @type {HTMLButtonElement} */ (panel.querySelector(".primary"));
+      const check = panel.querySelector(".check");
+      const alternative = /** @type {HTMLButtonElement} */ (panel.querySelector(".alternative"));
+      let asked = 0;
       const options = panel.querySelector(".motor-options");
       const controls = boards.map(board => {
         const button = document.createElement("button");
@@ -136,10 +157,39 @@ export function driverView(summary, boards, change, compare, previous = null) {
           + width + " × " + depth + " mm. " + wiring;
         panel.querySelector("a").href = board.specs;
         apply.hidden = selected;
+        apply.disabled = false;
         apply.onclick = () => {
           apply.disabled = true;
           change(board.number, summary, "driver");
         };
+        check.textContent = "";
+        alternative.hidden = true;
+        const ask = ++asked;
+        if (selected || !propose) return;
+        apply.disabled = true;
+        check.textContent = "Checking the fit…";
+        propose(board.number).then(result => {
+          if (ask !== asked) return;
+          if (!result || result.base !== summary.candidate) {
+            check.textContent = result ? "A newer version is open. Reopen Motor driver to check it."
+              : "Couldn’t check this board. Reopen Studio and try again.";
+            return;
+          }
+          if (result.status === "ready") {
+            check.textContent = consequence(result);
+            apply.disabled = false;
+            return;
+          }
+          // Blocked before the rebuild: say why, and offer only a board that passes every check.
+          apply.hidden = true;
+          check.textContent = "Can’t change. " + result.first.detail;
+          const other = boards.find(item => item.number === result.alternative);
+          if (other) {
+            alternative.hidden = false;
+            alternative.textContent = "Try Pololu " + other.number;
+            alternative.onclick = () => select(other);
+          }
+        });
       }
       select(boards.find(board => board.number === current));
       const result = document.createElement("section");

@@ -8,6 +8,8 @@
     {
       "id": "driver",
       "accepts": "motor_driver",
+      "requirement": "R2",
+      "controls": ["in_in", "phase_enable"],
       "frame": "deck_top",
       "datum": [29.35, 24.16],
       "volume": [12.7, 20.32, 3.375],
