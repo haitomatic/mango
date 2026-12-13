@@ -69,6 +69,32 @@ def session(project):
 
 
 class StudioTests(unittest.TestCase):
+    def test_summary_carries_same_history_and_retains_selection(self):
+        with tempfile.TemporaryDirectory() as folder:
+            project = Path(folder)
+            first = make_run(project, "001")
+            with session(project) as get:
+                self.assertEqual(json.loads(get("latest/summary")[1])["candidate"], first)
+                second = make_run(project, "002")
+                earlier = json.loads(get("001/summary")[1])
+                self.assertEqual(earlier["candidate"], first)
+                self.assertEqual(earlier["decision"]["state"], "previous")
+                self.assertEqual(earlier["history"], json.loads(get("runs")[1]))
+                self.assertEqual(earlier["history"][0]["candidate"], second)
+                self.assertEqual(json.loads(get("latest/summary")[1])["candidate"], second)
+
+    def test_invalid_receipt_does_not_break_history(self):
+        with tempfile.TemporaryDirectory() as folder:
+            project = Path(folder)
+            make_run(project, "001")
+            (project / "releases").mkdir()
+            with zipfile.ZipFile(project / "releases/v001.zip", "w") as archive:
+                archive.writestr("approval.json", "[]")
+            with session(project) as get:
+                summary = json.loads(get("latest/summary")[1])
+                self.assertFalse(summary["history"][0]["approved"])
+                self.assertFalse(summary["decision"]["approval"]["allowed"])
+
     def test_loopback_allowlist_and_manifest(self):
         with tempfile.TemporaryDirectory() as folder:
             project = Path(folder)

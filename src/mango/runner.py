@@ -136,6 +136,22 @@ def history(project: Path) -> list[dict]:
     return rows
 
 
+def approved_archive(project: Path, number: str, candidate: str) -> Path | None:
+    """Read the local receipt. An invalid archive must never grant approval."""
+    archive = project / "releases" / f"v{number}.zip"
+    if archive.parent.is_symlink() or archive.is_symlink():
+        raise ValueError("Use a local releases folder")
+    if archive.exists():
+        with ZipFile(archive) as z:
+            receipt = json.loads(z.read("approval.json"))
+        if not isinstance(receipt, dict) or receipt.get("candidate") != candidate:
+            raise EvidenceChanged(
+                "Release belongs to a different candidate. Rebuild.", [f"releases/{archive.name}"]
+            )
+        return archive
+    return None
+
+
 def snapshot(project: Path) -> Snapshot:
     """Read the most recent run, including incomplete attempts. Never run model.py."""
     project = project.resolve()
@@ -173,17 +189,7 @@ def snapshot(project: Path) -> Snapshot:
             return result
         result.status = "stale"
         candidate = _candidate(project, latest)
-        archive = project / "releases" / f"v{latest.name}.zip"
-        if archive.parent.is_symlink() or archive.is_symlink():
-            raise ValueError("Use a local releases folder")
-        if archive.exists():
-            with ZipFile(archive) as z:
-                receipt = json.loads(z.read("approval.json"))
-            if not isinstance(receipt, dict) or receipt.get("candidate") != candidate:
-                raise EvidenceChanged(
-                    "Release belongs to a different candidate. Rebuild.", [f"releases/{archive.name}"]
-                )
-            result.archive = archive
+        result.archive = approved_archive(project, latest.name, candidate)
         result.status = "approved" if result.archive else "review"
         result.candidate = candidate
     except DesignChanged as exc:
@@ -239,6 +245,7 @@ async def run(
     emit: Callable[[str], None] = lambda _: None,
     *,
     locked: bool = False,
+    attempt: str | None = None,
 ) -> Snapshot:
     """Stream progress, then read the verified artifacts rather than trusting model output.
 
@@ -254,17 +261,20 @@ async def run(
     if locked:
         if not locks.held(project):
             raise RuntimeError("The project lock must be held for this operation.")
-        return await _helper(project, action, candidate, emit, project)
+        return await _helper(project, action, candidate, emit, project, attempt)
     with locks.hold(project):
-        return await _helper(project, action, candidate, emit, project)
+        return await _helper(project, action, candidate, emit, project, attempt)
 
 
-async def _helper(project, action, candidate, emit, owner):
+async def _helper(project, action, candidate, emit, owner, attempt=None):
     args = [sys.executable, "-u", str(SKILL / "scripts" / "mango.py"), action, str(project.resolve())]
     if action == "approve":
         args.extend(["--", candidate])
     # The pipe carries UTF-8 whatever the console uses. Windows would otherwise use its code page.
     env = {**os.environ, "PYTHONIOENCODING": "utf-8"}
+    env.pop("MANGO_BUILD_ATTEMPT", None)
+    if action == "build" and attempt:
+        env["MANGO_BUILD_ATTEMPT"] = attempt
     if owner is not None:
         # The helper locks on its own when an agent runs it. Here this process already holds it.
         env[locks.INHERITED] = str(owner.resolve())
@@ -276,6 +286,7 @@ async def _helper(project, action, candidate, emit, owner):
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.STDOUT,
             start_new_session=os.name == "posix",
+            pass_fds=locks.helper_fds(owner) if owner is not None else (),
         )
     except OSError as exc:
         raise RuntimeError(f"Could not launch CAD helper: {exc}") from exc

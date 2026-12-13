@@ -1,6 +1,6 @@
 # Mango development plan and engineering handoff
 
-**Handoff · 13 December 2026.** The checkout declares 0.3.0 and supports plan format 3. Distinguish it from older installed distributions. M1 through M3.1 are implemented. M3.2 is underway. The read-only browser workspace and its simplified W1.1 review are implemented. Browser design jobs (W2) come next. Cross-platform desktop follows later.
+**Handoff · 13 December 2026.** The checkout declares 0.3.0 and supports plan format 3. Distinguish it from older installed distributions. M1 through M3.1 are implemented. M3.2 is underway. The read-only browser workspace and its simplified W1.1 review are implemented. W2.1 runs a managed Doodle build locally and reconciles interrupted jobs. Prompt and revision adapters are next. Cross-platform desktop follows later.
 
 ## 1. Start here
 
@@ -255,6 +255,19 @@ Restore the saved plan and rebuild. Confirm that the failed run remains readable
 
 **Exit test.** Rebuild both fixtures from a clean wheel without network access. Verify the original mismatch, then independently reproduce one current calculation, one dimensional check and one trajectory on the variant. Break a pin assignment and require a diagnostic that links the exact component, net and requirement. Replacing a part must leave the earlier candidate intact.
 
+### Development order after W1.1
+
+| Order | User outcome | Evidence required to move on |
+| --- | --- | --- |
+| Now · Studio review | Return to a project and see new work in History without losing the selected run. | Review and History agree on the candidate. A bad receipt cannot confer approval. Keep these as regression tests. |
+| Next · [W2 browser jobs](milestones/W2.md) | Describe a robot, stop or resume work and review a revision in one browser session. | A local Doodle run survives a disconnect without duplicating work. The terminal and browser agree on the resulting candidate and findings. |
+| In parallel · M3.2 | Trace a motor or board from the assembly to a specific purchasable part, its ratings and source. | Doodle fixtures expose missing ratings and incompatible interfaces. Carry stable part IDs into W3 and M4. |
+| W3 then W4 | Find the cause of a failed check, revise the affected part and approve the reviewed version. | A failing trace selects the right part. A stale tab cannot approve a newer candidate. Compare the exported archive with the terminal result. |
+| M4 then M5 | Exercise firmware in simulation and reproduce a digital release. | Replay a known failure and its fix from a clean checkout. Report simulated and unverified claims separately. |
+| M6 | Open the same project in a desktop app using local sign-in. | Reuse the job contract and artifact checks across supported platforms. Keep credentials outside project files and browser data. |
+
+Keep manufacturing and physical testing outside this sequence. A digital release records the evidence available in software. Revisit hardware scope separately after M5.
+
 ### M3.3 · Browser workspace, W1 and W1.1 implemented
 
 **Owner:** product and application engineering. See the [Studio handoff](milestones/M3.3.md) for commands, local API and acceptance checks. The first interactive release depends on stable project, job and evidence interfaces. Use a thin local Python service and a typed browser client. Keep the terminal and browser on the same build and review functions.
@@ -369,5 +382,5 @@ First task for the next contributor
 
 - Engineering core — preserve all three Doodle fixtures and the original missing supply case. Compare the static mass scenario to motion assumptions. Add explicit selection of inertia inputs and load sensitivity before changing energy defaults.
 - Product lead — the automated W1 baseline is recorded. Run the participant sessions on W1 and W1.1 with the same saved evidence. Record the top three sources of hesitation and the evidence people missed.
-- Browser and terminal leads — the shared result summary and W1.1 are implemented in the terminal, Studio, `review.md` and the portable viewer. Keep read-only Studio available. Prepare the W2 job contract separately from visible editing controls.
+- Browser and terminal leads — the shared result summary and W1.1 are implemented in the terminal, Studio, `review.md` and the portable viewer. Keep read-only Studio available. Continue [W2.1](milestones/W2.md#w21--workflow-integration-and-recovery) with trusted prompt and revision workflows. Preserve the single writer lock and prove that restart never repeats a saved provider response.
 - Verification lead — prepare the missing-rating, incompatible-pin and stale-revision cases before enabling edits. Choose the first firmware target only after reviewing its interface data.

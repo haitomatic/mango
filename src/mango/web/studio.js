@@ -13,7 +13,8 @@ import { viewport } from "./viewport.js";
 /** @typedef {{state:string,revision:string,headline:string,finding:Finding|null,facts:Row[],
  * actions:{id:string,label:string}[],approval:{allowed:boolean,reason:string},counts:Record<string,number>,
  * findings:Finding[],checks:Row[],candidate:string,run:string}} Decision */
-/** @typedef {{candidate:string,intent:string,downloads:string[],requirements:{id:string,text:string}[],
+/** @typedef {{id:string,candidate:string,approved:boolean,current:boolean}} Run */
+/** @typedef {{candidate:string,history:Run[],intent:string,downloads:string[],requirements:{id:string,text:string}[],
  * decision:Decision,balance?:Balance,costs?:{lines:Cost[],known_subtotal_cents:number|null,basis:string,unpriced:string[]},
  * energy?:{duration_s:number,peak_rpm:number,energy_wh:number[]|null,repeat_runtime_h:number[]|null,auxiliary_a:number|null}}} Summary */
 /** @typedef {{title:string, render:(body:HTMLElement)=>void, scroll?:number, restore?:number}} View */
@@ -23,7 +24,7 @@ const canvas = document.querySelector("canvas");
 const view = viewport(canvas, { select: choose, escape });
 /** @type {Summary|null} */
 let info = null;
-/** @type {{id:string,candidate:string,approved:boolean,current:boolean}[]} */
+/** @type {Run[]} */
 let runs = [];
 let parts = [],
   selected = null,
@@ -418,6 +419,7 @@ function reviewView() {
       const list = node("div", "", more, "rows");
       list.dataset.rows = "tasks";
       const counts = d.counts;
+      /** @type {Array<[string,string,()=>View]>} */
       const tasks = [
         ["Checks", `${counts.fail} failed · ${counts.manual} open · ${counts.pass} passed`, checksView],
         ["Costs", info.costs ? costLine() : "No saved estimate", costsView],
@@ -522,7 +524,7 @@ function historyView() {
         node("small", notes.filter(Boolean).join(" · "), item);
         if (row.id === run) item.setAttribute("aria-current", "true");
       }
-      node("p", "Studio pins the runs when it starts. Restart it to see a newer build.", body, "quiet");
+      node("p", "Return to this tab to check for new runs.", body, "quiet");
     },
   };
 }
@@ -630,20 +632,21 @@ async function load() {
   const keep = stack.at(-1)?.title ?? "";
   const keepOpener = opener;
   if (inspecting) leave();
+  else if (stack.length) close();
   get("result").hidden = true;
   info = null;
   parts = [];
   selected = null;
   isolated = null;
   try {
-    const [summary, model, list] = await Promise.all([
-      read(run + "/summary"),
-      read(run + "/model"),
-      read("runs"),
-    ]);
+    const summary = await read((run || "latest") + "/summary");
     if (n !== request) return;
+    const id = run || summary.history[0].id;
+    const model = await read(id + "/model");
+    if (n !== request) return;
+    run = id;
     info = summary;
-    runs = list;
+    runs = summary.history;
     parts = view.load(model);
     get("name").textContent = model.name;
     document.title = model.name + " · Mango Studio";
@@ -662,33 +665,48 @@ async function load() {
 // Returning to the tab rechecks the open run: the design may have been edited or rebuilt meanwhile.
 async function refresh() {
   if (!info) return;
-  const n = request;
+  const n = ++request;
   try {
-    const [summary, list] = await Promise.all([read(run + "/summary"), read("runs")]);
+    const summary = await read(run + "/summary");
     if (n !== request || !info) return;
-    runs = list;
-    if (JSON.stringify(summary.decision) === JSON.stringify(info.decision)) return;
-    info.decision = summary.decision;
-    // The action buttons are rebuilt. Keep focus on the same action if it is still offered.
-    const focused = /** @type {HTMLElement} */ (document.activeElement)?.dataset?.action;
+    get("message").hidden = true;
+    const changed = JSON.stringify(summary) !== JSON.stringify(info);
+    info = summary;
+    runs = summary.history;
+    const historyOpen = stack.at(-1)?.title === "History";
+    if (!changed) return;
+
+    // Panel renderers capture evidence. Recreate them before presenting changed results.
+    const focused = document.activeElement?.getAttribute("data-action");
     result();
-    if (focused) /** @type {HTMLElement|null} */ (get("actions").querySelector(`[data-action="${focused}"]`))?.focus();
-    if (inspecting) get("result").hidden = true;
-    if (inspecting || stack.length) context();
+    if (inspecting) {
+      get("result").hidden = true;
+      context();
+      if (stack.length) start(selected ? partView(selected) : partsView(), canvas);
+    } else if (stack.length) {
+      start(reviewView(), get("actions").querySelector("[data-action=review]"));
+      if (historyOpen) push(historyView());
+    } else if (focused) {
+      const actions = get("actions");
+      const target = actions.querySelector(`[data-action="${focused}"]`) || actions.querySelector("button");
+      /** @type {HTMLElement|null} */ (target)?.focus();
+    }
     say(`${info.decision.revision}. ${info.decision.headline}`);
   } catch (error) {
     if (n !== request) return;
+    if (inspecting) leave();
+    else if (stack.length) close();
+    info = null;
+    canvas.style.visibility = "hidden";
+    get("result").hidden = true;
     get("message").hidden = false;
     get("message").textContent = error.message;
   }
 }
 document.addEventListener("visibilitychange", () => {
-  if (document.visibilityState === "visible") refresh();
+  if (document.visibilityState === "visible") {
+    if (info) refresh();
+    else if (!get("message").hidden) load();
+  }
 });
-try {
-  runs = await read("runs");
-  run = runs[0].id;
-  await load();
-} catch (error) {
-  get("message").textContent = error.message;
-}
+load();

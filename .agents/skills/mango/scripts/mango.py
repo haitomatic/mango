@@ -375,6 +375,9 @@ def build(project):
             "status": "failed" if failed else "review",
             "checks": checks,
         }
+        attempt = os.environ.get("MANGO_BUILD_ATTEMPT")
+        if attempt and len(attempt) == 32 and all(c in "0123456789abcdef" for c in attempt):
+            report["attempt"] = attempt
         if simulation:
             names = ("source/plan.json", "assembly.step")
             simulation.write(run, {name: digest((run / name).read_bytes()) for name in names})

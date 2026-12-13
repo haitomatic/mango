@@ -6,7 +6,7 @@ from pathlib import Path
 
 # Set for a helper started by a process that already holds the project's lock.
 INHERITED = "MANGO_LOCK_HELD"
-_held = set()
+_held = {}
 
 
 class Busy(RuntimeError):
@@ -28,6 +28,12 @@ def _acquire(stream):
 def held(project):
     """Whether this process holds the project's lock."""
     return str(Path(project).resolve()) in _held
+
+
+def helper_fds(project):
+    """Keep the POSIX flock alive if the parent dies while its helper is writing."""
+    stream = _held.get(str(Path(project).resolve()))
+    return (stream.fileno(),) if stream is not None and os.name == "posix" else ()
 
 
 @contextlib.contextmanager
@@ -60,11 +66,11 @@ def hold(project):
         stream.truncate()
         stream.write(f"pid {os.getpid()}")
         stream.flush()
-        _held.add(key)
+        _held[key] = stream
         try:
             yield
         finally:
-            _held.discard(key)
+            del _held[key]
             if os.name == "nt":
                 import msvcrt
 
