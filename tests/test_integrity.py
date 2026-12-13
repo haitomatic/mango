@@ -263,7 +263,9 @@ class FakeBuilds:
     def __init__(self):
         self.seen = []
 
-    async def __call__(self, project, action="build", candidate=None, emit=None, *, locked=False):
+    async def __call__(
+        self, project, action="build", candidate=None, emit=None, *, locked=False, attempt=None, recipe_only=False
+    ):
         if action == "status":
             result = runner.snapshot(project)
             if not result.candidate:
@@ -415,11 +417,11 @@ class InterruptionTests(unittest.IsolatedAsyncioTestCase):
         failing = AsyncMock(side_effect=[reply(width=90), Interrupt()])
         real = self.builds
 
-        async def fail_once(project, action="build", candidate=None, emit=None, *, locked=False):
+        async def fail_once(project, action="build", candidate=None, emit=None, *, locked=False, **options):
             if action == "build" and not real.seen:
                 real.seen.append(None)
                 raise RuntimeError("w: base along X measured 90 mm (max 80 mm)")
-            return await real(project, action, candidate, emit, locked=locked)
+            return await real(project, action, candidate, emit, locked=locked, **options)
 
         with patch.object(workflow.runner, "run", fail_once), self.assertRaises(Interrupt):
             await self.resume(project, failing)
