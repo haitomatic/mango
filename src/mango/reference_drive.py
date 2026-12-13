@@ -3,7 +3,7 @@
 import json
 from runpy import run_path
 
-from . import DOODLE
+from . import DOODLE, skill_module
 from .drive import catalog, vendor_bytes
 
 
@@ -27,18 +27,23 @@ def layout(plan, parts, commands):
     for side in ("left", "right"):
         items[f"{side}_motor"].update(name=f"{side.title()} {motor['name']}", process="Vendor STEP")
         plan["checks"].append(
-            dict(
-                id=f"{side}_marker_gap",
-                requirement="R3",
-                kind="gap",
-                a=f"{side}_motor",
-                b="marker",
-                min=5,
-            )
+            {
+                "id": f"{side}_marker_gap",
+                "requirement": "R3",
+                "kind": "gap",
+                "a": f"{side}_motor",
+                "b": "marker",
+                "min": 5,
+            }
         )
     items["controller"].update(name="Raspberry Pi Pico SC0915", process="Estimated clearance")
     plan["parts"].append(
-        dict(id="driver", name=parts["driver"]["name"], material="Populated PCB", process="Vendor STEP")
+        {
+            "id": "driver",
+            "name": parts["driver"]["name"],
+            "material": "Populated PCB",
+            "process": "Vendor STEP",
+        }
     )
     plan["interfaces"][-1] = (
         "Pico commands two independent driver channels and reads both encoders. Supply rails unresolved."
@@ -56,7 +61,7 @@ def layout(plan, parts, commands):
 
 
 def value(number, unit, source):
-    return dict(value=number, unit=unit, source=source)
+    return {"value": number, "unit": unit, "source": source}
 
 
 def components(data, parts, scale):
@@ -65,20 +70,20 @@ def components(data, parts, scale):
         part = parts[role]
         data["sources"].extend(
             [
-                dict(
-                    id=role,
-                    kind="datasheet",
-                    date=parts["source_date"],
-                    url=part["specs"],
-                    rights="Manufacturer specifications, linked only",
-                ),
-                dict(
-                    id=role + "_cad",
-                    kind="measurement",
-                    date=parts["source_date"],
-                    method=f"STEP bounds from {part['cad']} SHA256 {part['step_sha256']}",
-                    rights="Local study only. Review vendor terms before sharing.",
-                ),
+                {
+                    "id": role,
+                    "kind": "datasheet",
+                    "date": parts["source_date"],
+                    "url": part["specs"],
+                    "rights": "Manufacturer specifications, linked only",
+                },
+                {
+                    "id": role + "_cad",
+                    "kind": "measurement",
+                    "date": parts["source_date"],
+                    "method": f"STEP bounds from {part['cad']} SHA256 {part['step_sha256']}",
+                    "rights": "Local study only. Review vendor terms before sharing.",
+                },
             ]
         )
     records = {record["id"]: record for record in data["components"]}
@@ -102,34 +107,46 @@ def components(data, parts, scale):
     records["glide"]["properties"]["size"] = value([12, 12, 25.2], "mm", "envelope")
     records["glide"]["mounting"] = "Under the deck at y = -31 mm"
     records["mounting_pad"].update(quantity=3, notes="Pack, Pico and driver. Pad thickness unresolved.")
+    electrical = skill_module("electronics")
+    data["sources"].append(
+        {
+            "id": "pico",
+            "kind": "datasheet",
+            "url": electrical.SOURCES["controller"],
+            "date": parts["source_date"],
+            "rights": "Manufacturer specifications, linked only",
+        }
+    )
     pico = records["controller"]
+    pico["properties"]["logic_voltage"] = value(3.3, "V", "pico")
     pico.update(
         name="Raspberry Pi Pico",
         part_number="SC0915",
-        pins=[],
-        notes="51 x 21 mm PCB plus estimated USB and height allowance. GPIO assignments open. "
+        pins=electrical.pins("controller"),
+        notes="51 x 21 mm PCB plus estimated USB and height allowance. Proposed GPIO assignments in extras/netlist.json. "
         "https://datasheets.raspberrypi.com/pico/pico-datasheet.pdf",
     )
     pico["properties"]["size"] = value([55, 22, 8], "mm", "envelope")
     low, high = driver["supply_v"]
     data["components"].append(
-        dict(
-            id="motor_driver",
-            name=driver["name"],
-            kind="purchased",
-            parts=["driver"],
-            part_number="2130",
-            revision=None,
-            status="proposed",
-            properties=dict(
-                size=value(driver["step_mm"], "mm", "driver_cad"),
-                mass=value(driver["mass_g"], "g", "driver"),
-                voltage=dict(min=low, max=high, unit="V", source="driver"),
-                continuous_current=value(driver["continuous_a_per_channel"], "A", "driver"),
-                peak_current=value(driver["peak_a_per_channel"], "A", "driver"),
-            ),
-            notes="Ratings per channel, subject to thermal limits. One channel per motor.",
-        )
+        {
+            "id": "motor_driver",
+            "name": driver["name"],
+            "kind": "purchased",
+            "parts": ["driver"],
+            "part_number": "2130",
+            "pins": electrical.pins("driver"),
+            "revision": None,
+            "status": "proposed",
+            "properties": {
+                "size": value(driver["step_mm"], "mm", "driver_cad"),
+                "mass": value(driver["mass_g"], "g", "driver"),
+                "voltage": {"min": low, "max": high, "unit": "V", "source": "driver"},
+                "continuous_current": value(driver["continuous_a_per_channel"], "A", "driver"),
+                "peak_current": value(driver["peak_a_per_channel"], "A", "driver"),
+            },
+            "notes": "Ratings per channel, subject to thermal limits. One channel per motor.",
+        }
     )
 
 
@@ -142,6 +159,9 @@ def configure(project, models):
     components(records, parts, scale)
     for name, data in (("plan", plan), ("components", records)):
         (project / f"{name}.json").write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    (extras / "netlist.json").write_text(
+        json.dumps(skill_module("electronics").template(), indent=2) + "\n", encoding="utf-8"
+    )
     for role, data in models.items():
         (extras / f"{role}.step").write_bytes(data)
     (project / "guide.md").write_text(GUIDE, encoding="utf-8")
@@ -157,7 +177,8 @@ Run `python extras/square.py` to check command counts. Inspect trajectory.svg fo
 Replay assumes ideal rolling, instantaneous speed changes and no missed counts.
 
 The proposed Pico controls a DRV8833 with one channel per motor. Both quadrature encoders feed
-back to the Pico. Pin mapping, logic compatibility, supply regulation, loads and costs are open.
+back to the Pico. Review the proposed GP2–GP9 assignments in connections.csv and the load estimates in
+electrical.json. VSYS has no source. Supply regulation, loaded behavior and costs are open.
 This is a software study only. The project and its snapshots contain vendor CAD. Check rights
 before sharing any files or approval archives.
 """

@@ -131,6 +131,12 @@ Add `motion` to the plan when the robot moves. This two-wheel example assumes pa
 - A purchased record is `proposed` until a person checks the part. Only that person sets `status` to `verified`, with `verified.by`, `verified.date` and a `part_number`. Give the `revision` when the maker has one. `pins` list each connection's `id` and `function`, and `mounting` says how the part is held.
 - Each build compares the records with the plan and the exported solids. Each linked part's solid must be at least as large as the record's envelope, comparing sides in size order. A drive wheel's `diameter` must match `motion.drive.wheel_diameter`, and a motor's `counts_per_rev` its actuators'. A contradiction fails the build. Row `component_<id>` passes only for a settled record: verified if purchased, with every value from a datasheet or a measurement. Otherwise it stays open and lists what is estimated or unknown. Row `components` lists plan parts without a record. Plan checks cannot reuse these IDs.
 
+## Optional Doodle Drive electrical profile
+
+The reference demo with local vendor CAD includes `extras/netlist.json`. Preserve the file during edits. Format 1 uses profile `doodle-drive-v1` and a `nets` object keyed by the 16 logical nets in `scripts/electronics.py`. Endpoints use CAD instance ID, a dot and component pin ID. List the source first and sinks after it. The common return is unordered. GP2 through GP9 are assignable once each. A single VSYS endpoint records a missing source. Treat the profile as specific to this controller, driver and motor pair.
+
+Builds include `wiring.svg`, `connections.csv` and `electrical.json` in the reviewed artifacts. Inspect R2 failures before accepting any pin changes. Leave missing supply evidence and loaded behavior open. Preserve unknown quantities as null.
+
 ## Geometry
 
 ```python

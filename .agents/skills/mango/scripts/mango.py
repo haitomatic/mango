@@ -116,6 +116,7 @@ def review(run, plan, report, simulation=None, records=None):
 
         write_csv(run / "quantities.csv", quantity_rows(records))
 
+    has_electrical = (run / "electrical.json").exists()
     lines = [
         f"# {plan['name']} · Run {run.name}",
         "",
@@ -127,6 +128,11 @@ def review(run, plan, report, simulation=None, records=None):
             + ("[Trajectory](trajectory.svg) · " if simulation else "")
             + "[STEP](assembly.step) · [Parts](BOM.csv) · "
             + ("[Quantities](quantities.csv) · " if records else "")
+            + (
+                "[Wiring](wiring.svg) · [Connections](connections.csv) · "
+                "[Electrical analysis](electrical.json) · "
+                if has_electrical else ""
+            )
             + "[Build guide](source/guide.md) · [Original prompt](source/intent.txt)"
         ),
         "",
@@ -134,6 +140,7 @@ def review(run, plan, report, simulation=None, records=None):
             "Automatic checks cover the modeled pose"
             + (", an ideal replay of the motion commands" if simulation else "")
             + (", the component records" if records else "")
+            + (", and the proposed electrical connections" if has_electrical else "")
             + ". Manual checks remain open, even after design approval."
         ),
         "",
@@ -232,6 +239,18 @@ def build(project):
                 "Components",
                 f"{len(kinds)} records  ·  {verified} of {kinds.count('purchased')} purchased verified",
             )
+        netlist = source / "extras" / "netlist.json"
+        electrical = None
+        if netlist.exists():
+            import electronics
+
+            electrical = electronics.analyze(load(netlist), records, plan)
+            dump(run / "electrical.json", electrical)
+            (run / "wiring.svg").write_text(electronics.schematic(electrical["nets"]), encoding="utf-8")
+            write_csv(run / "connections.csv", [
+                ["net", "instance", "pin"],
+                *([net, *pin.split(".", 1)] for net, pins in electrical["nets"].items() for pin in pins),
+            ])
         before = manifest(source, files(source))
         step = run / "assembly.step"
         say("Build", "Generating assembly.step")
@@ -256,6 +275,11 @@ def build(project):
             # Before the plan's own checks, which verify lists last
             at = len(checks) - len(plan["checks"])
             checks[at:at] = rows
+        if electrical:
+            rows = electrical["checks"]
+            taken = {row["id"] for row in checks} & {row["id"] for row in rows}
+            require(not taken, f"Rename check {', '.join(sorted(taken))}. Electrical rows use that ID")
+            checks.extend(rows)
         for row in sorted(checks, key=lambda row: row["status"] == "manual"):
             say(row["status"], f"{row['id']}  ·  {row['detail']}")
         counts = Counter(row["status"] for row in checks)
