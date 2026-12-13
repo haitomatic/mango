@@ -45,6 +45,7 @@ WHEEL_REQUIRED = (
     "mango/geometry.md",
     "mango/geometry.py",
     "mango/providers.py",
+    "mango/reference_drive.py",
     "mango/runner.py",
     "mango/studio.tcss",
     "mango/ui.py",

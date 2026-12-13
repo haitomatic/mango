@@ -14,10 +14,8 @@ def catalog():
     return json.loads(Path(__file__).with_name("drive.json").read_text(encoding="utf-8"))
 
 
-def vendor_size(path, part):
+def vendor_bytes(path, part):
     """Open only the identified vendor model. Never extract archive paths."""
-    import build123d as cad
-
     if "member" in part:
         with ZipFile(path) as archive:
             data = archive.read(part["member"])
@@ -25,6 +23,13 @@ def vendor_size(path, part):
         data = path.read_bytes()
     if hashlib.sha256(data).hexdigest() != part["step_sha256"]:
         raise ValueError(f"Unexpected STEP for {part['name']}. Review the vendor revision.")
+    return data
+
+
+def vendor_size(path, part):
+    import build123d as cad
+
+    data = vendor_bytes(path, part)
     with TemporaryDirectory() as directory:
         step = Path(directory) / "part.step"
         step.write_bytes(data)

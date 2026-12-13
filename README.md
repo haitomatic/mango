@@ -66,6 +66,8 @@ echo "Design a line-following rover under 100 mm wide" | mango --provider claude
 
 Run `mango drive doodle` after the demo. It compares the exported design with a Pololu 5133 pair and a 2130 driver. **Expect a mismatch** on the original design. The motor exceeds the reserved space and has a different encoder scale. See the [reference study](docs/milestones/M3.2.md) for vendor sources, local STEP reimport and report interpretation. No hardware is needed.
 
+With the two local vendor files described in the study, run `mango --plain demo --cad-dir PATH` to build **Doodle Drive** in a separate project. Run `mango drive doodle-drive` to compare the result. Its 104 mm track and revised commands preserve the same 50 mm square target. The new project contains vendor CAD, including in its snapshots and archives. Keep those local pending rights review.
+
 Builds with component records now produce `quantities.csv` for grouped parts, consumables and tools alongside the per-instance `BOM.csv`. Both belong to the candidate. Proposed components stay visibly unverified.
 
 ## What Mango checks
@@ -101,4 +103,4 @@ uv run --no-project --python 3.12 tools/smoke.py
 
 Tests use disposable workspaces, mock provider responses and real CAD exports. The suite includes terminal controls, cancellation, repair limits, approval integrity and the contents of the built distributions.
 
-`tools/smoke.py` builds the sdist and wheel and rejects missing resources or private files. It installs the wheel outside the checkout with no provider CLI on PATH, then runs the Doodle demo, a deliberate failure, a rebuild and an approval. Every log and a `smoke-report.json` stay in its work folder. CI runs the suite and the smoke test side by side on macOS and Linux. The [development plan](docs/PLAN.md) describes the milestones. Next come electronics analysis, a browser workspace with interactive 3D review, and firmware tested in simulation. A cross-platform desktop client follows. Physical development is deferred.
+`tools/smoke.py` builds the sdist and wheel and rejects missing resources or private files. It installs the wheel outside the checkout with no provider CLI on PATH, then runs the Doodle demo, a deliberate failure, a rebuild and an approval. Every log and a `smoke-report.json` stay in its work folder. Run checks locally while hosted CI is paused to conserve Actions minutes. The [development plan](docs/PLAN.md) describes the milestones. Next come electronics analysis, a browser workspace with interactive 3D review, and firmware tested in simulation. A cross-platform desktop client follows. Physical development is deferred.
