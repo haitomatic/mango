@@ -157,6 +157,11 @@ class Replay:
             t = start + command["duration"]
         self.end = t
 
+    def describe(self):
+        count = len(self.spec["commands"])
+        plural = "" if count == 1 else "s"
+        return f"{count} command{plural} over {self.end:g} s, sampled every {self.timestep:g} s"
+
     def _add(self, start, end, rates, angles, pose, note):
         speed = turn = 0.0
         drive = self.spec["drive"]
@@ -570,11 +575,9 @@ class Simulation:
     def summary(self):
         """Markdown lines for review.md."""
         start, end = self.pose(0.0), self.pose(self.replay.end)
-        spec = self.replay.spec
         return [
-            f"{NAME} {VERSION}: {len(spec['commands'])} commands over {self.replay.end:g} s, sampled "
-            f"every {self.replay.timestep:g} s. Checks refine between samples until any remaining motion "
-            f"is under {REFINE:g} mm, so the timestep cannot hide a failure.",
+            f"{NAME} {VERSION}: {self.replay.describe()}. Checks refine between samples until any "
+            f"remaining motion is under {REFINE:g} mm, so the timestep cannot hide a failure.",
             "",
             f"- Start: drive centre {coords((start['x_mm'], start['y_mm']))} mm, heading "
             f"{start['heading_deg']:.1f}°",

@@ -1,7 +1,7 @@
 # Mango development plan and engineering handoff
 
 **Baseline** — 0.1.0, reviewed 12 December 2026. Now 0.3.0: 0.2.0 versioned the project formats and compiler (M1.2), and 0.3.0 adds plan format 2 with motion data (M2.1). M2.2 moves plans to format 3 and should be released as 0.4.0.  
-**Milestones** — M1.1 (reproducible baseline) and M1.2 (project integrity) passed their exit tests locally and in CI on Linux and macOS, and are merged ([pull request #1](https://github.com/keivalya/mango/pull/1)). M2.1 (motion contract) is merged and released in 0.3.0. M2.2 (run and review) passes locally on a branch. See the [M1.1](milestones/M1.1.md), [M1.2](milestones/M1.2.md), [M2.1](milestones/M2.1.md) and [M2.2](milestones/M2.2.md) records.  
+**Milestones** — M1.1 (reproducible baseline) and M1.2 (project integrity) passed their exit tests locally and in CI on Linux and macOS, and are merged ([pull request #1](https://github.com/keivalya/mango/pull/1)). M2.1 (motion contract) is merged and released in 0.3.0. M2.2 (run and review) is merged ([pull request #7](https://github.com/keivalya/mango/pull/7)) and passes in CI on Linux and macOS. See the [M1.1](milestones/M1.1.md), [M1.2](milestones/M1.2.md), [M2.1](milestones/M2.1.md) and [M2.2](milestones/M2.2.md) records.  
 **First new capability** — M2.1 and M2.2: a motion specification checked against the exported assembly, and a replay of its commands that blocks a design that misses its path or hits an obstacle
 
 Mango should let a hobbyist describe a robot, see what it will do, discover problems before buying parts and build a working prototype with understandable instructions. Use one robot to prove that sequence end to end before expanding the range of machines. Start with **Doodle**, the two-wheel marker robot already in the repository.
@@ -160,7 +160,7 @@ Persist the original acceptance criteria, remaining repair count and current sta
 - Repeat with half the timestep. Document the convergence tolerance and any risk of missed collisions between samples. Mark unsupported dynamics, surface friction and motor loads as unknown. A motion requirement with no supported simulation must remain visible for review.
 - Add a second fixture with a hinged flag and an obstacle clear at both endpoints but intersecting mid-sweep. Use it to decide whether a general physics engine is warranted. Retain the lightweight path for the offline demo.
 
-**Status.** Implemented on branch `m2.2-simulation` and passing locally. Every build replays the commands in an exact kinematic model and checks the path, corners, joint limits and obstacle clearance on the exact solids. It refines between samples, so the timestep cannot hide a failure. A failure blocks the candidate. Plan format 3 adds obstacles. The hinged flag is caught mid-swing at any timestep, and the record recommends no physics engine yet. Details and decisions are in [the M2.2 record](milestones/M2.2.md).
+**Status.** Merged through [pull request #7](https://github.com/keivalya/mango/pull/7), passing in CI on Linux and macOS. Every build replays the commands in an exact kinematic model and checks the path, corners, joint limits and obstacle clearance on the exact solids. It refines between samples, so the timestep cannot hide a failure. A failure blocks the candidate, and the repair loop receives its time and margin and can correct the design. Plan format 3 adds obstacles. The hinged flag is caught mid-swing at any timestep, and the record recommends no physics engine yet. Details and decisions are in [the M2.2 record](milestones/M2.2.md).
 
 ### Phase 3 · Choose real components and validate interfaces
 
@@ -280,4 +280,4 @@ First task for the next contributor
 | What physical tolerances and stop conditions are acceptable? | Before M5 trials | User intent, available measurement equipment and engineering review |
 | What distribution and support model should the beta use? | M6.2 | Licensing review, packaging evidence, usability results and maintainer capacity |
 
-**Next contributor's first change.** Review and merge M2.2 and release it as 0.4.0. Then start M3.1.
+**Next contributor's first change.** Release M2.2 as 0.4.0. Then start M3.1.
