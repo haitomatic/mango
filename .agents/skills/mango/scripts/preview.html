@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="data:,">
+<title>Mango assembly</title>
+<style>
+* { box-sizing:border-box }
+body { --line:#dddcd4; margin:0; color:#222925; background:#fffefa; font:15px/1.4 system-ui,sans-serif;
+  height:100dvh; display:grid; grid-template: auto minmax(0,1fr) / minmax(0,1fr) clamp(270px,24vw,340px) }
+header,section,button,label,nav { display:flex; align-items:center }
+header { grid-column:1/-1; padding:18px 24px; gap:20px; border-bottom:1px solid var(--line) }
+strong { display:flex; align-items:center; gap:9px; font-size:21px; letter-spacing:-.05em }
+strong::before { content:""; background:#ffab24; width:20px; height:25px; border-radius:65% 35% 55% 45%; transform:rotate(18deg) }
+h1,h2 { margin:0; font-size:16px; font-weight:600; letter-spacing:-.02em }
+h1 { border-left:1px solid var(--line); padding-left:20px; text-overflow:ellipsis; white-space:nowrap; overflow:hidden }
+output { margin-left:auto; font:13px ui-monospace,monospace; white-space:nowrap }
+main { position:relative; background:radial-gradient(#dedfd6 .8px,transparent 1px) center/18px 18px #f4f4ee }
+canvas { display:block; width:100%; height:100%; position:absolute; cursor:grab; touch-action:none }
+canvas:active { cursor:grabbing }
+small { position:absolute; top:18px; left:22px; color:#535852; pointer-events:none }
+nav { position:absolute; bottom:18px; left:50%; transform:translateX(-50%); background:#fffefa; border:1px solid var(--line);
+  box-shadow:0 3px 8px #39362c10; border-radius:12px; padding:3px }
+button { cursor:pointer; justify-content:center; background:transparent; border:0; color:inherit; white-space:nowrap;
+  padding:0 12px; border-radius:8px; font:600 13px system-ui; min-width:44px; min-height:44px }
+button:hover,label:hover { background:#f1f0e8 }
+button:active { transform:scale(.96) }
+nav button:nth-child(-n+2) { font-size:21px; font-weight:400 }
+aside { min-height:0; overflow:auto; border-left:1px solid var(--line) }
+section { position:sticky; top:0; background:#fffefa; justify-content:space-between; padding:10px 12px 10px 22px; border-bottom:1px solid var(--line) }
+label { gap:10px; min-height:46px; padding:10px 22px; cursor:pointer; font-size:14px; overflow-wrap:anywhere }
+i { width:12px; height:12px; border-radius:4px; border:1px solid #0002; flex:none }
+input { margin:0 0 0 auto; accent-color:#26342e; width:17px; height:17px; flex:none }
+:focus-visible { outline:3px solid #b96800; outline-offset:-3px }
+@media (max-width:740px) {
+  body { grid-template:auto minmax(0,1.8fr) minmax(0,1fr) / minmax(0,1fr) }
+  header { flex-wrap:wrap; gap:6px 12px; padding:12px 18px }
+  h1 { padding-left:12px; flex:1 }
+  output { width:100% }
+  small { display:none }
+  aside { border:0; border-top:1px solid var(--line) }
+  nav { bottom:10px }
+}
+</style>
+<header><strong>Mango</strong><h1></h1><output aria-label="Assembly size, X by Y by Z"></output></header>
+<main>
+  <canvas tabindex="0" aria-label="Assembly. Drag or use arrow keys to rotate. Scroll or use plus and minus to zoom."></canvas>
+  <small>Drag to orbit · Shift-drag to pan · Scroll to zoom</small>
+  <nav aria-label="View controls">
+    <button aria-label="Zoom out">−</button><button aria-label="Zoom in">+</button>
+    <button>Top view</button><button>Reset view</button>
+  </nav>
+</main>
+<aside><section><h2>Parts</h2><button>Show all</button></section></aside>
+<script type="application/json" id="model">__MODEL__</script>
+<script>
+"use strict";
+const {name: title, size, meshes} = JSON.parse(document.querySelector("#model").textContent);
+document.title = title + " · Mango";
+document.querySelector("h1").textContent = title;
+document.querySelector("output").textContent = size.join(" × ") + " mm";
+const canvas = document.querySelector("canvas"), ctx = canvas.getContext("2d");
+const [minus, plus, topView, reset, all] = document.querySelectorAll("button");
+let yaw, tilt, zoom, drag, panX, panY, radius = 0, pending = false;
+
+for (const mesh of meshes) {
+  const row = document.createElement("label"), dot = document.createElement("i");
+  dot.style.background = mesh.color;
+  mesh.input = document.createElement("input");
+  mesh.input.type = "checkbox";
+  mesh.input.checked = true;
+  mesh.input.onchange = redraw;
+  row.title = mesh.id;
+  row.append(dot, mesh.name, mesh.input);
+  document.querySelector("aside").append(row);
+  mesh.rgb = mesh.color.slice(1).match(/../g).map(c => parseInt(c,16));
+  for (const point of mesh.points) radius = Math.max(radius, Math.hypot(...point));
+}
+
+// A CPU depth buffer keeps the file usable offline without WebGL or a graphics library.
+function draw() {
+  pending = false;
+  const {width:w, height:h} = canvas;
+  const frame = ctx.createImageData(w,h), pixels = frame.data;
+  const depth = new Float32Array(w*h).fill(Infinity);
+  const scale = .44 * zoom * Math.min(w,h) / radius;
+  const originX = w*(.5+panX), originY = h*(.46+panY);
+  const c = Math.cos(yaw), s = Math.sin(yaw), u = Math.cos(tilt), v = Math.sin(tilt);
+  for (const {input, points, faces, rgb} of meshes) {
+    if (!input.checked) continue;
+    const view = points.map(([x,y,z]) => {
+      const d = c*y-s*x;
+      return [originX + scale*(c*x+s*y), originY - scale*(v*d+u*z), scale*(u*d-v*z)];
+    });
+    for (const [a,b,t] of faces) {
+      const [x,y,z] = view[a], [bx,by,bz] = view[b], [tx,ty,tz] = view[t];
+      const dx=bx-x, dy=by-y, dz=bz-z, ex=tx-x, ey=ty-y, ez=tz-z;
+      const nx=dy*ez-dz*ey, ny=dz*ex-dx*ez, nz=dx*ey-dy*ex;
+      if (nz >= 0) continue; // Back face or edge-on
+      const light = Math.max(0, (-.45*nx-.75*ny-.48*nz) / Math.hypot(nx,ny,nz));
+      const [r,g,bg] = rgb.map(ch => ch*(.53+.55*light)+10*light);
+      const x0=Math.max(0, Math.ceil(Math.min(x,bx,tx))), x1=Math.min(w-1, Math.max(x,bx,tx));
+      const y0=Math.max(0, Math.ceil(Math.min(y,by,ty))), y1=Math.min(h-1, Math.max(y,by,ty));
+      for (let j=y0; j<=y1; j++) for (let i=x0; i<=x1; i++) {
+        const p=((i-x)*ey-(j-y)*ex)/nz, q=((j-y)*dx-(i-x)*dy)/nz;
+        if (p<0 || q<0 || p+q>1) continue;
+        const k=j*w+i, d=z+p*dz+q*ez;
+        if (d >= depth[k]) continue;
+        depth[k]=d;
+        pixels[4*k]=r; pixels[4*k+1]=g; pixels[4*k+2]=bg; pixels[4*k+3]=255;
+      }
+    }
+  }
+  // Contact shading highlights the boundaries of holes and overlapping silhouettes.
+  const step = Math.max(2, Math.round(w/canvas.clientWidth*3));
+  for (let y=step; y<h-step; y++) for (let x=step; x<w-step; x++) {
+    const k=y*w+x, d=depth[k];
+    if (d === Infinity) continue;
+    const concavity = 2*d-Math.min(depth[k-step]+depth[k+step], depth[k-step*w]+depth[k+step*w]);
+    if (concavity > step && concavity < 10*step)
+      for (let i=0; i<3; i++) pixels[4*k+i]*=.8;
+  }
+  ctx.putImageData(frame,0,0);
+}
+
+function redraw() {
+  if (!pending) requestAnimationFrame(draw);
+  pending = true;
+}
+function orbit(dx,dy) {
+  yaw += dx;
+  tilt = Math.max(-Math.PI/2, Math.min(Math.PI/2, tilt+dy));
+  redraw();
+}
+function magnify(factor) {
+  zoom = Math.max(.25, Math.min(8, zoom*factor));
+  redraw();
+}
+canvas.onpointerdown = e => {
+  canvas.setPointerCapture(e.pointerId);
+  drag = e;
+};
+canvas.onpointermove = e => {
+  if (drag?.pointerId !== e.pointerId) return;
+  const dx=e.clientX-drag.clientX, dy=e.clientY-drag.clientY;
+  if (e.shiftKey) {
+    panX += dx / canvas.clientWidth;
+    panY += dy / canvas.clientHeight;
+    redraw();
+  } else orbit(-dx*.01,dy*.01);
+  drag = e;
+};
+canvas.onlostpointercapture = () => drag = null;
+canvas.onwheel = e => { e.preventDefault(); magnify(Math.exp(-e.deltaY*.002)); };
+minus.onclick = () => magnify(.8);
+plus.onclick = () => magnify(1.25);
+topView.onclick = () => { yaw=0; tilt=Math.PI/2; zoom=1; panX=panY=0; redraw(); };
+reset.onclick = () => { yaw=.65; tilt=.58; zoom=1; panX=panY=0; redraw(); };
+all.onclick = () => { for (const m of meshes) m.input.checked=true; redraw(); };
+canvas.onkeydown = e => {
+  const keys = {ArrowLeft:[-.1,0], ArrowRight:[.1,0], ArrowUp:[0,.1], ArrowDown:[0,-.1]};
+  if (Object.hasOwn(keys,e.key)) { e.preventDefault(); orbit(...keys[e.key]); }
+  if (e.key === "+") plus.click();
+  if (e.key === "-") minus.click();
+};
+reset.click();
+new ResizeObserver(() => {
+  const w=canvas.clientWidth, h=canvas.clientHeight;
+  const ratio = Math.min(2, Math.sqrt(2200000/(w*h)));
+  canvas.width = Math.max(1, Math.round(w*ratio));
+  canvas.height = Math.max(1, Math.round(h*ratio));
+  redraw();
+}).observe(canvas);
+</script>
+</html>

@@ -1,0 +1,64 @@
+{
+  "format_version": 1,
+  "name": "Doodle",
+  "build_volume_mm": [100, 100, 50],
+  "assumptions": [
+    "The 120 mm limit applies to the assembled robot on level paper, excluding loose leads.",
+    "The printer has 100 × 100 × 50 mm of usable space after allowing for bed clips and a brim.",
+    "The marker is a straight 10 mm barrel, 92 mm from tip to top. Shims set drag and height.",
+    "The stock components are sizing envelopes. Confirm the selected hardware, hub fits and connector access before printing.",
+    "The nominal square uses a stationary pen during turns, with a target of 1 mm maximum corner error in the ideal model."
+  ],
+  "requirements": [
+    {"id": "R1", "text": "Keep both footprint dimensions below 120 mm."},
+    {"id": "R2", "text": "Place two driven wheels on one axle line with room to spin."},
+    {"id": "R3", "text": "Hold a 10 mm marker at the midpoint of that axle."},
+    {"id": "R4", "text": "Trace a square with 50 mm sides on level paper."}
+  ],
+  "parameters": {
+    "wheel_diameter": 40,
+    "track": 92,
+    "deck_width": 78,
+    "deck_thickness": 3.5,
+    "marker_diameter": 10,
+    "bore": 10.5,
+    "side_length": 50,
+    "counts_per_rev": 360
+  },
+  "parts": [
+    {"id": "deck", "name": "Deck with marker collar", "material": "PLA", "process": "FDM, flat face down", "print_rotation_deg": [0, 0, 0]},
+    {"id": "left_motor", "name": "Left encoded gearmotor", "material": "Metal and electronics", "process": "Buy, check envelope"},
+    {"id": "right_motor", "name": "Right encoded gearmotor", "material": "Metal and electronics", "process": "Buy, check envelope"},
+    {"id": "left_wheel", "name": "Left wheel", "material": "Polymer with rubber tread", "process": "Buy, match shaft"},
+    {"id": "right_wheel", "name": "Right wheel", "material": "Polymer with rubber tread", "process": "Buy, match shaft"},
+    {"id": "skid", "name": "Trailing glide", "material": "Acetal", "process": "Buy, match deck height"},
+    {"id": "battery", "name": "Protected battery pack with switch", "material": "Enclosed battery", "process": "Buy, match supply"},
+    {"id": "controller", "name": "Controller with dual motor driver", "material": "Populated PCB", "process": "Buy, match motors"},
+    {"id": "marker", "name": "Fine marker", "material": "Felt tip and plastic barrel", "process": "Buy, measure barrel"}
+  ],
+  "interfaces": [
+    "The 3 mm shaft and hub bores represent nominal contact. Confirm drive flats, retention and engagement on the actual pair.",
+    "Tie each motor under the deck through two slot pairs. Bond the glide behind the axle.",
+    "Shim the marker inside the collar until the tip just touches paper with the wheels and skid grounded.",
+    "Feed the controller from the switched pack. Each motor uses one driver channel and returns encoder counts to the controller."
+  ],
+  "features": [
+    {"id": "plate", "depends_on": [], "operation": "Round the four corners of the deck above the motor bodies."},
+    {"id": "holder", "depends_on": ["plate"], "operation": "Fuse the central boss and bore through it and the plate."},
+    {"id": "drive", "depends_on": ["plate"], "operation": "Cut tie slots, then locate both motor shafts on the same line."},
+    {"id": "rollers", "depends_on": ["drive"], "operation": "Bore the hubs, cut six rim holes per wheel and center each hub on a shaft."},
+    {"id": "support", "depends_on": ["rollers", "plate"], "operation": "Set the glide's rounded tip at the tread contact plane."},
+    {"id": "payload", "depends_on": ["holder", "drive"], "operation": "Place the marker and the two electronics envelopes clear of the slots."}
+  ],
+  "checks": [
+    {"id": "width", "requirement": "R1", "kind": "size", "part": "assembly", "axis": "x", "max": 119.9},
+    {"id": "depth", "requirement": "R1", "kind": "size", "part": "assembly", "axis": "y", "max": 119.9},
+    {"id": "left_clearance", "requirement": "R2", "kind": "gap", "a": "left_wheel", "b": "deck", "min": 2},
+    {"id": "right_clearance", "requirement": "R2", "kind": "gap", "a": "right_wheel", "b": "deck", "min": 2},
+    {"id": "running_fit", "requirement": "R2", "kind": "review", "method": "Check 92 mm tread center spacing, hub engagement and a full free turn on each side."},
+    {"id": "barrel", "requirement": "R3", "kind": "size", "part": "marker", "axis": "x", "min": 9.99, "max": 10.01},
+    {"id": "shim_space", "requirement": "R3", "kind": "gap", "a": "marker", "b": "deck", "min": 0.2, "max": 0.3},
+    {"id": "retention", "requirement": "R3", "kind": "review", "method": "Check a printed bore coupon, shim the barrel and verify a pivot leaves a dot without lifting the wheels."},
+    {"id": "trace", "requirement": "R4", "kind": "review", "method": "Run extras/square.py, inspect the corner errors, then measure a physical 50 mm square and the closure gap."}
+  ]
+}

@@ -1,0 +1,265 @@
+"""Exercise the real kernel and the review boundary in disposable project copies."""
+
+import contextlib
+import importlib.util
+import io
+import json
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+import zipfile
+from pathlib import Path
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[1]
+DOODLE = ROOT / "examples/doodle"
+SCRIPTS = ROOT / ".agents/skills/mango/scripts"
+sys.path.append(str(SCRIPTS))
+spec = importlib.util.spec_from_file_location("skill_runner", SCRIPTS / "mango.py")
+mango = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mango)
+
+import build123d as cad
+from plan import validate
+from synthesize import synthesize
+from verify import print_parts, verify
+
+
+def read_plan():
+    return mango.load(DOODLE / "plan.json")
+
+
+class PlanTests(unittest.TestCase):
+    def test_bad_plans(self):
+        for change in (
+            lambda p: p["checks"].pop(),  # Uncovered drawing requirement
+            lambda p: p["features"][0].update(depends_on=["plate"]),
+            lambda p: p["parts"][0].update(id="../base"),
+            lambda p: p["parts"][1].update(id="DECK"),
+            lambda p: p["parameters"].update(track=float("nan")),
+            lambda p: p["checks"][0].update(min=150),
+            lambda p: p["checks"][0].update(part="unknown"),
+            lambda p: p["checks"][2].update(b="left_wheel"),
+            lambda p: p["checks"][0].update(kind="mass"),
+        ):
+            plan = read_plan()
+            change(plan)
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                validate(plan)
+
+    def test_motion(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            shutil.copytree(DOODLE / "extras", root / "extras")
+            script = root / "extras/square.py"
+            plan = read_plan()
+            for side, success in [(50, True), (60, False)]:
+                plan["parameters"]["side_length"] = side
+                mango.dump(root / "plan.json", plan)
+                result = subprocess.run([sys.executable, script], capture_output=True, check=False)
+                self.assertEqual(result.returncode == 0, success, result.stderr)
+
+
+class ReviewTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        work = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(work.cleanup)
+        cls.original = Path(work.name) / "doodle"
+        shutil.copytree(DOODLE, cls.original, ignore=shutil.ignore_patterns("runs", "releases"))
+        with contextlib.redirect_stdout(io.StringIO()):
+            if mango.build(cls.original):
+                raise AssertionError("Doodle should be ready for review")
+
+    def setUp(self):
+        work = tempfile.TemporaryDirectory()
+        self.addCleanup(work.cleanup)
+        self.project = Path(work.name) / "test robot"
+        shutil.copytree(self.original, self.project)
+        self.run = self.project / "runs/001"
+        self.candidate = mango.token(self.run)
+        self.enterContext(contextlib.redirect_stdout(io.StringIO()))
+
+    def test_doodle(self):
+        report = mango.load(self.run / "report.json")
+        self.assertEqual(report["status"], "review")
+        checks = {row["id"]: row for row in report["checks"]}
+        self.assertAlmostEqual(checks["width"]["value"], 100)
+        self.assertAlmostEqual(checks["depth"]["value"], 84)
+        self.assertAlmostEqual(checks["shim_space"]["value"], 0.25)
+        self.assertEqual(checks["trace"]["status"], "manual")
+        self.assertFalse((self.project / "releases").exists())
+        self.assertEqual([p.name for p in (self.run / "print").glob("*.stl")], ["deck.stl"])
+        mesh = cad.import_stl(self.run / "print/deck.stl")
+        self.assertAlmostEqual(mesh.bounding_box().min.Z, 0, places=5)
+        self.assertTrue((self.run / "preview.html").stat().st_size > 0)
+
+    def test_approve_exactly_once(self):
+        with self.assertRaises(ValueError):
+            mango.approve(self.project, "001-wrong")
+        mango.approve(self.project, self.candidate)
+        archive = self.project / "releases/v001.zip"
+        with zipfile.ZipFile(archive) as z:
+            self.assertEqual(json.loads(z.read("approval.json"))["candidate"], self.candidate)
+            for path, expected in json.loads(z.read("manifest.json")).items():
+                self.assertEqual(mango.digest(z.read(path)), expected)
+        before = archive.read_bytes()
+        with self.assertRaisesRegex(FileExistsError, "already approved") as repeat:
+            mango.approve(self.project, self.candidate)
+        # The message names the published archive, never the private staging directory.
+        self.assertNotIn("tmp", str(repeat.exception).replace(str(self.project), ""))
+        self.assertEqual(archive.read_bytes(), before)
+        self.assertEqual([p.name for p in archive.parent.iterdir()], ["v001.zip"])
+
+    def test_model_failure_reports_its_last_line(self):
+        (self.project / "model.py").write_text(
+            "def build(params):\n    raise ValueError('deck.steps[2] cut misses the part')\n"
+        )
+        log = io.StringIO()
+        with contextlib.redirect_stderr(log), self.assertRaisesRegex(ValueError, "misses") as error:
+            mango.build(self.project)
+        expected = "model.py stopped with ValueError: deck.steps[2] cut misses the part"
+        self.assertEqual(str(error.exception), expected)
+        self.assertEqual(mango.load(self.project / "runs/002/report.json")["error"], expected)
+        self.assertIn("Traceback", log.getvalue())  # The full trace stays on the local terminal.
+
+    def test_failed_archive_leaves_no_partial_release(self):
+        with (
+            patch.object(zipfile.ZipFile, "writestr", side_effect=OSError("disk full")),
+            self.assertRaises(OSError),
+        ):
+            mango.approve(self.project, self.candidate)
+        self.assertEqual(list((self.project / "releases").iterdir()), [])
+
+    def test_interrupted_archive_then_retry(self):
+        releases = self.project / "releases"
+        with (
+            patch.object(zipfile.ZipFile, "writestr", side_effect=KeyboardInterrupt),
+            self.assertRaises(KeyboardInterrupt),
+        ):
+            mango.approve(self.project, self.candidate)
+        self.assertEqual(list(releases.iterdir()), [])
+        # A killed process can leave its staging folder. It never counts as a release.
+        stale = releases / "tmpkilled"
+        stale.mkdir()
+        (stale / "v001.zip").write_bytes(b"partial")
+        mango.approve(self.project, self.candidate)
+        with zipfile.ZipFile(releases / "v001.zip") as z:
+            self.assertEqual(json.loads(z.read("approval.json"))["candidate"], self.candidate)
+            for path, expected in json.loads(z.read("manifest.json")).items():
+                self.assertEqual(mango.digest(z.read(path)), expected)
+
+    def test_inputs_changed_during_build_issue_no_candidate(self):
+        model = self.project / "model.py"
+        model.write_text(
+            model.read_text()
+            + "\n_build = build\n\n\ndef build(params):\n"
+            + "    from pathlib import Path\n"
+            + "    guide = Path.cwd().parents[2] / 'guide.md'  # The project, not the snapshot\n"
+            + "    guide.write_text(guide.read_text() + 'Edited during the build.\\n')\n"
+            + "    return _build(params)\n"
+        )
+        self.assertEqual(mango.build(self.project), 1)
+        run = self.project / "runs/002"
+        report = mango.load(run / "report.json")
+        self.assertEqual(report["status"], "failed")
+        self.assertIn("changed during the build", report["error"])
+        self.assertTrue(all(c["status"] != "fail" for c in report["checks"]))
+        self.assertFalse((run / "manifest.json").exists())
+        with self.assertRaises(ValueError):
+            mango.inspect_candidate(self.project)
+
+    def test_newer_plan_is_refused_before_a_run_exists(self):
+        plan = read_plan()
+        plan["format_version"] = 5
+        mango.dump(self.project / "plan.json", plan)
+        with self.assertRaisesRegex(ValueError, "format 5, newer"):
+            mango.build(self.project)
+        self.assertFalse((self.project / "runs/002").exists())
+
+    def test_changed_design_or_output(self):
+        for filename in (
+            "guide.md",
+            "extras/square.py",
+            "runs/001/assembly.step",
+            "runs/001/source/model.py",
+            "runs/001/preview.html",
+        ):
+            with self.subTest(filename=filename):
+                path = self.project / filename
+                old = path.read_bytes()
+                path.write_bytes(old + b" ")
+                with self.assertRaises(ValueError):
+                    mango.inspect_candidate(self.project)
+                path.write_bytes(old)
+
+    def test_detect_interference_then_repair(self):
+        plan = read_plan()
+        plan["parameters"]["track"] = 82
+        mango.dump(self.project / "plan.json", plan)
+        self.assertEqual(mango.build(self.project), 1)
+        failed = mango.load(self.project / "runs/002/report.json")
+        failures = {c["id"] for c in failed["checks"] if c["status"] == "fail"}
+        self.assertTrue({"interference", "left_clearance", "right_clearance"} <= failures)
+        with self.assertRaises(ValueError):
+            mango.inspect_candidate(self.project)
+        plan["parameters"]["track"] = 92
+        mango.dump(self.project / "plan.json", plan)
+        self.assertEqual(mango.build(self.project), 0)
+        repaired = mango.inspect_candidate(self.project)
+        self.assertEqual(repaired.name, "003")
+        self.assertEqual(mango.token(self.run), self.candidate)
+        with self.assertRaises(ValueError):
+            mango.approve(self.project, self.candidate)
+
+    def test_mass_and_size_use_export(self):
+        plan = read_plan()
+        plan["parameters"]["deck_width"] = 10
+        plan["checks"][0]["max"] = 99
+        for part in plan["parts"]:
+            part["mass_g"] = 1
+        plan["parts"][0].pop("mass_g")
+        plan["parts"][0]["density_g_cm3"] = 1.2
+        plan["checks"].append({"id": "weight", "kind": "mass", "requirement": "R1", "max": 100})
+        validate(plan)
+        parts, rows = verify(self.run / "assembly.step", plan)
+        checks = {r["id"]: r for r in rows}
+        self.assertEqual(checks["width"]["status"], "fail")
+        self.assertAlmostEqual(checks["weight"]["value"], 8 + parts["deck"].volume * 0.0012)
+
+    def test_only_solids_contribute_to_export_and_instances_keep_labels(self):
+        model = """from build123d import Box, Pos, Compound, Rectangle
+def build(params):
+    body = Box(5,5,5)
+    a = Compound([body, Pos(12,0,0) * Rectangle(5,5)])
+    return {"a": a, "b": Pos(20,0,0) * body}
+"""
+        (self.project / "model.py").write_text(model)
+        mango.dump(self.project / "plan.json", {"parameters": {}, "parts": [{"id": "a"}, {"id": "b"}]})
+        step = self.project / "test.step"
+        synthesize(self.project, step)
+        parts = {p.label: p for p in cad.import_step(step).children}
+        self.assertEqual(set(parts), {"a", "b"})
+        self.assertAlmostEqual(parts["a"].bounding_box().size.X, 5)
+
+    def test_reorient_and_check_print_sizes(self):
+        plan = read_plan()
+        plan["parts"][0]["print_rotation_deg"] = [90, 0, 0]
+        parts, rows = verify(self.run / "assembly.step", plan)
+        self.assertIn("bed_deck", [r["id"] for r in rows if r["status"] == "fail"])
+        deck = dict(print_parts(parts, plan))["deck"].bounding_box()
+        self.assertAlmostEqual(deck.min.Z, 0)
+        self.assertAlmostEqual(deck.size.Z, 84)
+        self.assertAlmostEqual(parts["deck"].bounding_box().size.Z, 17.5)
+
+    def test_reject_symlink_before_execution(self):
+        (self.project / "extras/link").symlink_to(self.project / "guide.md")
+        with self.assertRaises(ValueError):
+            mango.build(self.project)
+        self.assertEqual(mango.load(self.project / "runs/002/report.json")["status"], "failed")
+
+
+if __name__ == "__main__":
+    unittest.main()

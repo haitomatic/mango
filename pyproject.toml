@@ -1,0 +1,29 @@
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "mango-robotics"
+version = "0.2.0"
+description = "Turn a robot idea into a reviewable engineering project in the terminal"
+readme = "README.md"
+requires-python = ">=3.11,<3.14"
+dependencies = ["textual>=6,<9", "build123d==0.11.1"]
+
+[project.scripts]
+mango = "mango.cli:main"
+
+[tool.hatch.build]
+exclude = ["**/runs", "**/releases", "**/__pycache__", "**/*.pyc", "**/.DS_Store"]
+
+[tool.hatch.build.targets.wheel]
+dev-mode-dirs = ["src"]
+only-include = ["src/mango", ".agents/skills/mango", "examples/doodle"]
+
+[tool.hatch.build.targets.wheel.sources]
+"src/mango" = "mango"
+".agents/skills/mango" = "mango/skill"
+"examples/doodle" = "mango/doodle"
+
+[tool.hatch.build.targets.sdist]
+include = ["src/mango", ".agents/skills/mango", "examples/doodle", "tests", "tools", "README.md", "pyproject.toml"]
