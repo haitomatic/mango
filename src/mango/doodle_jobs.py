@@ -24,6 +24,7 @@ class Doodle(WorkflowAdapter):
                 self.check_slot(project, command)
                 if command.prompt == state.get("driver", "2130"):
                     raise Conflict("Choose another driver")
+                self.check_proposal(project, command)
                 try:
                     reference_drive.cached_driver(project, command.prompt)
                 except (ValueError, OSError) as exc:
@@ -68,9 +69,21 @@ class Doodle(WorkflowAdapter):
         if slot is None or slot.accepts != "motor_driver":
             raise Conflict("This part has no declared slot")
         try:
-            reference_drive.placement(drive.driver(command.prompt))
+            drive.driver(command.prompt)
         except ValueError as exc:
             raise Conflict(str(exc)) from exc
+
+    @staticmethod
+    def check_proposal(project, command):
+        """Every pre-build check must pass against the reviewed run. Unavailable ones wait for the rebuild."""
+        try:
+            result = reference_drive.propose(project, command.base, command.prompt)
+        except interfaces.InterfaceError as exc:
+            raise Conflict(str(exc)) from exc
+        except (OSError, ValueError, KeyError) as exc:
+            raise Conflict("Refresh the candidate before changing a part") from exc
+        if result["first"]:
+            raise Conflict(result["first"]["detail"])
 
     def prepare(self, project, command):
         state = workflow.session(project)

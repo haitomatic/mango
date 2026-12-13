@@ -1004,4 +1004,6 @@ body[data-design="new"] #design:has(#try-doodle:not([hidden])) {
 .motor-options [aria-pressed="true"] { background: var(--ink); color: var(--paper); }
 .motor-picker .primary { width: 100%; }
 .motor-picker .file { margin-top: 8px; color: var(--soft); }
+.motor-picker .check:empty { display: none; }
+.motor-picker .alternative { width: 100%; margin-top: 8px; }
 .drive-file { display: inline-flex; align-items: center; min-height: 44px; text-decoration: underline; text-underline-offset: 3px; }

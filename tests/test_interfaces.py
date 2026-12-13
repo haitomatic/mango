@@ -27,6 +27,41 @@ BOARDS = {
 LEGACY_INPUTS = "96ac75cdb3cd35c2fdb6c49977757590f5ffd9f5459f74671a9bedcc00d44b91"
 
 
+def boxes(plan, records):
+    """Measured part boxes for a Doodle Drive base run: the board where the plan puts it and the Pico envelope."""
+    deck = 20 + plan["parameters"]["deck_rise"] + plan["parameters"]["deck_thickness"]
+    number = next(r["part_number"] for r in records["components"] if r["id"] == "motor_driver")
+    width, depth, height = drive.driver(number)["step_mm"]
+    x, y = plan["parameters"].get("driver_x", 23), plan["parameters"].get("driver_y", 14)
+    return {"driver": ((x, y, deck), (x + width, y + depth, deck + height)),
+            "controller": ((-35.5, 13, deck), (19.5, 35, deck + 8))}
+
+
+def record_base(project, number="001"):
+    """Record the project's current inputs as a reviewed run, as a build leaves it. Returns the candidate ID."""
+    from mango import runner, studio
+
+    run = project / "runs" / number
+    plan = json.loads((project / "plan.json").read_text(encoding="utf-8"))
+    records = json.loads((project / "components.json").read_text(encoding="utf-8"))
+    meshes = [{"id": key, "points": [list(low), list(high)], "faces": []}
+              for key, (low, high) in boxes(plan, records).items()]
+    payloads = {
+        "report.json": json.dumps({"format_version": 1, "status": "review", "checks": []}).encode(),
+        "preview.html": studio.MODEL_TAG + json.dumps({"origin_mm": [0, 0, 0], "meshes": meshes}).encode()
+        + b"</script>",
+    }
+    for name in ("intent.txt", "plan.json", "model.py", "guide.md", "components.json", "extras"):
+        for path in runner._files(project / name):
+            payloads["source/" + path.relative_to(project).as_posix()] = path.read_bytes()
+    for name, data in payloads.items():
+        (run / name).parent.mkdir(parents=True, exist_ok=True)
+        (run / name).write_bytes(data)
+    listing = json.dumps({k: hashlib.sha256(v).hexdigest() for k, v in sorted(payloads.items())}).encode()
+    (run / "manifest.json").write_bytes(listing)
+    return f"{number}-{hashlib.sha256(listing).hexdigest()[:12]}"
+
+
 def board(number, **changes):
     return interfaces.part({**drive.driver(number), **changes})
 
@@ -190,7 +225,7 @@ class JobBoundaryTests(unittest.TestCase):
         (root / "boards").mkdir()
         (root / "boards" / "driver-2135.step").write_bytes(b"2135")
         self.adapter = Doodle()
-        self.command = Command("project", "first", "revise", "2135", "base", part="driver")
+        self.command = Command("project", "first", "revise", "2135", record_base(self.project), part="driver")
 
     def files(self):
         return {p: p.read_bytes() for p in sorted(self.project.rglob("*")) if p.is_file()}
@@ -209,8 +244,12 @@ class JobBoundaryTests(unittest.TestCase):
             with self.subTest(reason=reason), self.assertRaisesRegex(Conflict, reason):
                 self.adapter.validate(self.project, command)
         oversized = {**drive.driver("2135"), "step_mm": [13, 21, 3]}
-        with patch("mango.drive.driver", return_value=oversized), self.assertRaisesRegex(Conflict, "does not fit"):
-            self.adapter.validate(self.project, self.command)
+        with patch.object(reference_drive, "driver", return_value=oversized):
+            with self.assertRaisesRegex(Conflict, "does not fit"):
+                self.adapter.validate(self.project, self.command)
+        for base in ("base", "001-" + "0" * 12):
+            with self.assertRaisesRegex(Conflict, "Refresh the candidate"):
+                self.adapter.validate(self.project, replace(self.command, base=base))
         self.assertEqual(self.files(), before)
 
     def test_invalid_slot_documents_stop_before_a_job(self):

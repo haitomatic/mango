@@ -19,6 +19,10 @@ _ROLE = re.compile(r"[a-z0-9_]+(\.[a-z0-9_]+)?")
 _FIELDS = {"format_version", "units", "frames", "slots"}
 _SLOT_FIELDS = {"id", "accepts", "frame", "datum", "volume", "rotations", "clearances", "mounting_holes",
                 "signals"}
+_SLOT_OPTIONAL = {"optional", "requirement", "controls"}
+CONTROLS = ("in_in", "phase_enable")
+# Catalog voltage limits for each supply role a part can draw from
+RATINGS = {"motor_supply": "supply_v", "logic_supply": "logic_v"}
 
 
 class InterfaceError(ValueError):
@@ -41,6 +45,8 @@ class Slot:
     mounting_holes: tuple | None  # None means not recorded
     signals: dict  # role -> project net, in assignment order
     optional: frozenset
+    requirement: str | None = None  # The requirement this slot serves
+    controls: tuple | None = None  # Control schemes the project can drive, None if not declared
 
 
 @dataclass(frozen=True)
@@ -49,6 +55,9 @@ class Part:
     size: tuple
     terminals: dict  # terminal -> role
     mounting_holes: tuple | None
+    control: str | None = None
+    ratings: tuple = ()  # (role, low V, high V)
+    connectors: tuple | None = None  # Not recorded for any catalog part yet
 
 
 @dataclass(frozen=True)
@@ -118,8 +127,8 @@ def slots(data):
         raise InterfaceError("Declare at least one slot")
     result = {}
     for item in data["slots"]:
-        if not isinstance(item, dict) or not _SLOT_FIELDS <= item.keys() <= _SLOT_FIELDS | {"optional"}:
-            raise InterfaceError(f"Each slot needs exactly {sorted(_SLOT_FIELDS)} and may list optional roles")
+        if not isinstance(item, dict) or not _SLOT_FIELDS <= item.keys() <= _SLOT_FIELDS | _SLOT_OPTIONAL:
+            raise InterfaceError(f"Each slot needs {sorted(_SLOT_FIELDS)} and may add {sorted(_SLOT_OPTIONAL)}")
         name = item["id"]
         if not _identifier(name):
             raise InterfaceError("Slot IDs use letters, digits, - and _")
@@ -159,10 +168,17 @@ def _slot(name, item, frames):
         raise InterfaceError(f"Slot {name} signals map roles to project nets")
     if not isinstance(optional, list) or len(set(optional)) != len(optional) or not set(optional) <= signals.keys():
         raise InterfaceError(f"Slot {name} optional roles must be distinct declared signals")
+    requirement = item.get("requirement")
+    if requirement is not None and not _identifier(requirement):
+        raise InterfaceError(f"Slot {name} requirement must be a requirement ID")
+    controls = item.get("controls")
+    if controls is not None and (not isinstance(controls, list) or not controls
+                                 or len(set(controls)) != len(controls) or not set(controls) <= set(CONTROLS)):
+        raise InterfaceError(f"Slot {name} controls are distinct values from {list(CONTROLS)}")
     return Slot(
         name, item["accepts"], item["frame"], _point(item["datum"], 2, f"Slot {name} datum"), volume,
         tuple(rotations), tuple(clearances), _holes(item["mounting_holes"], f"Slot {name}"),
-        dict(signals), frozenset(optional),
+        dict(signals), frozenset(optional), requirement, None if controls is None else tuple(controls),
     )
 
 
@@ -192,7 +208,18 @@ def part(record):
         _identifier(name) and isinstance(role, str) and _ROLE.fullmatch(role) for name, role in terminals.items()
     ):
         raise InterfaceError(f"{number} terminals map names to roles")
-    return Part(number, size, dict(terminals), _holes(record.get("mounting_holes"), number))
+    control = record.get("control")
+    if control is not None and control not in CONTROLS:
+        raise InterfaceError(f"{number} control must be one of {list(CONTROLS)}")
+    ratings = []
+    for role, key in RATINGS.items():
+        if key in record:
+            low, high = _point(record[key], 2, f"{number} {key}")
+            if low > high:
+                raise InterfaceError(f"{number} {key} must run from low to high")
+            ratings.append((role, low, high))
+    return Part(number, size, dict(terminals), _holes(record.get("mounting_holes"), number), control,
+                tuple(ratings))
 
 
 def _turn(x, y, rotation):
@@ -203,22 +230,30 @@ def _shown(values):
     return " × ".join(f"{v:g}" for v in values)
 
 
-def resolve(slot, item):
-    """Place a part in the first allowed rotation that fits and map each terminal to a net."""
-    width, depth, height = item.size
+def footprint(item, rotation):
+    width, depth, _ = item.size
+    return (width, depth) if rotation in (0, 180) else (depth, width)
+
+
+def place(slot, item):
+    """The first allowed rotation in which the part fits, and where its STEP datum goes."""
     for rotation in slot.rotations:
-        footprint = (width, depth) if rotation in (0, 180) else (depth, width)
-        if footprint[0] <= slot.volume[0] and footprint[1] <= slot.volume[1] and height <= slot.volume[2]:
+        size = footprint(item, rotation)
+        if size[0] <= slot.volume[0] and size[1] <= slot.volume[1] and item.size[2] <= slot.volume[2]:
             break
     else:
         raise Incompatible(
             f"{item.number} is {_shown(item.size)} mm and does not fit slot {slot.id} ({_shown(slot.volume)} mm)"
         )
     # The rotated bounding box is centred on the datum. Its minimum corner gives the offset.
+    width, depth, _ = item.size
     corners = [_turn(x, y, rotation) for x in (0, width) for y in (0, depth)]
     low = [min(c[i] for c in corners) for i in (0, 1)]
-    origin = tuple(round(slot.datum[i] - footprint[i] / 2 - low[i], 4) + 0.0 for i in (0, 1))
+    return rotation, tuple(round(slot.datum[i] - size[i] / 2 - low[i], 4) + 0.0 for i in (0, 1))
 
+
+def assign(slot, item):
+    """Map each terminal to the net its role uses in this project, in the slot's signal order."""
     for name, role in item.terminals.items():
         if role not in slot.signals:
             raise Incompatible(f"Slot {slot.id} has no {role} signal for {item.number} {name}")
@@ -228,16 +263,27 @@ def resolve(slot, item):
         if not matched and role not in slot.optional:
             raise Incompatible(f"{item.number} has no terminal for {role}, which slot {slot.id} requires")
         pins += [(name, net) for name in matched]
+    return tuple(pins)
 
-    mounting = "unverified"
-    if slot.mounting_holes is not None and item.mounting_holes is not None:
-        placed = [tuple(o + t for o, t in zip(origin, _turn(*hole, rotation))) for hole in item.mounting_holes]
-        matched = len(placed) == len(slot.mounting_holes) and all(
-            any(max(abs(p[0] - h[0]), abs(p[1] - h[1])) <= HOLE_TOLERANCE_MM for p in placed)
-            for h in slot.mounting_holes
-        )
-        mounting = "aligned" if matched else "misaligned"
-    return Resolution(slot.id, item.number, rotation, origin, tuple(pins), mounting, slot.clearances)
+
+def mounting(slot, item, rotation, origin):
+    """A centred board says nothing about its holes. Compare them only when both are recorded."""
+    if slot.mounting_holes is None or item.mounting_holes is None:
+        return "unverified"
+    placed = [tuple(o + t for o, t in zip(origin, _turn(*hole, rotation))) for hole in item.mounting_holes]
+    matched = len(placed) == len(slot.mounting_holes) and all(
+        any(max(abs(p[0] - h[0]), abs(p[1] - h[1])) <= HOLE_TOLERANCE_MM for p in placed)
+        for h in slot.mounting_holes
+    )
+    return "aligned" if matched else "misaligned"
+
+
+def resolve(slot, item):
+    """Place a part in the first allowed rotation that fits and map each terminal to a net."""
+    rotation, origin = place(slot, item)
+    pins = assign(slot, item)
+    return Resolution(slot.id, item.number, rotation, origin, pins, mounting(slot, item, rotation, origin),
+                      slot.clearances)
 
 
 def doodle():

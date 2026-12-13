@@ -319,6 +319,11 @@ def analyze(data, records, plan):
     }
 
 
+def connections(nets):
+    """connections.csv rows, one per endpoint, from the same nets the schematic draws."""
+    return [["net", "instance", "pin"], *([net, *pin.split(".", 1)] for net, pins in nets.items() for pin in pins)]
+
+
 def schematic(nets):
     """Logical connectivity only. Each branch shares the endpoint at the left."""
     lines = []

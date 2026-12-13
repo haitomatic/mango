@@ -4,7 +4,7 @@ import hashlib
 import json
 from runpy import run_path
 
-from . import DOODLE, interfaces, skill_module
+from . import DOODLE, interfaces, proposal, skill_module
 from .drive import catalog, driver, drivers, vendor_bytes
 
 
@@ -17,16 +17,27 @@ def placement(record):
     return interfaces.resolve(interfaces.doodle()["driver"], interfaces.part(record))
 
 
-def offered():
-    """Catalog drivers that fit the slot, in catalog order."""
-    result = []
-    for record in drivers():
-        try:
-            placement(record)
-        except interfaces.Incompatible:
-            continue
-        result.append(record)
+def wiring(template, record):
+    """The profile's netlist with the driver's endpoints taken from its resolved roles."""
+    board = placement(record)
+    result = {"format_version": template["format_version"], "profile": template["profile"],
+              "nets": proposal.rewire(template["nets"], board.instance, board.pins)}
+    if record["number"] != "2130":
+        result["driver"] = record["number"]  # Doodle netlists name any driver but the original
+    result.update((key, value) for key, value in template.items() if key not in result)
     return result
+
+
+def propose(project, candidate, number):
+    """Check a catalog driver against the reviewed run before anything is rebuilt."""
+    base = proposal.load(project, candidate)
+    slot = interfaces.bind(interfaces.doodle(), base.plan)["driver"]
+    return proposal.propose(base, slot, driver(number), drivers())
+
+
+def offered():
+    """Every catalog driver for the declared slot, in catalog order. A proposal says which fit."""
+    return drivers() if interfaces.doodle()["driver"].accepts == "motor_driver" else []
 
 
 def load_models(directory, *, power=False, board="2130"):
@@ -293,7 +304,7 @@ def inputs(number, power, board="2130"):
             "usable_fraction": 0.80,
         }
         output["extras/motion-load.json"] = assumptions
-    netlist = electrical.template(electrical.POWER if power else electrical.PROFILE, board)
+    netlist = wiring(electrical.template(electrical.POWER if power else electrical.PROFILE), parts["driver"])
     netlist["motor"] = number
     output.update({"plan.json": plan, "components.json": records, "extras/netlist.json": netlist})
     files = {name: json.dumps(data, indent=2) + "\n" for name, data in output.items()}
