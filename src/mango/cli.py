@@ -108,7 +108,15 @@ def unfinished(result):
         say("             mango discard drops it and keeps the current files.")
 
 
+def tolerate_console():
+    """Show characters the console cannot encode as "?" rather than stopping with an error."""
+    for stream in (sys.stdout, sys.stderr):
+        if callable(getattr(stream, "reconfigure", None)):
+            stream.reconfigure(errors="replace")
+
+
 def main(argv=None):
+    tolerate_console()
     opts = arguments(argv)
     action, args = opts.action, opts.args
     interactive = not opts.plain and sys.stdin.isatty() and sys.stdout.isatty()

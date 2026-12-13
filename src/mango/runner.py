@@ -199,10 +199,11 @@ async def _helper(project, action, candidate, emit, owner):
     args = [sys.executable, "-u", str(SKILL / "scripts" / "mango.py"), action, str(project.resolve())]
     if action == "approve":
         args.extend(["--", candidate])
-    env = None
+    # The pipe carries UTF-8 whatever the console uses. Windows would otherwise use its code page.
+    env = {**os.environ, "PYTHONIOENCODING": "utf-8"}
     if owner is not None:
         # The helper locks on its own when an agent runs it. Here this process already holds it.
-        env = {**os.environ, locks.INHERITED: str(owner.resolve())}
+        env[locks.INHERITED] = str(owner.resolve())
     try:
         process = await asyncio.create_subprocess_exec(
             *args,

@@ -22,6 +22,16 @@ class CLITests(unittest.TestCase):
         self.generate = self.enterContext(patch.object(workflow.providers, "generate"))
         self.generate.side_effect = RuntimeError("Disconnected")
 
+    def test_console_without_the_character_prints_a_placeholder(self):
+        # Windows redirects output in its code page, which has no "≤" and no replacement character.
+        raw = io.BytesIO()
+        console = io.TextIOWrapper(raw, encoding="cp1252", newline="\n")
+        with contextlib.redirect_stdout(console):
+            self.assertEqual(cli.main(["--plain", "providers"]), 0)
+            cli.say("Doodle  ·  within ≤ 1 mm  ·  \ufffd")
+            console.flush()
+        self.assertIn("Doodle  ·  within ? 1 mm  ·  ?".encode("cp1252"), raw.getvalue())
+
     def test_select_model_and_resume(self):
         result = cli.main(["--plain", "A pen robot", "-p", "claude", "-m", "test", "-o", "robots/pen"])
         self.assertEqual(result, 1)

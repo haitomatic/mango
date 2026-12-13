@@ -1,0 +1,7 @@
+# Check out text with LF on every system. Mango compares files it writes with the sources, so
+# line endings must not depend on the checkout.
+* text=auto eol=lf
+*.png binary
+*.zip binary
+*.stl binary
+*.step binary
