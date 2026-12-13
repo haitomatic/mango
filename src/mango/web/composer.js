@@ -18,8 +18,11 @@ export async function design({ openRun, current, setBusy, highlight, compare }) 
   const submit = form.querySelector("button");
   const target = document.getElementById("target-part");
   let focus = null;
+  // A recorded failure this correction answers: the failed run, its check and one part it names.
+  let answer = null;
   function selectPart(part) {
     focus = part;
+    answer = null;
     if (part) sessionStorage.setItem("mango-part", JSON.stringify(part));
     else sessionStorage.removeItem("mango-part");
     target.hidden = !part;
@@ -28,7 +31,19 @@ export async function design({ openRun, current, setBusy, highlight, compare }) 
     highlight(part?.id);
     input.focus();
   }
-  target.onclick = () => selectPart(null);
+  function aim(next) {
+    answer = next;
+    if (next) {
+      focus = null;
+      sessionStorage.removeItem("mango-part");
+    }
+    target.hidden = !next;
+    target.textContent = next ? next.name + " · " + next.label + " ×" : "";
+    target.setAttribute("aria-label", next ? "Stop answering " + next.label + " for " + next.name : "Clear selection");
+    highlight(next?.part);
+    input.focus();
+  }
+  target.onclick = () => (answer ? aim(null) : selectPart(null));
   const status = dock.querySelector("strong");
   const history = dock.querySelector("details");
   const list = dock.querySelector("ol");
@@ -71,6 +86,10 @@ export async function design({ openRun, current, setBusy, highlight, compare }) 
           : display("This run failed before review", "Refresh", reconnect);
       }
       const base = current()?.candidate;
+      if (correction && answer) {
+        const { attempt, check, part } = answer;
+        return send("jobs", { prompt, correct: correction, attempt, check, part });
+      }
       if (correction) return send("jobs", { prompt, correct: correction });
       if (focus) {
         if (base !== focus.base) {
@@ -116,8 +135,19 @@ export async function design({ openRun, current, setBusy, highlight, compare }) 
         if (reply.part) {
           const button = document.createElement("button");
           button.textContent = "Compare";
-          button.onclick = () => compare(reply.part, reply.run);
+          // A correction compares with the failed run it answered, not the earlier reviewable one.
+          button.onclick = () => compare(reply.part, reply.run, reply.corrects?.run);
           item.append(button);
+        }
+        if (reply.corrects) {
+          const check = reply.corrects.check.replace(/_/g, " ");
+          const note = document.createElement("small");
+          note.textContent = "Corrects " + check + " from run " + reply.corrects.run;
+          result.after(note);
+          const evidence = document.createElement("button");
+          evidence.textContent = "Open run " + reply.corrects.run;
+          evidence.onclick = () => openRun(reply.corrects.run);
+          item.append(evidence);
         }
       }
       list.append(item);
@@ -154,8 +184,10 @@ export async function design({ openRun, current, setBusy, highlight, compare }) 
       if (route === "jobs") {
         history.hidden = false;
         const item = document.createElement("li");
-        item.textContent = focus ? focus.name + " · " + payload.prompt : payload.prompt;
+        const named = focus?.name ?? answer?.name;
+        item.textContent = named ? named + " · " + payload.prompt : payload.prompt;
         if (focus) selectPart(null);
+        if (answer) aim(null);
         list.append(item);
         input.value = "";
         sessionStorage.removeItem(key);
@@ -196,8 +228,13 @@ export async function design({ openRun, current, setBusy, highlight, compare }) 
         display(reason, "Resume", () => send(route + "/resume"));
       } else if (event.state === "failed") {
         stream?.close();
-        session().then(data => {
+        session().then(async data => {
           correction = data.turns.length ? job : null;
+          // Nothing is building now. The failed run is reviewed like any other, with parts selectable.
+          setBusy(false);
+          // Show what failed: the newest failed run, when it is newer than the run on screen.
+          const [failed] = await read("attempts");
+          if (failed && Number(failed.id) > Number(current()?.decision.run ?? 0)) await openRun(failed.id);
           display("Design needs a change", "Edit", edit);
         }).catch(offline);
       } else if (event.state === "stopping") {
@@ -247,6 +284,18 @@ export async function design({ openRun, current, setBusy, highlight, compare }) 
     selectPart,
     clear() {
       if (focus) selectPart(null);
+      if (answer) aim(null);
+    },
+    /** The failed request a correction would answer, or null. */
+    correctable: () => correction ?? null,
+    /** Start a correction aimed at one recorded failure, with a proposed wording to edit. */
+    correct(failure) {
+      if (!correction) return false;
+      edit();
+      aim(failure);
+      input.value = failure.proposal;
+      sessionStorage.setItem(key, input.value);
+      return true;
     },
   };
 }

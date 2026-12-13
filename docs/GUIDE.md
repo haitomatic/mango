@@ -21,7 +21,13 @@ To try it directly from the repo without adding a command to your PATH, run `uv 
 4. **Stop** pauses work. Use **Resume** to continue, or refresh the page to reconnect. If Mango cannot complete the design, select **Edit** to add a correction. Only the latest version accepts changes.
 5. Copy the printed `mango studio --design ID` command to return later. Browser projects live in `~/.mango/studio/designs/ID/project`. The adjacent journal tracks jobs. Existing folders opened with `mango studio PROJECT` remain read-only.
 
-When the newest build fails its checks, Studio keeps the last reviewable version open and offers **See what failed**. The failed run is labelled "failed". Review its checks, explore its parts and use **Show the failure** to see where its motion first failed. It cannot be approved. **Back to run NNN** returns to the reviewable version, Changes always start from that version, so Studio offers to open it before taking a request. **Review → History** lists failed runs as "Failed · not reviewable". A build that stopped before it made a model shows its error and checks only.
+When the newest build fails its checks, Studio keeps the last reviewable version open and offers **See what failed**. When your own request fails, Studio opens the failed run straight away. The failed run is labelled "failed". Review its checks, explore its parts and use **Show the failure** to see where its motion first failed. It cannot be approved. **Back to run NNN** returns to the reviewable version. Changes start from that version, so Studio offers to open it before taking a request. The exception is a correction to the request that just failed: see [Correct a failure](#correct-a-failure). **Review → History** lists failed runs as "Failed · not reviewable". A build that stopped before it made a model shows its error and checks only.
+
+## Correct a failure
+
+When a request fails, open the failed check in **Review → See evidence**, or show the failure in playback, and select **Try correction**. The part the failure names appears above the prompt, with the check, and the prompt holds a proposed change such as “Keep pen within 1 mm of the requested path.” Edit it and press **Correct**. Mango sends the recorded failure with your words and keeps the original checks and limits, so a reply that relaxes a limit is rejected. **Try correction** appears only for the newest failed run of the request still open, and only for a part that the failure names. For anything else, select **Edit** and describe the correction.
+
+In **Conversation**, the new version reads “Corrects CHECK from run NNN”. **Open run NNN** shows the failed run again, and **Compare** shows the part before and after the correction.
 
 ## Change one part
 

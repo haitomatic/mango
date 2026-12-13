@@ -423,6 +423,11 @@ function evidenceView(row) {
       if (row.parts.length) pair(block, "Parts", row.parts.map(named).join(", "));
       if (info.motion && row.at_s != null)
         button(`Show first failure, ${row.at_s.toFixed(3)} s`, block, (e) => play(e, row.at_s)).dataset.action = "failure";
+      const part = row.status === "fail" ? correctable(row.parts) : null;
+      if (part) {
+        const words = proposal(row.id, null, row);
+        button("Try correction", block, () => tryCorrection(row.id, part, words)).dataset.action = "correct";
+      }
       study(body, row.id);
       files(body, row.sources);
     },
@@ -780,6 +785,40 @@ function measured(f) {
   return `${who} comes within ${value} of obstacle ${human(f.obstacle)}, inside the ${bound} clearance.`;
 }
 
+/**
+ * One proposed correction for a failure: what the check needs, in words the reviewer can edit.
+ * @param {string} check @param {Failure|null} f @param {Row} [row]
+ */
+function proposal(check, f, row) {
+  if (f) {
+    const who = f.parts.map(named).join(", "),
+      bound = limit(f.limit, f.unit);
+    if (f.measure === "path_error") return `Keep ${who} within ${bound} of the requested path.`;
+    if (f.measure === "corner_error") return `Make ${who} pass within ${bound} of corner ${f.corner}.`;
+    if (f.measure === "closure") return `Make ${who} finish within ${bound} of the last point.`;
+    if (f.measure === "joint_angle") return `Keep ${human(f.joint)} within its ${bound} limit.`;
+    return f.limit ? `Keep ${who} at least ${bound} from obstacle ${human(f.obstacle)}.`
+      : `Keep ${who} clear of obstacle ${human(f.obstacle)}.`;
+  }
+  const first = (row?.detail ?? "").split(/(?<=\.) /)[0].replace(/[^.!?]$/, "$&.");
+  return `Fix ${human(check).toLowerCase()}.` + (first ? " " + first[0].toUpperCase() + first.slice(1) : "");
+}
+// The newest run failed for the request still open, so one of its failures can be answered by a
+// correction aimed at a part it names. Returns that part, or null. The service checks all of it again.
+/** @param {string[]} ids */
+function correctable(ids) {
+  if (!composer?.correctable() || !info?.attempt || info.attempts?.[0]?.attempt !== info.attempt) return null;
+  if (runs.some((row) => Number(row.id) > Number(run))) return null;
+  return ids.find((id) => parts.some((m) => m.id === id)) ?? null;
+}
+function tryCorrection(check, part, words) {
+  if (playback) stopMotion(false);
+  if (inspecting) leave();
+  if (stack.length) close();
+  composer.correct({ attempt: info.attempt, check, part, name: named(part), label: human(check), proposal: words });
+  say(`Correcting ${human(check)} for ${named(part)}. Edit the request, then choose Correct.`);
+}
+
 // Rigid transforms as a 3x3 rotation then a translation, the same rule simulate.py replays.
 function turn(axis, angle, origin) {
   const [x, y, z] = axis,
@@ -1077,6 +1116,11 @@ function failed(mark) {
     const between = !p.record.trace.time_s.some((t) => same(t, mark.at_s));
     const how = "Exact pose at the failing instant" + (between ? ", between two saved samples." : ".");
     node("small", how, box);
+    const part = correctable(mark.failure.parts);
+    if (part) {
+      const words = proposal(mark.check, mark.failure);
+      button("Try correction", box, () => tryCorrection(mark.check, part, words)).dataset.action = "correct";
+    }
   } else {
     box.append(human(mark.check) + " fails here.");
     node("small", "Pose interpolated from the saved samples. Rebuild to record the exact pose and parts.", box);
@@ -1420,7 +1464,8 @@ async function connect() {
 
 // Compare a single stable part ID using two verified meshes and one shared camera.
 let comparison;
-async function comparePart(id, number) {
+/** @param {string} id @param {string} number @param {string} [earlier] a failed run a correction answered */
+async function comparePart(id, number, earlier) {
   if (!comparison) {
     const dialog = document.createElement("dialog");
     dialog.id = "comparison";
@@ -1451,8 +1496,8 @@ async function comparePart(id, number) {
   try {
     const history = await read("runs");
     const index = history.findIndex(row => row.id === number);
-    if (index < 0 || !history[index + 1]) throw new Error();
-    const previous = history[index + 1].id;
+    if (index < 0 || !(earlier || history[index + 1])) throw new Error();
+    const previous = earlier || history[index + 1].id;
     const models = await Promise.all([previous, number].map(key => read(key + "/model")));
     if (comparison.generation !== version) return;
     const meshes = models.map(model => model.meshes.find(mesh => mesh.id === id));
@@ -1490,7 +1535,7 @@ async function comparePart(id, number) {
       camera.redraw();
     }
     buttons.forEach((button, i) => {
-      button.textContent = i ? "After · " + number : "Before · " + previous;
+      button.textContent = i ? "After · " + number : "Before · " + previous + (earlier ? " (failed)" : "");
       button.onclick = () => show(i);
     });
     show(1);

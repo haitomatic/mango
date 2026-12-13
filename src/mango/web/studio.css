@@ -370,6 +370,9 @@ canvas:active {
   color: var(--soft);
   font-size: 13px;
 }
+#play-failure button {
+  margin-top: 8px;
+}
 #play-legend {
   display: flex;
   flex-wrap: wrap;
@@ -904,7 +907,9 @@ body[data-design] #result { padding: 10px; }
   max-width: 100%;
   overflow-wrap: anywhere;
 }
-#design li button { margin-top: 8px; }
+#design li button { display: inline-flex; margin-top: 8px; }
+#design li small { display: block; margin-top: 2px; color: var(--soft); }
+#design li button + button { margin-left: 8px; }
 #comparison {
   width: min(640px, 94vw);
   max-height: 92dvh;
