@@ -1,0 +1,32 @@
+{
+  "format_version": 1,
+  "currency": "USD",
+  "region": "US",
+  "quotes": [
+    {
+      "id": "drive_motor", "name": "Pololu 5133", "part_number": "5133",
+      "seller": "Pololu", "date": "2026-12-13", "unit_cents": 2995,
+      "url": "https://www.pololu.com/product/5133"
+    },
+    {
+      "id": "motor_driver", "name": "Pololu 2130 DRV8833", "part_number": "2130",
+      "seller": "Pololu", "date": "2026-12-13", "unit_cents": 1095,
+      "url": "https://www.pololu.com/product/2130"
+    },
+    {
+      "id": "controller", "name": "Raspberry Pi Pico", "part_number": "SC0915",
+      "seller": "DigiKey", "date": "2026-12-13", "unit_cents": 459,
+      "url": "https://www.digikey.com/en/products/detail/raspberry-pi/SC0915/13624793"
+    },
+    {
+      "id": "battery_pack", "name": "Spektrum SPMX8001S30", "part_number": "SPMX8001S30",
+      "seller": "Horizon Hobby", "date": "2026-12-13", "unit_cents": 899,
+      "url": "https://www.horizonhobby.com/product/1s-3.7v-800mah-30c-li-po-battery-jst-rcy/SPMX8001S30.html"
+    },
+    {
+      "id": "boost", "name": "Pololu 4013 U3V40F6", "part_number": "4013",
+      "seller": "Pololu", "date": "2026-12-13", "unit_cents": 995,
+      "url": "https://www.pololu.com/product/4013"
+    }
+  ]
+}

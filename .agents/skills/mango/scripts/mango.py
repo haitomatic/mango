@@ -112,9 +112,13 @@ def review(run, plan, report, simulation=None, records=None, electrical=None):
     rows = [fields, *([part[k] for k in fields] for part in plan["parts"])]
     write_csv(run / "BOM.csv", rows)
     if records:
+        import costing
         from components import quantity_rows
 
         write_csv(run / "quantities.csv", quantity_rows(records))
+        estimate = costing.from_source(run / "source")
+        dump(run / "costs.json", estimate)
+        write_csv(run / "costs.csv", costing.rows(estimate))
 
     has_electrical = electrical is not None
     lines = [
@@ -127,7 +131,7 @@ def review(run, plan, report, simulation=None, records=None, electrical=None):
             "[Explore in 3D](preview.html) · "
             + ("[Trajectory](trajectory.svg) · " if simulation else "")
             + "[STEP](assembly.step) · [Parts](BOM.csv) · "
-            + ("[Quantities](quantities.csv) · " if records else "")
+            + ("[Quantities](quantities.csv) · [Costs](costs.csv) · " if records else "")
             + (
                 "[Wiring](wiring.svg) · [Connections](connections.csv) · "
                 "[Electrical analysis](electrical.json) · "
@@ -159,6 +163,7 @@ def review(run, plan, report, simulation=None, records=None, electrical=None):
     if records:
         from components import summary
 
+        lines.extend(["", *costing.summary(estimate)])
         lines.extend(["", "## Components", "", *summary(records)])
     meshes = sorted((run / "print").glob("*.stl"))
     if meshes:

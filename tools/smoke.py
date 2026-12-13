@@ -38,6 +38,7 @@ REPO = Path(__file__).resolve().parents[1]
 # a packaging change that drops a resource must fail here rather than redefine "complete".
 WHEEL_REQUIRED = (
     "mango/__init__.py",
+    "mango/bom.py",
     "mango/cli.py",
     "mango/drive.py",
     "mango/drive.json",
@@ -53,6 +54,8 @@ WHEEL_REQUIRED = (
     "mango/skill/SKILL.md",
     "mango/skill/references/project.md",
     "mango/skill/scripts/components.py",
+    "mango/skill/scripts/costing.py",
+    "mango/skill/scripts/prices.json",
     "mango/skill/scripts/electronics.py",
     "mango/skill/scripts/lock.py",
     "mango/skill/scripts/mango.py",
@@ -396,7 +399,7 @@ class Smoke:
             "assembly.step", "preview.html", "BOM.csv", "review.md", "report.json", "manifest.json",
             "print/deck.stl", "source/intent.txt", "source/plan.json", "source/model.py",
             "source/guide.md", "source/extras/square.py", "simulation.json", "trace.csv", "trajectory.svg",
-            "source/components.json",
+            "source/components.json", "costs.csv", "costs.json",
         }
         expect(required <= present, f"Run 001 lacks {sorted(required - present)}")
         prints = sorted(p for p in present if p.startswith("print/"))
