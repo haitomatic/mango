@@ -148,6 +148,33 @@ class StudioTests(unittest.TestCase):
                 self.assertIn("balance.json", changed["decision"]["headline"])
                 self.assertNotIn("balance", changed)
 
+    def test_freshness_and_new_runs_are_checked_while_open(self):
+        with tempfile.TemporaryDirectory() as folder:
+            project = Path(folder)
+            make_run(project, "001")
+            with session(project) as get:
+                self.assertEqual(json.loads(get("001/summary")[1])["decision"]["state"], "ready")
+                # An edit made while Studio is open shows on the next read, not after a restart.
+                (project / "plan.json").write_text("{}")
+                self.assertEqual(json.loads(get("001/summary")[1])["decision"]["state"], "stale")
+                self.assertFalse(json.loads(get("runs")[1])[0]["current"])
+                # A rebuild is listed first, and the earlier run points to it.
+                make_run(project, "002")
+                self.assertEqual([(r["id"], r["current"]) for r in json.loads(get("runs")[1])],
+                                 [("002", True), ("001", False)])
+                earlier = json.loads(get("001/summary")[1])["decision"]
+                self.assertEqual((earlier["state"], earlier["actions"][0]["id"]), ("previous", "latest"))
+                # A newer build that failed is never offered, and the newest reviewable run says so.
+                (project / "runs/003").mkdir()
+                (project / "runs/003/report.json").write_text(
+                    json.dumps({"format_version": 1, "status": "failed", "checks": []})
+                )
+                self.assertEqual([r["id"] for r in json.loads(get("runs")[1])], ["002", "001"])
+                self.assertEqual(get("003/summary")[0], 404)
+                found = json.loads(get("002/summary")[1])["decision"]
+                self.assertEqual(found["state"], "previous")
+                self.assertIn("did not reach review", found["headline"])
+
     def test_an_approved_run_and_an_edited_design(self):
         with tempfile.TemporaryDirectory() as folder:
             project = Path(folder)

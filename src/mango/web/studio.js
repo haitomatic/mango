@@ -636,9 +636,14 @@ async function load() {
   selected = null;
   isolated = null;
   try {
-    const [summary, model] = await Promise.all([read(run + "/summary"), read(run + "/model")]);
+    const [summary, model, list] = await Promise.all([
+      read(run + "/summary"),
+      read(run + "/model"),
+      read("runs"),
+    ]);
     if (n !== request) return;
     info = summary;
+    runs = list;
     parts = view.load(model);
     get("name").textContent = model.name;
     document.title = model.name + " · Mango Studio";
@@ -654,6 +659,32 @@ async function load() {
     if (n === request) message.textContent = error.message;
   }
 }
+// Returning to the tab rechecks the open run: the design may have been edited or rebuilt meanwhile.
+async function refresh() {
+  if (!info) return;
+  const n = request;
+  try {
+    const [summary, list] = await Promise.all([read(run + "/summary"), read("runs")]);
+    if (n !== request || !info) return;
+    runs = list;
+    if (JSON.stringify(summary.decision) === JSON.stringify(info.decision)) return;
+    info.decision = summary.decision;
+    // The action buttons are rebuilt. Keep focus on the same action if it is still offered.
+    const focused = /** @type {HTMLElement} */ (document.activeElement)?.dataset?.action;
+    result();
+    if (focused) /** @type {HTMLElement|null} */ (get("actions").querySelector(`[data-action="${focused}"]`))?.focus();
+    if (inspecting) get("result").hidden = true;
+    if (inspecting || stack.length) context();
+    say(`${info.decision.revision}. ${info.decision.headline}`);
+  } catch (error) {
+    if (n !== request) return;
+    get("message").hidden = false;
+    get("message").textContent = error.message;
+  }
+}
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible") refresh();
+});
 try {
   runs = await read("runs");
   run = runs[0].id;
