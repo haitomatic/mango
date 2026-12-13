@@ -16,7 +16,7 @@ Read [Mango and Makeable](PRODUCT.md) for the public product comparison, evidenc
 
 | Priority | Implementation and acceptance |
 | --- | --- |
-| Next · [Project-defined component changes](#m32a-project-interfaces) | M3.2A reproduces both Doodle boards from a declared slot with unchanged generated files. [M3.2B](#m32b-compatibility-and-placement) checks a proposed board against the reviewed run before rebuilding. Next, rebuild and undo against fresh builds (M3.2C) and prove the resolver on a second design (M3.2D). |
+| Next · [Project-defined component changes](#m32a-project-interfaces) | M3.2A reproduces both Doodle boards from a declared slot with unchanged generated files. [M3.2B](#m32b-compatibility-and-placement) checks a proposed board against the reviewed run before rebuilding. [M3.2C](#m32c-rebuild-and-recovery) changes and undoes parts with every run matching a fresh build. Next, prove the resolver on a second design and offer undo on success (M3.2D). |
 | P0 · Recovery | Local changes distinguish a queued stop from a saved checkpoint, isolate drafts by workspace and refresh the terminal provider list. Verify an immediate stop on create and resume, a normal pause after planning starts, blocked browser storage, a removed recent project and malformed session data. Never submit a replacement request automatically. |
 | P0 · Playback | [Motion math](../src/mango/web/motion.js) is independent of the DOM. Its camera bounds handle large point counts without argument spreading. The failures list skips unrelated review context. Profile time and peak memory on long runs separately from CAD time. Recheck changed artifacts before displaying or accepting them. |
 | Implemented · First visit | A blank design opens with a rotatable Doodle, prompt and **Try Doodle**. The example has a separate project, journal and write token. **Back to design** restores the draft from tab storage. Repeated clicks in one session reuse the example. Check restricted browser storage and cross-session recovery before promising durable drafts. |
@@ -238,7 +238,7 @@ The terminal and skill share one build pipeline. Keep engineering decisions in t
 1. The CLI uses `workflow.begin`. Studio uses `Jobs.submit` and the design adapter under the existing writer lock. Both paths share request preparation. Mango reserves a project and saves the request, intent, provider, three attempts and empty acceptance criteria in `.mango.json` (format 1). The phase is `design`, `publish`, `build`, `demo` or `done`. Every writer holds `.mango/lock`. A completed session may still await approval.
 2. The adapter sends the brief, the [provider contract](../src/mango/contract.md), the geometry instructions, the current design, any component records without reviewers' names, and any repair evidence, with local paths redacted, through stdin. The reply has exactly `plan`, `geometry` and `guide`. Each reply uses one of three attempts for the request, across restarts. The first valid plan freezes the acceptance criteria.
 3. Mango first saves the validated reply in the session (phase `publish`), then writes `intent.txt`, `plan.json` (format 3), `guide.md`, `extras/geometry.json` (format 1) and the bundled compiler as `model.py`. A resume finishes an interrupted save, but refuses to overwrite a file edited in between. The session records the compiler digest. A model is replaceable if its digest matches that record, the bundled compiler or a released one. Any other `model.py` is custom, and revising it creates a separate project.
-4. The helper snapshots inputs, including any `components.json`, into `runs/NNN/source/`, executes synthesis separately and verifies `assembly.step`. It replays any motion commands and checks any component records. A successful run includes `report.json`, `review.md`, `BOM.csv`, `preview.html`, `manifest.json`, the replay's files and STLs for designated print parts. A failed run may contain only a report and partial evidence. It writes `attempt.json` instead of a manifest, listing the hash of every file it kept, and never becomes a candidate.
+4. The helper snapshots inputs, including any `components.json`, into `runs/NNN/source/`, executes synthesis separately and verifies `assembly.step`. It replays any motion commands and checks any component records. A successful run includes `report.json`, `review.md`, `BOM.csv`, `preview.html`, `manifest.json`, the replay's files and STLs for designated print parts. A failed run may contain only a report and partial evidence. It writes `attempt.json` instead of a manifest, listing the hash of every file it kept, and never becomes a candidate. The helper builds in `runs/.staging/NNN` and renames the folder into place once every file matches that record, so an interrupted build never leaves a numbered run.
 5. The candidate ID combines the run number and the first 12 hexadecimal characters of the SHA-256 digest of the manifest. Approval rechecks the latest run, original sources and archived bytes, then creates `releases/vNNN.zip` with `approval.json`. Never modify an approved run to add new evidence.
 
 **Change hazards.** The provider contract and the skill's project contract share one example plan, and a test keeps them identical. The browser for project history and the helper independently compute candidate validity. The terminal and Studio take result wording and action order from `decision.py`, so change them there rather than in one surface. The wheel remaps skill and demo directories, and the smoke test lists every runtime resource. Changing a released compiler requires adding its digest to `LEGACY_COMPILERS`. Changing a format requires a version increase, a legacy reader and a fixture made by the released code.
@@ -327,7 +327,7 @@ The [last full CI run](https://github.com/keivalya/mango/actions/runs/4915186249
 **Status · implemented on branch `m3.2a-interfaces`.** See [Project interfaces](milestones/M3.2.md#project-interfaces) for the format and evidence. [interfaces.py](../src/mango/interfaces.py) validates format 1 and resolves a catalog part into a slot. The Doodle slot lives in [doodle_interfaces.json](../src/mango/doodle_interfaces.json), and terminal roles live with each SKU in [drive.json](../src/mango/drive.json). The generator, Studio session and Doodle adapter take the origin, driver pins and offered boards from the resolver. Generated inputs for all eight combinations match `5d807e3` byte for byte. A real-CAD Doodle Power workspace made before the change swapped to 2135 and back with no failed checks. Still open:
 
 - Mounting holes are unrecorded for both boards, so placement stays unverified.
-- The 2130 plan still has no clearance check. Adding one changes existing projects and needs the migration path in M3.2C.
+- The 2130 plan still has no clearance check. Adding one changes existing projects. M3.2C left it open: see its status.
 - The netlist template in the skill still names the two boards. M3.2B now generates project nets from the resolved roles. The checker keeps the template as its reference.
 - Projects do not yet carry their own `interfaces.json`. Prompt-created projects need it before M3.2D can offer changes.
 
@@ -347,7 +347,6 @@ The [last full CI run](https://github.com/keivalya/mango/actions/runs/4915186249
 - Connector positions and mounting holes are unrecorded, so those two checks stay unavailable.
 - Separation compares bounding boxes. A board whose box is too close is refused even if its solid would clear.
 - Proposals cover the Doodle driver slot only. Motor pairs still change without a pre-build check.
-- After a failed rebuild the newest run has no candidate, so Studio refuses further changes. This predates M3.2B. Recovery belongs to M3.2C.
 
 #### M3.2C Rebuild and recovery
 
@@ -362,6 +361,13 @@ The [last full CI run](https://github.com/keivalya/mango/actions/runs/4915186249
 Record the base run, requirement digest, selected SKUs and model hashes with the job. Check the base again under the project lock. Stage generated files, verify the manifest and publish once. A retry after interruption must converge on the same selection. Refuse to overwrite external edits. An undo creates a fresh candidate and keeps previous approvals attached to their exact runs.
 
 **Exit.** Change driver, change motors, undo motors, then undo driver. Compare each result to a fresh build with the same inputs. Ignore timestamps and run IDs only. Test a stale second tab, a corrupted STEP, cancellation during generation and reopening after a partial write. An approved ZIP must contain only the selected geometry and matching wiring.
+
+**Status · implemented on branch `m3.2c-recovery`.** See [Rebuild and recovery](milestones/M3.2.md#rebuild-and-recovery). The session records each change with its base candidate, a requirement digest, the selected motor, driver and power profile, and the STEP hashes. Under the project lock the Doodle adapter checks the inputs, the base and what the change must preserve, and checks again before its first write. The CAD helper builds in `runs/.staging` and publishes a run with one rename once its files match their record. An interrupted change resumes to the same selection. An undo rebuilds the earlier selection as a new run and leaves approvals on their runs. A failed change keeps its base as the candidate, so Studio offers **Undo change** and accepts another change. On real CAD, [change_parity.py](../tools/change_parity.py) changed the driver, changed the motors, undid both and resumed a stopped change. Each run matched a fresh build of its selection, apart from timestamps, IDs and STEP colour-style order, and the approved ZIP held only the selected geometry with matching wiring. Still open:
+
+- Price-only changes have no job yet. Only the read-only BOM comparison exists.
+- Studio offers **Undo change** only after a failed change. The job service already accepts an undo of any recorded change. Undo after a success comes with **Compare** in M3.2D.
+- The 2130 plan still has no clearance check. Adding one changes the inputs existing 2130 projects must match, so it needs versioned inputs that keep older projects valid.
+- Every change rebuilds everything, about 63 s here. Add caching only after timing each stage, and keep `tools/change_parity.py` passing.
 
 #### M3.2D Studio and prompt-created projects
 
@@ -387,6 +393,7 @@ Rebuild Doodle Drive and Power with both motor pairs and both drivers. Keep the 
 uv run --frozen python -m unittest discover -s tests -p test_interfaces.py
 uv run --frozen python -m unittest discover -s tests -p test_proposal.py
 uv run --frozen python -m unittest discover -s tests -p test_drive.py
+uv run --frozen python -m unittest discover -s tests -p test_rebuild.py
 uv run --frozen python -m unittest discover -s tests -p test_electronics.py
 uv run --frozen python -m unittest discover -s tests -p test_studio_jobs.py
 ```
@@ -572,6 +579,6 @@ First task for the next contributor
 
 1. **Engineering core** · [M3.2A](#m32a-project-interfaces) is implemented with the two board fixtures and a legacy plan. Build M3.2B proposals on the same resolver.
 2. **CAD and electronics** · [M3.2B](#m32b-compatibility-and-placement) has one independent failure per constraint. Record connector positions and mounting holes so those checks stop being unavailable.
-3. **Workflow** · Use the existing interrupted driver swap test as the starting point for M3.2C. Compare clean builds before optimizing.
+3. **Workflow** · [M3.2C](#m32c-rebuild-and-recovery) rebuilds and undoes changes that match clean builds. Measure build time per stage before adding any cache, and rerun `tools/change_parity.py` against it.
 4. **Studio** · Capture the second project and its expected comparison for M3.2D. Keep approval and export checks in the browser journey.
 5. **Verification** · Record the M3.2E matrix, unresolved assumptions and reproduction commands in the milestone notes before starting M4.
