@@ -129,7 +129,7 @@ For a working example, [prepare the local motor and driver models](milestones/M3
 
 The picker is specific to managed Doodle Drive and Doodle Power examples. Ordinary Doodle uses placeholder geometry. Local vendor models are included in project snapshots and approved ZIPs. Check redistribution terms before sharing. See [the measured comparison](milestones/M3.2.md#verified-swap).
 
-To try a smaller board, [add the second driver model](milestones/M3.2.md#change-motor-drivers-in-studio) before starting Studio. Choose **Review → Motor driver → Pololu 2135 → Change driver**. Compare the boards in 3D or download the new wiring.
+To try a smaller board, [add the second driver model](milestones/M3.2.md#change-motor-drivers-in-studio) before starting Studio. Choose **Review → Motor driver → Pololu 2135**. Before anything is rebuilt, Mango checks the board against the version on screen. **Fits** says how many checks passed and what it could not check yet, such as mounting holes. **Can’t change** gives the first problem, and **Change driver** stays hidden. A board offered under **Try** passes the same checks. Choose **Change driver**, then compare the boards in 3D or download the new wiring. If the rebuilt model fails a check, Studio opens that failed run. The earlier version stays in **History**.
 
 Run `mango drive doodle` after the demo. It compares the exported design with a Pololu 5133 pair and a 2130 driver. **Expect a mismatch** on the original design. The motor exceeds the reserved space and has a different encoder scale. See the [reference study](milestones/M3.2.md) for vendor sources, local STEP reimport and report interpretation. No hardware is needed.
 

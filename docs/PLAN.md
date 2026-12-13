@@ -16,7 +16,7 @@ Read [Mango and Makeable](PRODUCT.md) for the public product comparison, evidenc
 
 | Priority | Implementation and acceptance |
 | --- | --- |
-| Next · [Project-defined component changes](#m32a-project-interfaces) | M3.2A reproduces both Doodle boards from a declared slot with unchanged generated files. Next, prove the same resolver on a second design and return proposals with findings ([M3.2B](#m32b-compatibility-and-placement)). Keep the existing picker available while this work lands. |
+| Next · [Project-defined component changes](#m32a-project-interfaces) | M3.2A reproduces both Doodle boards from a declared slot with unchanged generated files. [M3.2B](#m32b-compatibility-and-placement) checks a proposed board against the reviewed run before rebuilding. Next, rebuild and undo against fresh builds (M3.2C) and prove the resolver on a second design (M3.2D). |
 | P0 · Recovery | Local changes distinguish a queued stop from a saved checkpoint, isolate drafts by workspace and refresh the terminal provider list. Verify an immediate stop on create and resume, a normal pause after planning starts, blocked browser storage, a removed recent project and malformed session data. Never submit a replacement request automatically. |
 | P0 · Playback | [Motion math](../src/mango/web/motion.js) is independent of the DOM. Its camera bounds handle large point counts without argument spreading. The failures list skips unrelated review context. Profile time and peak memory on long runs separately from CAD time. Recheck changed artifacts before displaying or accepting them. |
 | Implemented · First visit | A blank design opens with a rotatable Doodle, prompt and **Try Doodle**. The example has a separate project, journal and write token. **Back to design** restores the draft from tab storage. Repeated clicks in one session reuse the example. Check restricted browser storage and cross-session recovery before promising durable drafts. |
@@ -328,7 +328,7 @@ The [last full CI run](https://github.com/keivalya/mango/actions/runs/4915186249
 
 - Mounting holes are unrecorded for both boards, so placement stays unverified.
 - The 2130 plan still has no clearance check. Adding one changes existing projects and needs the migration path in M3.2C.
-- The netlist template in the skill still names the two boards. M3.2B should generate nets from the resolved roles.
+- The netlist template in the skill still names the two boards. M3.2B now generates project nets from the resolved roles. The checker keeps the template as its reference.
 - Projects do not yet carry their own `interfaces.json`. Prompt-created projects need it before M3.2D can offer changes.
 
 #### M3.2B Compatibility and placement
@@ -341,6 +341,13 @@ The [last full CI run](https://github.com/keivalya/mango/actions/runs/4915186249
 4. Add a deliberately incompatible test fixture. An oversized board, a missing logic rail and a duplicated GPIO must each fail independently. Offer a compatible alternative only if it passes the same checks.
 
 **Exit.** Repeating a proposal yields the same result. A rejected proposal leaves inputs, history, selected run and approval unchanged. A geometry failure after regeneration remains inspectable as a failed attempt.
+
+**Status · implemented on branch `m3.2b-compatibility`.** See [Compatibility before rebuilding](milestones/M3.2.md#compatibility-before-rebuilding) for the checks and evidence. [proposal.py](../src/mango/proposal.py) checks a catalog board against the base run, verified against its manifest. It returns the transform, pin map, changed nets, affected outputs and findings tagged R2. The Doodle generator writes its netlist through the same rewiring, and generated inputs for all eight combinations are unchanged. Studio checks the selected board before offering **Change driver**. The adapter refuses a blocked change before creating a job. On real CAD the predicted driver gap matched the rebuilt solids for both boards. Still open:
+
+- Connector positions and mounting holes are unrecorded, so those two checks stay unavailable.
+- Separation compares bounding boxes. A board whose box is too close is refused even if its solid would clear.
+- Proposals cover the Doodle driver slot only. Motor pairs still change without a pre-build check.
+- After a failed rebuild the newest run has no candidate, so Studio refuses further changes. This predates M3.2B. Recovery belongs to M3.2C.
 
 #### M3.2C Rebuild and recovery
 
@@ -378,6 +385,7 @@ Rebuild Doodle Drive and Power with both motor pairs and both drivers. Keep the 
 
 ```sh
 uv run --frozen python -m unittest discover -s tests -p test_interfaces.py
+uv run --frozen python -m unittest discover -s tests -p test_proposal.py
 uv run --frozen python -m unittest discover -s tests -p test_drive.py
 uv run --frozen python -m unittest discover -s tests -p test_electronics.py
 uv run --frozen python -m unittest discover -s tests -p test_studio_jobs.py
@@ -563,7 +571,7 @@ First task for the next contributor
 ### First assignments
 
 1. **Engineering core** · [M3.2A](#m32a-project-interfaces) is implemented with the two board fixtures and a legacy plan. Build M3.2B proposals on the same resolver.
-2. **CAD and electronics** · Agree on the transform and signal-role examples before implementing M3.2B. Supply one independent failure per constraint.
+2. **CAD and electronics** · [M3.2B](#m32b-compatibility-and-placement) has one independent failure per constraint. Record connector positions and mounting holes so those checks stop being unavailable.
 3. **Workflow** · Use the existing interrupted driver swap test as the starting point for M3.2C. Compare clean builds before optimizing.
 4. **Studio** · Capture the second project and its expected comparison for M3.2D. Keep approval and export checks in the browser journey.
 5. **Verification** · Record the M3.2E matrix, unresolved assumptions and reproduction commands in the milestone notes before starting M4.
