@@ -82,6 +82,29 @@ class WorkflowTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.resume()).candidate, result.candidate)
         self.assertEqual(self.generate.await_count, 3)
 
+    async def test_kernel_failure_repair_prompt_is_concise_and_private(self):
+        # Declarative validation passes. Only the CAD kernel finds that this cut misses the plate.
+        missed = json.loads(response())
+        missed["geometry"]["base"]["steps"].append(
+            {"op": "cut", "shape": "cylinder", "radius": 2, "height": 5, "at": [500, 0, 0]}
+        )
+        self.generate.side_effect = [json.dumps(missed), response()]
+        result = await self.resume()
+        self.assertEqual(result.status, "review")
+        repair = self.generate.await_args_list[1].args[1]
+        diagnostic = repair.split("REPAIR DIAGNOSTIC")[1]
+        self.assertIn("base.steps[1] cut misses the part", diagnostic)
+        self.assertLess(len(diagnostic), 200)
+        for private in (str(self.project), str(Path.home()), "Traceback"):
+            self.assertNotIn(private, repair)
+
+    def test_redact_local_paths(self):
+        home = str(Path.home())
+        text = f"{self.project}/runs/001 failed; helper at {home}/tools/mango.py"
+        self.assertEqual(
+            workflow.redact(text, self.project), "PROJECT/runs/001 failed; helper at ~/tools/mango.py"
+        )
+
     async def test_invalid_payload_stops_without_writing_or_running_code(self):
         unsupported = json.loads(response())
         unsupported["model.py"] = "raise AssertionError"
@@ -115,6 +138,28 @@ class WorkflowTests(unittest.IsolatedAsyncioTestCase):
         self.generate.assert_awaited_once()
         self.assertEqual(self.generate.await_args.kwargs["model"], "test-model")
         self.assertIn(BRIEF, self.generate.await_args.args[1])
+
+    async def test_interrupt_during_verification_then_resume_without_a_model_call(self):
+        self.generate.return_value = response()
+        verifying = asyncio.Event()
+
+        def emit(line):
+            if line.startswith("Verify"):
+                verifying.set()
+
+        task = asyncio.create_task(workflow.resume(self.project, emit=emit))
+        await asyncio.wait_for(verifying.wait(), timeout=120)
+        task.cancel()  # The helper is still importing the kernel to read back the STEP file.
+        with self.assertRaises(asyncio.CancelledError):
+            await task
+        interrupted = self.project / "runs/001"
+        self.assertFalse((interrupted / "manifest.json").exists())
+        self.assertIsNone(workflow.runner.snapshot(self.project).candidate)
+        self.assertEqual(workflow.session(self.project)["phase"], "build")
+        result = await self.resume()
+        self.assertEqual((result.status, result.run.name), ("review", "002"))
+        self.generate.assert_awaited_once()
+        self.assertFalse((interrupted / "manifest.json").exists())  # Kept as evidence, never a candidate
 
     async def test_custom_model_revision_preserves_source(self):
         original = workflow.demo(destination=self.root / "original")

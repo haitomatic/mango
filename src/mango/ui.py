@@ -114,6 +114,7 @@ class Studio(App):
                     yield Button("Guide", id="guide")
                     yield Button("Revise", id="revise")
                     yield Button("Resume", id="resume")
+                    yield Button("Discard", id="discard")
                     yield Button("Approve", id="approve", classes="primary")
                     yield Button("Home", id="new")
         yield Static("", id="keys")
@@ -252,9 +253,10 @@ class Studio(App):
         try:
             if action == "resume":
                 await workflow.resume(self.project, self.progress, self.override, self.model)
+            elif action == "approve":
+                await workflow.approve(self.project, self.result.candidate, self.progress)
             else:
-                candidate = self.result.candidate if action == "approve" else None
-                await runner.run(self.project, action, candidate, self.progress)
+                await workflow.build(self.project, self.progress)
         except asyncio.CancelledError:
             message = "Stopped. Your project is saved."
         except (OSError, RuntimeError, ValueError, KeyError, TypeError) as exc:
@@ -270,7 +272,7 @@ class Studio(App):
             state = workflow.session(self.project)
         except (OSError, TypeError, ValueError) as exc:
             message, state = str(exc), {}
-        pending = state.get("phase") in ("design", "build", "demo")
+        pending = state.get("phase") in runner.PENDING
         if pending and not self.override and state.get("provider") in providers.PROVIDERS:
             self.provider = state["provider"]
             self.provider_label()
@@ -290,6 +292,9 @@ class Studio(App):
         problem = message or result.error or state.get("issue")
         if problem:
             report.append(str(problem) + "\n\n", RED)
+        if result.pending:
+            report.append(f"Unfinished request  {result.pending}\n", GOLD)
+            report.append("Any candidate below predates it. Resume or discard it.\n\n", MUTED)
         if result.archive:
             report.append(f"Archived  {result.archive}\n\n", MINT)
         report.append(f"{os.path.relpath(result.run or self.project)}\n\n", MUTED)
@@ -308,6 +313,7 @@ class Studio(App):
         self.query_one("#revise").display = (self.project / "plan.json").is_file()
         self.query_one("#approve").display = status == "review"
         self.query_one("#resume").display = pending
+        self.query_one("#discard").display = pending and state.get("phase") != "publish"
         self.query_one("#resume" if pending else "#scroll").focus()
 
     def toggle_guide(self):
@@ -341,6 +347,9 @@ class Studio(App):
                 field = self.query_one("#change", Input)
                 field.display = True
                 field.focus()
+            elif key == "discard":
+                self.notify(f"Dropped  {workflow.discard(self.project)}")
+                self.inspect_project()
             elif key == "approve":
                 self.push_screen(Approval(self.result), lambda ok: self.start("approve") if ok else None)
         except (ValueError, OSError, RuntimeError) as exc:

@@ -51,6 +51,9 @@ Projects are saved under `./robots/` in the directory where you run Mango. Use `
 | Continue an interrupted request | `mango resume doodle` |
 | Check whether the candidate still matches the files | `mango status doodle` |
 | Archive a specific reviewed candidate | `mango approve doodle CANDIDATE_ID` |
+| Drop an unfinished change request | `mango discard doodle` |
+
+An unfinished change shows as **pending** in `list`, `status` and `review`, and approval waits until it is finished or discarded. That way an earlier candidate cannot pass for the change. `review` also lists earlier runs and their IDs. Only one Mango process changes a project at a time. A second one stops with a conflict instead of waiting or overwriting.
 
 In the terminal, **Tab** moves between controls, **Esc** stops work or goes back, **Ctrl+N** returns to the workspace and **Ctrl+Q** quits. A stopped design keeps its project. If the design was saved before interruption, resume starts with the local build. Use `--plain` for a stream of progress lines and an exit code. Redirected output automatically uses this mode.
 
@@ -66,6 +69,8 @@ echo "Design a line-following rover under 100 mm wide" | mango --provider claude
 3. Each build creates a numbered `runs/NNN/` snapshot. Open `review.md` for the results. The folder includes `source/`, `preview.html`, `assembly.step`, `BOM.csv` and `report.json`. Successful builds include oriented STLs in `print/` for designated print parts.
 4. After you approve a candidate, Mango rechecks its ID and file hashes and writes `releases/vNNN.zip` once. Edits require a fresh build and review. Physical tests stay open.
 
+Plans, geometry, reports and sessions record a `format_version`. Mango reads projects made by 0.1.0 as they are. Before first saving one in the current format, it copies the original files to `.mango/legacy/`. A project written by a newer Mango is refused, unchanged, with a request to upgrade. A design request survives interruption at any point. Its validated reply is saved before any project file changes, the remaining repair attempts and original checks carry across restarts, and `mango resume` finishes an interrupted save without another model call.
+
 The CLI accepts text briefs. Geometry uses connected solids assembled from boxes, cylinders, cones and spheres, with rotations, additions and cuts. Printed parts still need slicing and fit checks. A stationary CAD model cannot certify strength, motion, electrical compatibility or real-world behavior. Mango does not order parts, operate hardware or flash firmware.
 
 ## Phase 0 skill and custom models
@@ -79,9 +84,11 @@ The skill and CLI share the [project format](.agents/skills/mango/references/pro
 ## Development
 
 ```sh
-uv sync --python 3.12
-uv run python -m unittest discover -s tests -v
-uv build
+uv sync --frozen --python 3.12
+uv run --frozen python -m unittest discover -s tests -v
+uv run --no-project --python 3.12 tools/smoke.py
 ```
 
-Tests use disposable workspaces, mock provider responses and real CAD exports. The suite includes terminal controls, cancellation, repair limits and approval integrity. Future work includes motion and load simulation, measured component libraries and hardware test feedback.
+Tests use disposable workspaces, mock provider responses and real CAD exports. The suite includes terminal controls, cancellation, repair limits, approval integrity and the contents of the built distributions.
+
+`tools/smoke.py` builds the sdist and wheel and rejects missing resources or private files. It installs the wheel outside the checkout with no provider CLI on PATH, then runs the Doodle demo, a deliberate failure, a rebuild and an approval. Every log and a `smoke-report.json` stay in its work folder. CI runs the suite and the smoke test on macOS and Linux. The [development plan](docs/PLAN.md) describes the milestones. Future work includes motion and load simulation, measured component libraries and hardware test feedback.

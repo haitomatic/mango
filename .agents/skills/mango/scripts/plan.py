@@ -3,10 +3,29 @@
 import math
 import re
 
+# Formats this version reads and writes. Files without format_version are legacy 0.1.0 data.
+PLAN_FORMAT = 1
+REPORT_FORMAT = 1
+RESERVED_PARTS = {"assembly", "format_version"}
+
 
 def require(condition, message):
     if not condition:
         raise ValueError(message)
+
+
+def format_version(data, name, supported):
+    """Return a file's format, 0 for legacy. Refuse newer formats before reading anything else."""
+    if not isinstance(data, dict) or "format_version" not in data:
+        return 0
+    version = data["format_version"]
+    require(type(version) is int and version >= 1, f"{name} needs an integer format_version")
+    if version > supported:
+        raise ValueError(
+            f"{name} uses format {version}, newer than this Mango reads ({supported}). "
+            "Upgrade Mango to open this project. Nothing was changed."
+        )
+    return version
 
 
 def number(value):
@@ -37,6 +56,7 @@ def records(plan, key, *fields):
 
 
 def validate(plan):
+    format_version(plan, "plan.json", PLAN_FORMAT)
     require(isinstance(plan, dict) and text(plan.get("name")), "Give the project a name")
     for key in ("assumptions", "interfaces"):
         values = plan.get(key)
@@ -48,7 +68,8 @@ def validate(plan):
     )
     requirements = {r["id"] for r in records(plan, "requirements", "text")}
     parts = {p["id"] for p in records(plan, "parts", "name", "material", "process")}
-    require("assembly" not in {p.lower() for p in parts}, "assembly is a reserved part ID")
+    reserved = RESERVED_PARTS & {p.lower() for p in parts}
+    require(not reserved, f"{', '.join(sorted(reserved))} is a reserved part ID")
     for part in plan["parts"]:
         if "print_rotation_deg" in part:
             angles = part["print_rotation_deg"]

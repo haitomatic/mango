@@ -1,6 +1,6 @@
 # Project contract
 
-Each project contains four editable files. Put any additional inputs, simulations, drawings or firmware in `extras/`. The runner snapshots these files at each build. Keep secrets, caches, symlinks and unrelated material out of the project.
+Each project contains four editable files. Put any additional inputs, simulations, drawings or firmware in `extras/`. The runner snapshots these files at each build. Keep secrets, caches, symlinks and unrelated material out of the project. Mango keeps its lock and any retained legacy files in `.mango/`, which is never a design input.
 
 | File | Contents |
 | --- | --- |
@@ -15,6 +15,7 @@ Here is a one-part example for a robot base. Expand it for the robot at hand. Us
 
 ```json
 {
+  "format_version": 1,
   "name": "Rover base",
   "build_volume_mm": [140, 140, 100],
   "assumptions": ["The printer has a 140 mm square bed."],
@@ -37,6 +38,7 @@ Here is a one-part example for a robot base. Expand it for the robot at hand. Us
 }
 ```
 
+- Set `format_version` to 1. Mango reads a plan without it as legacy 0.1.0 data and refuses a newer format instead of guessing. The part IDs `assembly` and `format_version` are reserved.
 - Use unique IDs with ASCII letters, numbers, underscores or hyphens. Use a separate part ID for every placed instance. List features in build order, with dependencies on earlier feature IDs only. Parameters are finite numbers.
 - For every printed part, add `print_rotation_deg` with rotations about fixed X, Y and Z axes applied in that order. Use `[0, 0, 0]` for a part already oriented for printing. Omit the field on purchased and reference parts. Optional `build_volume_mm` checks that each oriented print fits the available XYZ dimensions. Account for brims and margins yourself. The checks `interference`, `topology` and `bed_*` are reserved.
 - Give every requirement at least one check, including at least one `size` check overall. A numeric check takes inclusive `min`, `max` or both. Use tolerances appropriate to the requirement. The kernel allows 0.000001 units of numerical noise.
@@ -66,7 +68,9 @@ uv run "$SKILL/scripts/mango.py" build "$PROJECT"
 uv run "$SKILL/scripts/mango.py" status "$PROJECT"
 ```
 
-A build creates a new `runs/NNN/` containing `source/`, `assembly.step`, `preview.html`, `BOM.csv`, `review.md` and `report.json`. Successful builds also export designated print parts as separate `print/*.stl` files centered on the bed at Z = 0. On failure, inspect the report, terminal diagnostics and any partial artifacts. Edit project files only. Changes under `runs/` invalidate the candidate.
+The helper holds `.mango/lock` while it builds or approves. A second writer stops at once with a conflict, and the operating system releases the lock if a process dies. A plan or report from a newer Mango is refused before anything is written.
+
+A build creates a new `runs/NNN/` containing `source/`, `assembly.step`, `preview.html`, `BOM.csv`, `review.md` and `report.json`. Successful builds also export designated print parts as separate `print/*.stl` files centered on the bed at Z = 0. On failure, inspect the report, terminal diagnostics and any partial artifacts. A build issues a candidate only if the project files still match its snapshot when verification ends. Edit project files only. Changes under `runs/` invalidate the candidate.
 
 Only after explicit user approval of the reviewed candidate, substitute its ID in this command.
 

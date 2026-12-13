@@ -3,6 +3,7 @@
 import contextlib
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
@@ -10,6 +11,8 @@ from textual.widgets import Input
 
 from mango import workflow
 from mango.ui import Approval, Studio
+
+LEGACY = Path(__file__).resolve().parent / "fixtures/legacy-0.1.0.zip"
 
 
 class StudioTests(unittest.IsolatedAsyncioTestCase):
@@ -51,6 +54,25 @@ class StudioTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(app.page, "home")
             self.assertIn(app.project, app.paths)
             self.generate.assert_not_awaited()
+
+    async def test_unfinished_revision_hides_approval_until_discarded(self):
+        with zipfile.ZipFile(LEGACY) as archive:
+            archive.extractall("robots")
+        project = Path.cwd() / "robots/plate"
+        workflow.begin("Make the plate 70 mm wide.", "codex", revise=project)
+        app = Studio(project, "review", provider="codex")
+        async with app.run_test(size=(80, 24)) as pilot:
+            await pilot.pause()
+            self.assertIn("Unfinished request  Make the plate 70 mm wide.", app.report.plain)
+            self.assertTrue(app.query_one("#resume").display)
+            self.assertTrue(app.query_one("#discard").display)
+            self.assertFalse(app.query_one("#approve").display)
+            await pilot.click("#discard")
+            await pilot.pause()
+            self.assertEqual(app.result.pending, "")
+            self.assertTrue(app.query_one("#approve").display)
+            self.assertFalse(app.query_one("#discard").display)
+        self.generate.assert_not_awaited()
 
     async def test_prompt_failure_and_resume(self):
         self.generate.side_effect = RuntimeError("Provider disconnected")

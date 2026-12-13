@@ -1,7 +1,7 @@
 # Mango development plan and engineering handoff
 
 **Baseline** — 0.1.0, reviewed 12 December 2026  
-**Next milestone** — M1.1, a reproducible checkout and an automated offline build  
+**Milestones** — M1.1 (reproducible baseline) and M1.2 (project integrity) passed their exit tests locally. CI awaits the first push. See the [M1.1](milestones/M1.1.md) and [M1.2](milestones/M1.2.md) records.  
 **First new capability** — M2.1, a motion specification that can be checked against the exported assembly
 
 Mango should let a hobbyist describe a robot, see what it will do, discover problems before buying parts and build a working prototype with understandable instructions. Use one robot to prove that sequence end to end before expanding the range of machines. Start with **Doodle**, the two-wheel marker robot already in the repository.
@@ -44,21 +44,22 @@ The terminal and skill share one build pipeline. Keep engineering decisions in t
 | Commands, flags, project lookup | [cli.py](../src/mango/cli.py) | [CLI tests](../tests/test_cli.py), redirected stdin and exit codes |
 | Screens, progress, keyboard shortcuts | [ui.py](../src/mango/ui.py), [studio.tcss](../src/mango/studio.tcss) | [Terminal tests](../tests/test_studio.py), real terminal |
 | Provider launch, login, timeout, cancellation | [providers.py](../src/mango/providers.py) | [Adapter tests](../tests/test_providers.py) |
-| Prompt contract, file writes, repair and resume | [workflow.py](../src/mango/workflow.py) | [Workflow tests](../tests/test_workflow.py), [project contract](../.agents/skills/mango/references/project.md) |
+| Prompt contract, file writes, repair and resume | [workflow.py](../src/mango/workflow.py), [provider contract](../src/mango/contract.md) | [Workflow](../tests/test_workflow.py) and [integrity](../tests/test_integrity.py) tests, [project contract](../.agents/skills/mango/references/project.md) |
+| Format versions, locking, legacy projects | [plan.py](../.agents/skills/mango/scripts/plan.py), [lock.py](../.agents/skills/mango/scripts/lock.py), [workflow.py](../src/mango/workflow.py) | [Integrity tests](../tests/test_integrity.py) and the [0.1.0 fixture](../tests/fixtures/make_legacy.py) |
 | Shape vocabulary and parameter references | [geometry.py](../src/mango/geometry.py), [provider instructions](../src/mango/geometry.md) | [Geometry tests](../tests/test_geometry.py) and an exported STEP |
 | Subprocess progress and project status | [runner.py](../src/mango/runner.py) | [Runner tests](../tests/test_runner.py), agreement with the skill helper |
 | Planning, CAD, measurement, preview, archiving | [Skill entry point](../.agents/skills/mango/SKILL.md), [helper scripts](../.agents/skills/mango/scripts/) | [Kernel and approval tests](../tests/test_mango.py) |
-| Packaging and resources | [pyproject.toml](../pyproject.toml), [package paths](../src/mango/__init__.py) | Build the wheel from the source distribution and run it outside the repo |
+| Packaging and resources | [pyproject.toml](../pyproject.toml), [package paths](../src/mango/__init__.py) | [Smoke test](../tools/smoke.py) and its [inspection tests](../tests/test_smoke.py) |
 
 ### Follow one request
 
-1. `workflow.begin` reserves a project and saves the intent and provider selection in `.mango.json`. The session phase can be `design`, `build`, `demo` or `done`. A completed session may still await approval.
-2. The adapter sends the brief, format instructions and applicable previous design and repair evidence through stdin. The expected reply has exactly `plan`, `geometry` and `guide`. A new request can use one generation and two repair attempts per invocation. A later resume can start another loop.
-3. Mango writes `intent.txt`, `plan.json`, `guide.md`, `extras/geometry.json` and a copy of the bundled compiler as `model.py`. Custom models use the same `build(params)` interface. A revision of custom Python creates a separate project. Compiler identity currently depends on byte equality.
+1. `workflow.begin` reserves a project and saves the request, intent, provider, three attempts and empty acceptance criteria in `.mango.json` (format 1). The phase is `design`, `publish`, `build`, `demo` or `done`. Every writer holds `.mango/lock`. A completed session may still await approval.
+2. The adapter sends the brief, the [provider contract](../src/mango/contract.md), the geometry instructions, the current design and any repair evidence, with local paths redacted, through stdin. The reply has exactly `plan`, `geometry` and `guide`. Each reply uses one of three attempts for the request, across restarts. The first valid plan freezes the acceptance criteria.
+3. Mango first saves the validated reply in the session (phase `publish`), then writes `intent.txt`, `plan.json`, `guide.md`, `extras/geometry.json` (both format 1) and the bundled compiler as `model.py`. A resume finishes an interrupted save, but refuses to overwrite a file edited in between. The session records the compiler digest. A model is replaceable if its digest matches that record, the bundled compiler or a released one. Any other `model.py` is custom, and revising it creates a separate project.
 4. The helper snapshots inputs into `runs/NNN/source/`, executes synthesis separately and verifies `assembly.step`. A successful run includes `report.json`, `review.md`, `BOM.csv`, `preview.html`, `manifest.json` and STLs for designated print parts. A failed run may contain only a report and partial evidence.
 5. The candidate ID combines the run number and the first 12 hexadecimal characters of the SHA-256 digest of the manifest. Approval rechecks the latest run, original sources and archived bytes, then creates `releases/vNNN.zip` with `approval.json`. Never modify an approved run to add new evidence.
 
-**Change hazards.** The prompt extracts part of the Markdown contract by heading. The browser for project history and the helper independently compute candidate validity. The wheel remaps skill and demo directories. Test all three paths whenever changing headings, file layout or hashing.
+**Change hazards.** The provider contract and the skill's project contract share one example plan, and a test keeps them identical. The browser for project history and the helper independently compute candidate validity. The wheel remaps skill and demo directories, and the smoke test lists every runtime resource. Changing a released compiler requires adding its digest to `LEGACY_COMPILERS`. Changing a format requires a version increase, a legacy reader and a fixture made by the released code.
 
 ## 3. Reproduce the baseline
 
@@ -73,7 +74,7 @@ uv run --frozen python -m unittest discover -s tests -v
 uv run --frozen python examples/doodle/extras/square.py
 ```
 
-For a focused run replace the discovery arguments with `discover -s tests -p test_workflow.py -v`. Run the full suite before merging. When diagnosing a failure, record the OS, architecture, Python, uv, package and provider CLI versions, exact command, fixture and first failing check. Redact account details and private project contents.
+For a focused run replace the discovery arguments with `discover -s tests -p test_workflow.py -v`. `uv run --no-project --python 3.12 tools/smoke.py` automates the next two sections and writes `smoke-report.json` with every assertion. Run the full suite before merging. When diagnosing a failure, record the OS, architecture, Python, uv, package and provider CLI versions, exact command, fixture and first failing check. Redact account details and private project contents.
 
 ### Test the distribution in isolation
 
@@ -98,7 +99,7 @@ tail -5 build.log
 
 | Baseline observation | Expected result on the original Doodle fixture |
 | --- | --- |
-| Test discovery | 36 passing tests on the reference Mac. Report skips separately on other platforms. |
+| Test discovery | 36 passing tests at handoff, 45 after M1.1, on the reference Mac. Report skips separately on other platforms. |
 | Assembly | Nine valid solids, 100 × 84 × 92 mm, no detected overlap above 0.000001 mm³ |
 | Fit and print | Both wheel gaps 3 mm, marker gap 0.25 mm. Only `print/deck.stl` is generated, oriented at Z = 0, 78 × 84 × 17.5 mm. |
 | Review | Nine automatic passes, three manual checks, a candidate ID and no release ZIP |
@@ -134,11 +135,15 @@ Assign each role to a named person in the milestone tracker. One contributor can
 
 **Exit test.** A contributor with a clean checkout and no provider login follows section 3. Capture the jobs, versions, run report and any skipped tests. Break one packaged resource deliberately in a test fixture and verify that the smoke test detects it.
 
+**Status.** `tools/smoke.py`, `tests/test_smoke.py` and `.github/workflows/ci.yml` implement this milestone. The exit test passed on macOS with Python 3.11, 3.12 and 3.13. Linux and Windows results await the first CI run. Details and fixed defects are in [the M1.1 record](milestones/M1.1.md).
+
 **M1.2 — Project integrity.** Give plans, geometry, reports and session state explicit format versions. Read today's unversioned fixtures as legacy data. Migrate a copy, retain the original and refuse unknown future versions with a recovery message. Extract the provider contract into a maintained resource so changing a documentation heading cannot break generation. Record compiler version and digest separately from hand-edited source.
 
 Persist the original acceptance criteria, remaining repair count and current stage across restarts. Make the transition from validated response to saved project recoverable across all files. Serialize competing writers per project and recheck the input digest before publishing a result. Make pending revisions visible in list, status, review and approval. Keep previous candidates viewable and prevent a pending request from being mistaken for an approved revision.
 
 **Exit test.** Interrupt before and after each file write, during verification and during archive creation. Resume twice. Prove no mixed-generation files, silent overwrites, extra repair allowance or second model call for a saved build. Race two writers. One must receive a clear conflict. Run legacy fixtures and compare their measurements.
+
+**Status.** Implemented and passing locally on Python 3.11 to 3.13. `tests/test_integrity.py` holds the exit tests, and a project made by the 0.1.0 code is the legacy fixture. Details, decisions and open items are in [the M1.2 record](milestones/M1.2.md).
 
 ### Phase 2 · Simulate behavior before fabrication
 
@@ -271,4 +276,4 @@ First task for the next contributor
 | What physical tolerances and stop conditions are acceptable? | Before M5 trials | User intent, available measurement equipment and engineering review |
 | What distribution and support model should the beta use? | M6.2 | Licensing review, packaging evidence, usability results and maintainer capacity |
 
-**Next contributor's first change.** Implement an isolated wheel smoke test using section 3. Verify the packaged demo runs from a directory with no checkout or provider login, assert the expected report and print files, and confirm no archive exists before approval. Wire the test into CI and attach the first clean run. That result is the starting evidence for M1.1.
+**Next contributor's first change.** Commit and push the transfer so CI runs. Attach the first CI run to the M1.1 record, including the Linux and experimental Windows results. Then start M2.1 or M3.1. Both may proceed now that M1.2 has passed.

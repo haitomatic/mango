@@ -29,13 +29,17 @@ class RunnerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await run(self.project, "status"), result)
         with self.assertRaises(RuntimeError):
             await run(self.project, "approve")
-        with self.assertRaises(RuntimeError):
+        with self.assertRaisesRegex(RuntimeError, "^Use the exact candidate ID"):
             await run(self.project, "approve", "unreviewed")
         self.assertFalse((self.project / "releases").exists())
         approved = await run(self.project, "approve", result.candidate)
         self.assertTrue(approved.archive.is_file())
         self.assertEqual(approved.status, "approved")
         self.assertEqual(snapshot(self.project), approved)
+        receipt = approved.archive.read_bytes()
+        with self.assertRaisesRegex(RuntimeError, "^Run 001 is already approved"):
+            await run(self.project, "approve", result.candidate)
+        self.assertEqual(approved.archive.read_bytes(), receipt)
 
         for path in (self.project / "guide.md", result.run / "preview.html"):
             original = path.read_bytes()

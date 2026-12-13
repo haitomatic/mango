@@ -19,7 +19,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from zipfile import ZIP_DEFLATED, ZipFile
 
-from plan import require, validate
+import lock
+from plan import PLAN_FORMAT, REPORT_FORMAT, format_version, require, validate
 
 SCRIPTS = Path(__file__).resolve().parent
 SOURCES = ("intent.txt", "plan.json", "model.py", "guide.md")
@@ -102,6 +103,7 @@ def review(run, plan, report):
         "",
         "**Ready for design review**" if report["status"] == "review" else "**Repair needed**",
         "",
+        *([report["error"], ""] if report.get("error") else []),
         (
             "[Explore in 3D](preview.html) · [STEP](assembly.step) · [Parts](BOM.csv) · "
             "[Build guide](source/guide.md) · [Original prompt](source/intent.txt)"
@@ -137,8 +139,40 @@ def review(run, plan, report):
     (run / "review.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
+def run_model(source, step):
+    """Execute trusted model.py separately. Keep its traceback local and report its last line."""
+    try:
+        child = subprocess.run(
+            [sys.executable, "-B", SCRIPTS / "synthesize.py", step],
+            cwd=source,
+            stderr=subprocess.PIPE,
+            timeout=180,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        raise ValueError("model.py did not finish within 180 s") from None
+    if child.returncode:
+        log = child.stderr.decode("utf-8", errors="replace")
+        sys.stderr.write(log)
+        sys.stderr.flush()
+        lines = [line.strip() for line in log.splitlines() if line.strip()]
+        raise ValueError(
+            "model.py stopped with " + (lines[-1] if lines else f"exit status {child.returncode}")
+        )
+
+
+def refuse_newer(project):
+    """Stop before creating a run if a newer Mango wrote this plan."""
+    try:
+        plan = load(project / "plan.json")
+    except (OSError, ValueError):
+        return  # The build reports a missing or malformed plan in its own run
+    format_version(plan, "plan.json", PLAN_FORMAT)
+
+
 def build(project):
     project = project.resolve()
+    refuse_newer(project)
     run = project / "runs" / f"{latest(project) + 1:03d}"
     source = run / "source"
     run.mkdir(parents=True)
@@ -158,9 +192,7 @@ def build(project):
         before = manifest(source, files(source))
         step = run / "assembly.step"
         say("Build", "Generating assembly.step")
-        subprocess.run(
-            [sys.executable, "-B", SCRIPTS / "synthesize.py", step], cwd=source, check=True, timeout=180
-        )
+        run_model(source, step)
         require(before == manifest(source, files(source)), "Model modified its inputs")
         say("Verify", "Reading back STEP and checking the assembly")
         from preview import write_preview
@@ -175,21 +207,33 @@ def build(project):
             "Checks",
             f"{counts['pass']} passed  ·  {counts['fail']} failed  ·  {counts['manual']} manual",
         )
-        report = {"status": "failed" if failed else "review", "checks": checks}
+        report = {
+            "format_version": REPORT_FORMAT,
+            "status": "failed" if failed else "review",
+            "checks": checks,
+        }
         write_preview(
             run / "preview.html", plan["name"], parts, {p["id"]: p["name"] for p in plan["parts"]}
         )
         if not failed:
             export_meshes(parts, plan, run / "print")
+        if not failed and manifest(project, inputs(project)) != manifest(source, files(source)):
+            # A candidate must describe the files the reviewer will approve. Never issue a stale one.
+            failed = True
+            report.update(status="failed", error="Design files changed during the build. Rebuild them.")
         review(run, plan, report)
         dump(run / "report.json", report)
         if not failed:
             dump(run / "manifest.json", manifest(run, files(run)))
     except Exception as exc:
-        dump(run / "report.json", {"status": "failed", "error": str(exc)})
+        failure = {"format_version": REPORT_FORMAT, "status": "failed", "error": str(exc)}
+        dump(run / "report.json", failure)
         raise
     say("Review", run / "review.md")
     say("3D view", run / "preview.html")
+    if report.get("error"):
+        say("Stopped", report["error"])
+        return 1
     if failed:
         say("Repair", "Fix the failed checks in the project and build again.")
         return 1
@@ -208,6 +252,7 @@ def inspect_candidate(project):
     require(not run.is_symlink(), "Expected a local run directory")
     require((run / "report.json").exists(), f"Run {run.name} incomplete. Rebuild.")
     report = load(run / "report.json")
+    format_version(report, f"Run {run.name} report.json", REPORT_FORMAT)
     require(report.get("status") == "review", f"Run {run.name} failed. See {run / 'report.json'}")
     listing = run / "manifest.json"
     expected = load(listing)
@@ -233,6 +278,9 @@ def approve(project, candidate):
     require(not releases.is_symlink(), "Use a local releases folder")
     releases.mkdir(exist_ok=True)
     archive = releases / f"v{run.name}.zip"
+    already = f"Run {run.name} is already approved at {archive}. Approval happens once per run."
+    if archive.exists() or archive.is_symlink():
+        raise FileExistsError(already)
     receipt = {
         "candidate": candidate,
         "approved_at": datetime.now(UTC).isoformat(),
@@ -248,7 +296,10 @@ def approve(project, candidate):
             out.writestr("manifest.json", listing)
             out.writestr("approval.json", json.dumps(receipt, indent=2))
         require(candidate == token(inspect_candidate(project)), "Candidate changed during approval")
-        os.link(staged, archive)  # Publish the complete ZIP without replacing an earlier approval.
+        try:
+            os.link(staged, archive)  # Publish the complete ZIP without replacing an earlier approval.
+        except FileExistsError:
+            raise FileExistsError(already) from None
     say("Approved", archive)
 
 
@@ -269,9 +320,11 @@ def main():
     try:
         require(project.is_dir(), f"No such project: {project}")
         if args.action == "build":
-            return build(project)
+            with lock.hold(project):
+                return build(project)
         if args.action == "approve":
-            approve(project, args.candidate)
+            with lock.hold(project):
+                approve(project, args.candidate)
         else:
             run = inspect_candidate(project)
             say("Candidate", token(run))

@@ -1,0 +1,121 @@
+# M1.1 reproducible baseline: locked install, offline suite, wheel build, isolated demo and
+# archive inspection. No job signs in to a provider, opens a device or publishes anything.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  NO_COLOR: "1"
+  UV_PYTHON_DOWNLOADS: automatic
+
+jobs:
+  test:
+    name: Suite · ${{ matrix.os }} · ${{ matrix.python }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        python: ["3.12"]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10
+        with:
+          enable-cache: true
+      - name: Install the locked environment
+        run: uv sync --frozen --python ${{ matrix.python }}
+      - name: Record versions
+        run: |
+          uv --version
+          uv run --frozen python -c "import platform, sys; print(platform.platform(), sys.version)"
+          uv run --frozen mango --version
+      - name: Offline suite
+        run: uv run --frozen python -m unittest discover -s tests -v
+
+  compatibility:
+    # The package declares 3.11 to 3.13. These run separately from the 3.12 reference.
+    name: Suite · ubuntu-latest · ${{ matrix.python }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.11", "3.13"]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10
+        with:
+          enable-cache: true
+      - run: uv sync --frozen --python ${{ matrix.python }}
+      - run: uv run --frozen python -m unittest discover -s tests -v
+
+  package:
+    name: Distribution smoke · ${{ matrix.os }}
+    needs: test
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10
+        with:
+          enable-cache: true
+      - name: Build, inspect, install outside the checkout and run the offline demo
+        run: uv run --no-project --python 3.12 tools/smoke.py --python 3.12 --workdir "${{ runner.temp }}/smoke"
+      - name: Keep the evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: smoke-${{ matrix.os }}
+          retention-days: 30
+          if-no-files-found: warn
+          path: |
+            ${{ runner.temp }}/smoke/smoke-report.json
+            ${{ runner.temp }}/smoke/logs/
+            ${{ runner.temp }}/smoke/dist/
+            ${{ runner.temp }}/smoke/work/robots/doodle/runs/*/report.json
+            ${{ runner.temp }}/smoke/work/robots/doodle/runs/*/review.md
+            ${{ runner.temp }}/smoke/work/robots/doodle/releases/
+
+  windows:
+    # Evidence only. Windows stays unsupported until cancellation and paths are proven here.
+    name: Experimental · windows-latest
+    if: github.event_name != 'pull_request'
+    runs-on: windows-latest
+    continue-on-error: true
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10
+        with:
+          enable-cache: true
+      - run: uv sync --frozen --python 3.12
+      - name: Offline suite
+        run: uv run --frozen python -m unittest discover -s tests -v
+      - name: Distribution smoke
+        if: always()
+        run: uv run --no-project --python 3.12 tools/smoke.py --python 3.12 --workdir "${{ runner.temp }}/smoke"
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: smoke-windows-latest
+          retention-days: 30
+          if-no-files-found: warn
+          path: |
+            ${{ runner.temp }}/smoke/smoke-report.json
+            ${{ runner.temp }}/smoke/logs/

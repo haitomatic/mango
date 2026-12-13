@@ -105,8 +105,25 @@ class ReviewTests(unittest.TestCase):
             self.assertEqual(json.loads(z.read("approval.json"))["candidate"], self.candidate)
             for path, expected in json.loads(z.read("manifest.json")).items():
                 self.assertEqual(mango.digest(z.read(path)), expected)
-        with self.assertRaises(FileExistsError):
+        before = archive.read_bytes()
+        with self.assertRaisesRegex(FileExistsError, "already approved") as repeat:
             mango.approve(self.project, self.candidate)
+        # The message names the published archive, never the private staging directory.
+        self.assertNotIn("tmp", str(repeat.exception).replace(str(self.project), ""))
+        self.assertEqual(archive.read_bytes(), before)
+        self.assertEqual([p.name for p in archive.parent.iterdir()], ["v001.zip"])
+
+    def test_model_failure_reports_its_last_line(self):
+        (self.project / "model.py").write_text(
+            "def build(params):\n    raise ValueError('deck.steps[2] cut misses the part')\n"
+        )
+        log = io.StringIO()
+        with contextlib.redirect_stderr(log), self.assertRaisesRegex(ValueError, "misses") as error:
+            mango.build(self.project)
+        expected = "model.py stopped with ValueError: deck.steps[2] cut misses the part"
+        self.assertEqual(str(error.exception), expected)
+        self.assertEqual(mango.load(self.project / "runs/002/report.json")["error"], expected)
+        self.assertIn("Traceback", log.getvalue())  # The full trace stays on the local terminal.
 
     def test_failed_archive_leaves_no_partial_release(self):
         with (
@@ -115,6 +132,52 @@ class ReviewTests(unittest.TestCase):
         ):
             mango.approve(self.project, self.candidate)
         self.assertEqual(list((self.project / "releases").iterdir()), [])
+
+    def test_interrupted_archive_then_retry(self):
+        releases = self.project / "releases"
+        with (
+            patch.object(zipfile.ZipFile, "writestr", side_effect=KeyboardInterrupt),
+            self.assertRaises(KeyboardInterrupt),
+        ):
+            mango.approve(self.project, self.candidate)
+        self.assertEqual(list(releases.iterdir()), [])
+        # A killed process can leave its staging folder. It never counts as a release.
+        stale = releases / "tmpkilled"
+        stale.mkdir()
+        (stale / "v001.zip").write_bytes(b"partial")
+        mango.approve(self.project, self.candidate)
+        with zipfile.ZipFile(releases / "v001.zip") as z:
+            self.assertEqual(json.loads(z.read("approval.json"))["candidate"], self.candidate)
+            for path, expected in json.loads(z.read("manifest.json")).items():
+                self.assertEqual(mango.digest(z.read(path)), expected)
+
+    def test_inputs_changed_during_build_issue_no_candidate(self):
+        model = self.project / "model.py"
+        model.write_text(
+            model.read_text()
+            + "\n_build = build\n\n\ndef build(params):\n"
+            + "    from pathlib import Path\n"
+            + "    guide = Path.cwd().parents[2] / 'guide.md'  # The project, not the snapshot\n"
+            + "    guide.write_text(guide.read_text() + 'Edited during the build.\\n')\n"
+            + "    return _build(params)\n"
+        )
+        self.assertEqual(mango.build(self.project), 1)
+        run = self.project / "runs/002"
+        report = mango.load(run / "report.json")
+        self.assertEqual(report["status"], "failed")
+        self.assertIn("changed during the build", report["error"])
+        self.assertTrue(all(c["status"] != "fail" for c in report["checks"]))
+        self.assertFalse((run / "manifest.json").exists())
+        with self.assertRaises(ValueError):
+            mango.inspect_candidate(self.project)
+
+    def test_newer_plan_is_refused_before_a_run_exists(self):
+        plan = read_plan()
+        plan["format_version"] = 5
+        mango.dump(self.project / "plan.json", plan)
+        with self.assertRaisesRegex(ValueError, "format 5, newer"):
+            mango.build(self.project)
+        self.assertFalse((self.project / "runs/002").exists())
 
     def test_changed_design_or_output(self):
         for filename in (

@@ -28,6 +28,7 @@ Projects
   mango resume PROJECT            Continue an interrupted design
   mango status PROJECT            Verify the current candidate
   mango approve PROJECT ID        Archive the reviewed design once
+  mango discard PROJECT           Drop an unfinished change request
 
 Launch mango with no arguments for the terminal workspace.
 PROJECT can be a folder path or a name under ./robots.
@@ -44,6 +45,7 @@ COMMANDS = {
     "resume": 1,
     "status": 1,
     "approve": 2,
+    "discard": 1,
 }
 
 
@@ -98,6 +100,14 @@ def say(text):
     Console(highlight=False).print(Text(str(text)), soft_wrap=True)
 
 
+def unfinished(result):
+    """Never let an earlier candidate pass for the change the user is waiting on."""
+    if result.pending:
+        say(f"  Pending    {result.pending}")
+        say("             Unfinished. Any candidate shown predates it. mango resume finishes it.")
+        say("             mango discard drops it and keeps the current files.")
+
+
 def main(argv=None):
     opts = arguments(argv)
     action, args = opts.action, opts.args
@@ -116,7 +126,9 @@ def main(argv=None):
             paths = workflow.projects()
             for path in paths:
                 result = runner.snapshot(path)
-                say(f"  {result.status:10}  {path.name:32}  {result.name}")
+                status = "pending" if result.pending else result.status
+                change = f"  ·  {result.pending[:60]}" if result.pending else ""
+                say(f"  {status:10}  {path.name:32}  {result.name}{change}")
             if not paths:
                 say("No projects in ./robots yet. Try mango demo.")
             return 0
@@ -151,14 +163,30 @@ def main(argv=None):
         elif action == "review":
             result = runner.snapshot(project)
             say(f"  {result.name}  ·  {result.status}  ·  {result.candidate or 'no candidate'}")
+            unfinished(result)
             for check in result.checks:
                 say(f"  {check['status']:10} {check['id']}  ·  {check['detail']}")
             if result.run:
                 say(result.run / "review.md")
+            earlier = runner.history(project)[1:]
+            if earlier:
+                say("  Earlier runs")
+            for row in earlier:
+                label = "approved" if row["archive"] else "superseded" if row["candidate"] else row["status"]
+                say(f"  {row['run']}        {label:10} {row['candidate'] or ''}".rstrip())
             if result.error:
                 raise RuntimeError(result.error)
+        elif action == "discard":
+            request = workflow.discard(project)
+            say(f"  Dropped    {request}")
+            say("  The project files and earlier runs are unchanged.")
+        elif action == "build":
+            asyncio.run(workflow.build(project, say))
+        elif action == "approve":
+            asyncio.run(workflow.approve(project, args[1], say))
         else:
-            asyncio.run(runner.run(project, action, args[1] if action == "approve" else None, say))
+            unfinished(runner.snapshot(project))
+            asyncio.run(runner.run(project, "status", emit=say))
         return 0
     except KeyboardInterrupt:
         say("Stopped. Use mango resume PROJECT to continue.")

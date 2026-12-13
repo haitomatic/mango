@@ -5,6 +5,9 @@ import math
 import re
 from pathlib import Path
 
+# extras/geometry.json format this compiler reads. Files without format_version are legacy.
+FORMAT = 1
+
 _FIELDS = {
     "box": {"size", "corner_radius"},
     "sphere": {"radius"},
@@ -64,8 +67,24 @@ def _step(step, params):
     return resolved
 
 
+def parts(geometry):
+    """Return the part recipes, refusing a format newer than this compiler."""
+    if not isinstance(geometry, dict):
+        raise ValueError("geometry must map 1 to 64 part IDs to their steps")
+    version = geometry.get("format_version", FORMAT)
+    if type(version) is not int or version < 1:
+        raise ValueError("geometry format_version must be a positive integer")
+    if version > FORMAT:
+        raise ValueError(
+            f"geometry.json uses format {version}, newer than this model reads ({FORMAT}). "
+            "Upgrade Mango, then request a revision to refresh model.py."
+        )
+    return {key: spec for key, spec in geometry.items() if key != "format_version"}
+
+
 def _resolve(geometry, params):
-    if not isinstance(geometry, dict) or not 1 <= len(geometry) <= 64:
+    geometry = parts(geometry)
+    if not 1 <= len(geometry) <= 64:
         raise ValueError("geometry must map 1 to 64 part IDs to their steps")
     result = {}
     count = 0
@@ -126,8 +145,8 @@ def build(params):
     import build123d as cad
 
     path = Path(__file__).parent / "extras" / "geometry.json"
-    geometry = json.loads(path.read_text(encoding="utf-8"))
-    parts = {}
+    geometry = parts(json.loads(path.read_text(encoding="utf-8")))
+    solids = {}
     for key, steps in _resolve(geometry, params).items():
         body = None
         for i, step in enumerate(steps):
@@ -148,5 +167,5 @@ def build(params):
                 raise ValueError(f"{key}.steps[{i}] {exc}") from exc
         if "color" in geometry[key]:
             body.color = cad.Color(geometry[key]["color"])
-        parts[key] = body
-    return parts
+        solids[key] = body
+    return solids
