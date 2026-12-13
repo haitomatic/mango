@@ -1,5 +1,5 @@
 {
-  "format_version": 1,
+  "format_version": 2,
   "name": "Doodle",
   "build_volume_mm": [100, 100, 50],
   "assumptions": [
@@ -50,6 +50,31 @@
     {"id": "support", "depends_on": ["rollers", "plate"], "operation": "Set the glide's rounded tip at the tread contact plane."},
     {"id": "payload", "depends_on": ["holder", "drive"], "operation": "Place the marker and the two electronics envelopes clear of the slots."}
   ],
+  "motion": {
+    "frame": {"forward": "+y", "origin": "Marker tip on the paper, midway between the wheel contacts"},
+    "joints": [
+      {"id": "left_axle", "type": "revolute", "parent": "left_motor", "child": "left_wheel", "origin": ["-$track / 2", 0, "$wheel_diameter / 2"], "axis": [1, 0, 0]},
+      {"id": "right_axle", "type": "revolute", "parent": "right_motor", "child": "right_wheel", "origin": ["$track / 2", 0, "$wheel_diameter / 2"], "axis": [1, 0, 0]}
+    ],
+    "actuators": [
+      {"id": "left_drive", "part": "left_motor", "joint": "left_axle", "counts_per_rev": "$counts_per_rev", "direction": -1},
+      {"id": "right_drive", "part": "right_motor", "joint": "right_axle", "counts_per_rev": "$counts_per_rev", "direction": -1}
+    ],
+    "drive": {"kind": "differential", "left": "left_axle", "right": "right_axle", "wheel_diameter": "$wheel_diameter", "track": "$track"},
+    "contacts": [{"id": "glide", "part": "skid", "at": [0, -31, 0]}],
+    "tool": {"part": "marker", "at": [0, 0, 0]},
+    "commands": [
+      {"start_s": 0, "duration_s": 1, "note": "draw", "counts": {"left_drive": 143, "right_drive": 143}},
+      {"start_s": 1, "duration_s": 1, "note": "pivot", "counts": {"left_drive": -207, "right_drive": 207}},
+      {"start_s": 2, "duration_s": 1, "note": "draw", "counts": {"left_drive": 143, "right_drive": 143}},
+      {"start_s": 3, "duration_s": 1, "note": "pivot", "counts": {"left_drive": -207, "right_drive": 207}},
+      {"start_s": 4, "duration_s": 1, "note": "draw", "counts": {"left_drive": 143, "right_drive": 143}},
+      {"start_s": 5, "duration_s": 1, "note": "pivot", "counts": {"left_drive": -207, "right_drive": 207}},
+      {"start_s": 6, "duration_s": 1, "note": "draw", "counts": {"left_drive": 143, "right_drive": 143}},
+      {"start_s": 7, "duration_s": 1, "note": "pivot", "counts": {"left_drive": -207, "right_drive": 207}}
+    ],
+    "target": {"requirement": "R4", "tolerance": 1, "path": [[0, 0], [0, 50], [-50, 50], [-50, 0], [0, 0]]}
+  },
   "checks": [
     {"id": "width", "requirement": "R1", "kind": "size", "part": "assembly", "axis": "x", "max": 119.9},
     {"id": "depth", "requirement": "R1", "kind": "size", "part": "assembly", "axis": "y", "max": 119.9},

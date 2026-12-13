@@ -2,6 +2,7 @@
 
 import asyncio
 import contextlib
+import copy
 import hashlib
 import io
 import json
@@ -81,8 +82,9 @@ class FormatTests(unittest.TestCase):
     def test_plan_versions(self):
         schema.validate(self.plan)  # Legacy, without a version
         schema.validate({**self.plan, "format_version": 1})
-        with self.assertRaisesRegex(ValueError, "format 2, newer than this Mango reads.*Nothing was changed"):
-            schema.validate({**self.plan, "format_version": 2})
+        schema.validate({**self.plan, "format_version": 2})
+        with self.assertRaisesRegex(ValueError, "format 3, newer than this Mango reads.*Nothing was changed"):
+            schema.validate({**self.plan, "format_version": 3})
         for bad in ("1", 0, -1, True, 1.0, None):
             with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, "integer format_version"):
                 schema.validate({**self.plan, "format_version": bad})
@@ -115,9 +117,21 @@ class FormatTests(unittest.TestCase):
     def test_provider_contract_is_its_own_resource(self):
         contract = workflow.CONTRACT.read_text(encoding="utf-8")
         skill = (SCRIPTS.parent / "references/project.md").read_text(encoding="utf-8")
-        example = [json.loads(doc.split("```json")[1].split("```")[0]) for doc in (contract, skill)]
-        self.assertEqual(example[0], example[1])
-        schema.validate(example[0])
+        blocks = [[json.loads(b.split("```")[0]) for b in doc.split("```json")[1:]] for doc in (contract, skill)]
+        self.assertEqual(blocks[0], blocks[1])
+        base, motion = blocks[0]
+        schema.validate(base)
+        # Both documents give providers the same motion rules, and the example validates.
+        section = [doc.split("## Motion\n")[1].split("\n## ")[0] for doc in (contract, skill)]
+        self.assertEqual(section[0].strip(), section[1].strip())
+        rover = copy.deepcopy(base)
+        rover["parameters"].update(track=80, wheel_diameter=40, counts_per_rev=360)
+        rover["requirements"].append({"id": "R3", "text": "Draw a 100 mm line."})
+        rover["checks"].append({"id": "line", "requirement": "R3", "kind": "review", "method": "Draw it."})
+        for key in ("left_wheel", "right_wheel", "left_motor", "right_motor", "caster", "pen"):
+            rover["parts"].append({"id": key, "name": key, "material": "Bought", "process": "Buy"})
+        schema.validate({**rover, **motion})
+        self.assertEqual(schema.PLAN_FORMAT, base["format_version"])
         prompt = workflow.instructions("brief", {}, "")
         self.assertIn(contract.strip(), prompt)
         self.assertNotIn("## Plan format", prompt)  # No dependency on the skill document's headings
@@ -175,7 +189,7 @@ class LegacyProjectTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((result.status, result.run.name), ("review", "002"))
         width = next(c for c in result.checks if c["id"] == "width")
         self.assertAlmostEqual(width["value"], 70)
-        self.assertEqual(json.loads((self.project / "plan.json").read_text())["format_version"], 1)
+        self.assertEqual(json.loads((self.project / "plan.json").read_text())["format_version"], schema.PLAN_FORMAT)
         recipe = json.loads((self.project / "extras/geometry.json").read_text())
         self.assertEqual(recipe["format_version"], geometry.FORMAT)
         self.assertEqual((self.project / "model.py").read_bytes(), workflow.COMPILER.read_bytes())
