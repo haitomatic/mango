@@ -22,6 +22,7 @@ HELP = """Design
   mango login PROVIDER            Open the provider's own sign-in
 
 Projects
+  mango bom PROJECT               Review costs or use --compare OTHER for a substitution
   mango drive PROJECT             Compare a reference drive with the export
   mango list                      List projects under ./robots
   mango review PROJECT            Inspect checks and review files
@@ -37,6 +38,7 @@ Launch mango with no arguments for the terminal workspace.
 PROJECT can be a folder path or a name under ./robots.
 """
 COMMANDS = {
+    "bom": 1,
     "drive": 1,
     "demo": 0,
     "providers": 0,
@@ -68,6 +70,7 @@ def arguments(argv):
     parser.add_argument("--model", "-m", help="model name passed to that provider")
     parser.add_argument("--project", "-o", type=Path, help="new output directory for a prompt or demo")
     parser.add_argument("--cad-dir", type=Path, help="vendor models for demo or drive (motors.zip and driver.step)")
+    parser.add_argument("--compare", help="second project for a BOM comparison")
     parser.add_argument("--power", action="store_true", help="include regulator.step in the drive demo")
     parser.add_argument("--plain", action="store_true", help="stream text and exit without the TUI")
     parser.add_argument("args", nargs="*", help=argparse.SUPPRESS)
@@ -84,6 +87,8 @@ def arguments(argv):
         parser.error("--project sets the destination for a new design or demo")
     if opts.cad_dir and opts.action not in ("drive", "demo"):
         parser.error("--cad-dir is only used with drive or demo")
+    if opts.compare is not None and opts.action != "bom":
+        parser.error("--compare is only used with bom")
     if opts.power and (opts.action != "demo" or not opts.cad_dir):
         parser.error("--power requires demo --cad-dir PATH")
     return opts
@@ -131,6 +136,17 @@ def main(argv=None):
     action, args = opts.action, opts.args
     interactive = not opts.plain and sys.stdin.isatty() and sys.stdout.isatty()
     try:
+        if action == "bom":
+            from . import bom
+
+            result = bom.inspect(locate(args[0]))
+            if opts.compare is not None:
+                result = bom.compare(result, bom.inspect(locate(opts.compare)))
+            if interactive:
+                bom.display(result, Console())
+            else:
+                print(json.dumps(result, indent=2))
+            return 0
         if action == "drive":
             from .drive import study
 
