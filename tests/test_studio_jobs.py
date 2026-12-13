@@ -1,4 +1,6 @@
+import io
 import json
+import zipfile
 import tempfile
 import threading
 import unittest
@@ -7,7 +9,7 @@ from http.client import HTTPConnection
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from mango import cli, studio, workflow
+from mango import cli, runner, studio, workflow
 from mango.studio_jobs import managed
 from test_web_studio import make_run
 
@@ -46,6 +48,25 @@ def api(project, trial=None):
 class TransportTests(unittest.TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+
+    def test_offline_launch_modes(self):
+        from unittest.mock import patch
+
+        with (
+            patch("mango.studio_jobs.managed") as workspace,
+            patch("mango.studio.serve") as serve,
+            patch("builtins.print") as output,
+        ):
+            workspace.return_value.__enter__.return_value.workspace.name = "example"
+            for flags, launch in (
+                (["--doodle"], True),
+                (["--doodle", "--plain"], False),
+                (["--doodle-jobs"], False),
+            ):
+                self.assertEqual(cli.main(["studio", *flags]), 0)
+                output.assert_called_with("Reopen with mango studio --doodle example")
+                workspace.assert_called_with(None, design=None)
+                self.assertEqual(serve.call_args.kwargs["launch"], launch)
 
     def test_read_only_and_workspace_boundary(self):
         self.assertTrue(cli.arguments(["studio", "--doodle-jobs"]).doodle_jobs)
@@ -112,6 +133,77 @@ class TransportTests(unittest.TestCase):
             self.assertEqual(call(f"jobs/{next_job}/events?after=999")[0], 409)
             self.assertEqual(call("latest/summary")[0], 200)
 
+    def test_approve_and_download_exact_verified_zip(self):
+        with managed(root=self.root) as trial, api(trial.project, trial) as call:
+            job = call("jobs", {"request": "start"})[1]["job"]
+            call(f"jobs/{job}/events")
+            project = trial.project
+            candidate = call("latest/summary")[1]["candidate"]
+            body = {"candidate": candidate}
+            self.assertEqual(call("jobs/bundle", body)[0], 409)
+            self.assertEqual(call("jobs/approve", body, **{"X-Mango-Token": "other"})[0], 403)
+            self.assertEqual(call("jobs/approve", {**body, "path": "/tmp"})[0], 400)
+            self.assertEqual(call("jobs/approve", {"candidate": "latest"})[0], 400)
+            with workflow.locks.hold(project):
+                self.assertEqual(call("jobs/approve", body)[0], 409)
+            guide = project / "guide.md"
+            original = guide.read_bytes()
+            guide.write_bytes(original + b"edited")
+            self.assertEqual(call("jobs/approve", body)[0], 409)
+            guide.write_bytes(original)
+            state = workflow.session(project)
+            workflow.write_session(project, {**state, "phase": "demo"})
+            self.assertEqual(call("jobs/approve", body)[0], 409)
+            workflow.write_session(project, state)
+            self.assertFalse((project / "releases/v001.zip").exists())
+            self.assertEqual(call("jobs/approve", body), (200, body))
+            self.assertEqual(call("jobs/approve", body)[0], 409)
+            self.assertEqual(call("latest/summary")[1]["decision"]["state"], "approved")
+            local = runner.snapshot(project)
+            status, data = call("jobs/bundle", body)
+            self.assertEqual(status, 200)
+            self.assertEqual(data, local.archive.read_bytes())
+            with zipfile.ZipFile(io.BytesIO(data)) as source:
+                self.assertEqual(json.loads(source.read("approval.json"))["candidate"], candidate)
+                with zipfile.ZipFile(local.archive, "w") as changed:
+                    for name in source.namelist():
+                        content = source.read(name)
+                        if name == "report.json":
+                            content = b"!" + content[1:]
+                        changed.writestr(name, content)
+            self.assertEqual(call("jobs/bundle", body)[0], 409)
+            local.archive.write_bytes(data)
+            (local.run / "guide.md").write_text("added evidence")
+            self.assertEqual(call("jobs/bundle", body)[0], 409)
+
+    def test_first_visit_doodle_is_separate_and_provider_free(self):
+        from unittest.mock import patch
+        from mango.design_jobs import Design
+
+        self.enterContext(patch.object(workflow.providers, "installed", return_value=[]))
+        generate = self.enterContext(patch.object(workflow.providers, "generate"))
+        with managed(root=self.root, design=Design()) as trial, api(trial.project, trial) as call:
+            self.assertIsNone(call("jobs/session")[1]["provider"])
+            self.assertEqual(call("example/")[0], 404)
+            self.assertEqual(call("jobs/example", {}, **{"X-Mango-Token": "wrong"})[0], 403)
+            self.assertEqual(call("jobs/example", {"prompt": "other"})[0], 400)
+            self.assertIsNone(trial.example)
+            status, demo = call("jobs/example", {})
+            self.assertEqual(status, 202)
+            self.assertEqual(call("jobs/example", {}), (202, demo))
+            self.assertIn(b'data-workspace="example"', call("example/")[1])
+            first = call("example/jobs/session")[1]
+            self.assertNotEqual(first["token"], trial.token)
+            self.assertEqual(call("example/jobs", {"request": "x"})[0], 403)
+            self.assertEqual(call("example/jobs/" + first["job"] + "/events")[0], 200)
+            self.assertEqual(call("example/latest/summary")[0], 200)
+            self.assertEqual(call("runs")[1], [])
+            self.assertIsNone(call("jobs/session")[1]["job"])
+            self.assertEqual(call("jobs/" + first["job"])[0], 404)
+            generate.assert_not_called()
+        with managed(demo["workspace"], root=self.root) as reopened:
+            self.assertEqual(reopened.call(reopened.read, "jobs/session")["job"], first["job"])
+
     def test_design_session(self):
         from unittest.mock import patch
         from mango.design_jobs import Design
@@ -122,6 +214,7 @@ class TransportTests(unittest.TestCase):
         generate.side_effect = [response(75), response(70)]
         with managed(root=self.root, design=Design()) as trial, api(trial.project, trial) as call:
             identifier = trial.workspace.name
+            self.assertEqual(call("jobs/session")[1]["workspace"], identifier)
             self.assertIn(b'data-workspace="design"', call("")[1])
             body = {"request": "one", "prompt": BRIEF}
             for changes in ({"prompt": " "}, {"prompt": "x"*3001}, {"path": "."}, {"model": "bad"}):
@@ -152,6 +245,9 @@ class TransportTests(unittest.TestCase):
             self.assertEqual(call("jobs/session")[1]["replies"]["2"]["part"], "base")
             self.assertEqual(len(call("runs")[1]), 2)
             self.assertEqual(call("002/model")[1]["size"][0], 70)
+            # A second tab still displaying the earlier run cannot approve the newer one.
+            self.assertEqual(call("jobs/approve", {"candidate": base})[0], 409)
+            self.assertFalse((trial.project / "releases").exists())
 
     def test_correct_a_recorded_failure_and_reopen(self):
         from unittest.mock import patch
@@ -166,6 +262,7 @@ class TransportTests(unittest.TestCase):
             status, created = call("jobs", {"request": "one", "prompt": BRIEF})
             self.assertIn(b'"failed"', call("jobs/" + created["job"] + "/events")[1])
             shown = call("attempts")[1]
+            self.assertEqual(call("jobs/approve", {"candidate": shown[0]["attempt"]})[0], 409)
             self.assertEqual([row["id"] for row in shown], ["003", "002", "001"])
         # The failure shown before a restart can still be corrected after it.
         generate.side_effect = [response(75)]

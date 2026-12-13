@@ -1,8 +1,8 @@
 # Mango development plan and engineering handoff
 
-**Handoff · 13 December 2026 · implementation through `047117c`**
+**Handoff · 13 December 2026 · W3.2 baseline `48c3084` and local refinements**
 
-Mango 0.3.0 uses plan format 3. M1 through M3.1 are implemented. M3.2 component work continues alongside the browser workspace. Managed Studio projects support prompt creation, conversational revisions and part comparison. Studio replays a saved run's motion, opens failed builds from a hash-checked record, shows a motion failure at the exact pose where it first occurred and corrects that failure for the part it names. **The six [W3.2](#w32-motion-playback-and-failure-inspection) steps are implemented. Next up is browser approval in W4.** Browser approval, firmware execution and the desktop app remain future work.
+Mango 0.3.0 uses plan format 3. M1 through M3.1 are implemented. M3.2 component work continues alongside the browser workspace. Managed Studio projects support prompt creation, conversational revisions and part comparison. Studio replays a saved run's motion, opens failed builds from a hash-checked record, shows a motion failure at the exact pose where it first occurred and corrects that failure for the part it names. **The six [W3.2](#w32-motion-playback-and-failure-inspection) steps are implemented. The unified first visit and direct part comparison are implemented locally. W4 now supports approval and verified ZIP downloads in managed Studio sessions.** Firmware execution and the desktop app remain future work.
 
 ## 1. Start here
 
@@ -10,11 +10,26 @@ Mango 0.3.0 uses plan format 3. M1 through M3.1 are implemented. M3.2 component 
 2. Read the [reference drive study](milestones/M3.2.md) and the [software sequence](#4-software-development-sequence).
 3. Follow [the contributor setup](#3-reproduce-the-baseline), run the offline demo and inspect a failed build. Keep generated projects and private provider state out of distributions.
 
+### Current priorities
+
+Read [Mango and Makeable](PRODUCT.md) for the public product comparison, evidence behind our positioning, web and desktop direction, and the proposed usability study. The immediate test is whether someone can see a robot miss a target, repair it and explain the difference. Keep manufacturing, public galleries and a new marketing site out of this iteration.
+
+| Priority | Implementation and acceptance |
+| --- | --- |
+| P0 · Recovery | Local changes distinguish a queued stop from a saved checkpoint, isolate drafts by workspace and refresh the terminal provider list. Verify an immediate stop on create and resume, a normal pause after planning starts, blocked browser storage, a removed recent project and malformed session data. Never submit a replacement request automatically. |
+| P0 · Playback | [Motion math](../src/mango/web/motion.js) is independent of the DOM. Its camera bounds handle large point counts without argument spreading. The failures list skips unrelated review context. Profile time and peak memory on long runs separately from CAD time. Recheck changed artifacts before displaying or accepting them. |
+| Implemented · First visit | A blank design opens with a rotatable Doodle, prompt and **Try Doodle**. The example has a separate project, journal and write token. **Back to design** restores the draft from tab storage. Repeated clicks in one session reuse the example. Check restricted browser storage and cross-session recovery before promising durable drafts. |
+| Implemented · Part comparison | Select a visible part, choose **Change this part**, type, **Update**, then **Compare**. The shortcut follows the displayed run. Keep **Conversation** for older results and the parts list for hidden geometry. Compare uses one camera and reports dimension changes. Next shorten the five-action path from a corrected check to its earlier evidence. |
+| Implemented · W4 approval | Managed sessions confirm the displayed version under the project lock. Save the same verified ZIP as the terminal. Tests cover stale versions, pending changes, failed runs, duplicate approvals, edited inputs and a repacked ZIP with altered content. Next verify the handoff with first-time reviewers and measure memory use on larger assemblies. |
+| Implemented · Motors and drivers | [Doodle Drive and Power](milestones/M3.2.md#change-motor-drivers-in-studio) support matched 5133/5135 motors and 2130/2135 drivers. Studio adapts board placement and wiring and compares the rebuilt models. |
+
+For quick local regression checks run `node --test tests/motion.test.mjs` with Node 24+ and `uv run python -m unittest discover -s tests -p 'test_*studio*.py'`. Run `uv run python -m unittest discover -s tests -p test_jobs.py` for queue behavior. Follow with the [browser journey](milestones/M3.3.md) for interaction changes. Use a temporary output folder and scripted replies. Record action counts separately from machine-dependent wait times. These checks run locally without hosted Actions.
+
 ### What works today
 
 [Quick start](../README.md) · [User guide](GUIDE.md) · [Studio walkthrough](milestones/M3.3.md)
 
-**Current checkout · 0.3.0 · 13 December 2026.** Run `mango studio` to create and revise a robot. Opening a project path stays read-only. Doodle is available separately without sign-in.
+**Current checkout · 0.3.0 · 13 December 2026.** Run `mango studio` to create and revise a robot. Opening a project path stays read-only. Try Doodle directly from the blank prompt without signing in.
 
 | Area | Working behavior | Boundary |
 | --- | --- | --- |
@@ -24,8 +39,9 @@ Mango 0.3.0 uses plan format 3. M1 through M3.1 are implemented. M3.2 component 
 | Studio W3.1 | Select a part, request a change and compare the same part across adjacent reviewable versions. | Targeting guides generation. It cannot guarantee that other parts stayed unchanged. Preview dimensions exclude internal geometry and placement changes. |
 | Studio W3.2 playback | **Play motion** in Review moves the parts along the saved trace. It shows the requested and simulated paths and obstacles, and marks corners and timed failures. **Show the failure** opens the earliest failure at its exact pose, with its parts highlighted and its value against the limit. | Runs built before playback show paths without parts. Runs built before the exact pose was recorded show an interpolated pose, labelled. It replays the ideal kinematic model. |
 | Studio W3.2 failed runs | A failed build writes `attempt.json`. Studio keeps the last reviewable run open, offers **See what failed** and opens the failed run's checks, parts and motion as recorded. | Never approvable or exportable. Runs that failed before this record existed stay unlisted. A build that stopped before geometry gets a diagnostic summary only. |
-| Studio W3.2 correction | When a request fails, Studio opens its newest failed run. **Try correction** on a failed check, or on the failure card in playback, names the part and proposes a wording to edit. **Correct** sends it as a repair that keeps the original limits. Conversation links the result to the failed run, and **Compare** shows the part before and after. | Offered only for the newest failed run of the request still open, and only for a part that failure names. The service checks it all again. A failure that names no part takes a plain correction through **Edit**. |
+| Studio W3.2 correction | When a request fails, Studio opens its newest failed run, whose result leads with **Try correction**. It names the part and proposes a wording to edit, as it does from a failed check or the failure card in playback. **Correct** sends it as a repair that keeps the original limits. The new result states the check's value before and after. Conversation links it to the failed run, and **Compare** shows the part before and after. | Offered only for the newest failed run of the request still open, and only for a part that failure names. The service checks it all again. A failure that names no part takes a plain correction through **Edit**. |
 | Saved project review | Inspect the model, checks, costs and history. Select, isolate, explode and section parts. Download STEP and compare versions. | A project path opens read-only. Returning to the tab refreshes History without replacing the selected version. Approval stays in the terminal. |
+| Managed Studio W4 | **Review → Approve design → Confirm approval** saves a version once. **Save approved ZIP** verifies and returns its archived bytes. | Only the latest completed, unchanged version. Approval covers the digital design. Manual checks remain open. |
 | Doodle studies | Doodle Drive adds proposed wiring. Doodle Power adds supply, motion energy, cost and balance studies. | Require local vendor CAD. The powered fixture has 27 passing checks and 16 manual items. Stability remains unresolved. Results depend on the selected fixture. |
 | Provider integration | Codex, Claude Code and Gemini CLI adapters use native sign-in and subprocesses. A live Codex timer design reached review. | Claude and Gemini were tested with simulated responses and installed command options. Live generation is still unverified for those two. PATH discovery does not prove authentication. |
 | Engineering | Validated JSON becomes local build123d geometry. The verifier reimports STEP, checks solids, interference and designated measurements, and produces a report. | Motion replay checks the ideal trajectory during builds. Component estimates, electrical interfaces and loaded behavior still require independent evidence. |
@@ -37,7 +53,7 @@ Mango 0.3.0 uses plan format 3. M1 through M3.1 are implemented. M3.2 component 
 | --- | --- | --- |
 | `mango studio` | A blank browser project with one prompt. Sign in through the selected provider CLI first. | A private directory under `~/.mango/studio/designs/ID/` contains the project and a separate job journal. Save the printed reopen command. |
 | `mango studio --design ID` | The same managed design, conversation and latest job. | A fresh session URL and write token replace the old ones. Only an explicit resume starts interrupted work again. |
-| `mango studio --doodle-jobs` | The interactive, provider-free Doodle example. | Use the printed ID with the same flag to reopen. Its bundled preview is separate from the generated candidate. |
+| `mango studio --doodle` | The interactive, provider-free Doodle example. | Use the printed ID with the same flag to reopen. The legacy `--doodle-jobs` prints a link only. Its bundled preview is separate from the generated candidate. |
 | `mango studio PROJECT` | Saved project review. | No browser write routes. Use `mango open PROJECT` for the standalone viewer. |
 
 **Evidence at this handoff**
@@ -67,7 +83,8 @@ Mango 0.3.0 uses plan format 3. M1 through M3.1 are implemented. M3.2 component 
   - ten refusals that start no provider call: an older failed run, a changed record, a check that did not fail, a part the failure does not name, another request, a missing check or part, an edited report, and a failed run used as or named by a revision.
 
   A Studio job test sends the same correction over HTTP after a restart, refuses malformed and stale targets, and reads both runs after reopening. In headless Chrome, with scripted replies and real CAD, a failed request opened run 003. **Try correction** filled the target and a proposal, **Correct** built run 004, and Conversation offered **Open run 003** and **Compare** against "Before · 003 (failed)", also after a reload. For a cart that missed its line, **Try correction** on the playback card at 0.850 s sent "It first failed at 0.849531 s, measuring 1.005284 mm against a limit of 1 mm" with the request. Both paths passed at 1440 and 390 px.
-- **Still open** · Untimed failures, such as interference, open their evidence without a pose. Current comparison centers two meshes independently and shares the camera. It cannot establish that a part remained correctly positioned or that the complete assembly still fits.
+- **W3.2 journey** · Branch `w3.2-ux-fixes`. `tools/studio_journey.py` walks the W3 exit test in headless Chrome with real clicks and taps, scripted replies and real CAD: create a drawing cart, reload while it plans, stop and resume, correct its failure, replay, change one part, compare, open the failed run from History, reload and check `mango status`. Its first run found three obstacles: **Try correction** sat three actions deep, nothing confirmed a correction had worked, and an open Conversation list covered the result actions. With those fixed, all 15 checks pass at 1440 and 390 px. From the failure, a correction takes two actions and its result reads "Motion path passes. 10.039 mm in run 003, now 0 mm." Each request ran once, every run kept the 50 mm line and its 1 mm limit, and `mango status` reported the version Studio showed. The offline Doodle start took one action.
+- **Still open** · Paused work says only "Paused", without what is saved or whether resuming calls the provider again. Building shows its stage without elapsed time or recent output. Untimed failures, such as interference, open their evidence without a pose. Current comparison centers two meshes independently and shares the camera. It cannot establish that a part remained correctly positioned or that the complete assembly still fits.
 
 ### Product decisions to preserve
 
@@ -81,7 +98,7 @@ Mango 0.3.0 uses plan format 3. M1 through M3.1 are implemented. M3.2 component 
 
 **Next product priority · validate browser editing with first-time users.** Someone opening Mango should be able to describe a product, see what it would do, resolve the most important uncertainty and leave with a reproducible digital design. A returning engineer should be able to reopen the exact revision and reach the evidence behind any claim. Use the same experience for both. Doodle is the working example inside Mango.
 
-This section specifies the product direction. UX0 through UX2 are implemented. The terminal and managed Studio sessions create and revise designs. The portable viewer opens offline. Studio replays saved motion. Browser approval follows later. The [Studio handoff](milestones/M3.3.md) describes the current interface.
+This section specifies the product direction. UX0 through UX2 are implemented. The terminal and managed Studio sessions create and revise designs. The portable viewer opens offline. Studio replays saved motion. Managed Studio and the terminal share one approval path. The [Studio handoff](milestones/M3.3.md) describes the current interface.
 
 ### How much to show
 
@@ -127,7 +144,7 @@ The table describes the target interaction. The first action in each row gets vi
 | Portable viewer and reports | Open on the model or a short decision summary. Let the recipient identify the run and outstanding issues immediately. | Keep camera tools and parts available on demand. Put detailed evidence beneath linked headings. Preserve standalone offline operation and the full artifact set. |
 | Skill, future desktop and firmware | Use the same outcome, next decision and evidence labels. A firmware result answers whether simulated behavior matched the target. | Keep provider setup, compiler logs, pin maps and controller traces in the relevant details. Reuse the browser interaction model on desktop. |
 
-Keep downloads in **Files** and leave the prompt out of read-only sessions. In W4 distinguish **Download draft files** from **Save approved bundle**. A download never implies acceptance. Engineering domains such as electronics, firmware and simulation enter through a requirement or a selected part. Adding a discipline should not add a permanent top-level tab.
+Keep individual downloads in **Files** and leave the prompt out of read-only sessions. Keep individual draft files separate from **Save approved ZIP**. A download never implies acceptance. Engineering domains such as electronics, firmware and simulation enter through a requirement or a selected part. Adding a discipline should not add a permanent top-level tab.
 
 ### Doodle as the usability benchmark
 
@@ -292,6 +309,15 @@ Restore the saved plan and rebuild. Confirm that the failed run remains readable
 
 ### M3.2 · Complete the digital component pipeline
 
+**Interactive component changes implemented for Doodle Drive and Power.** Use `mango studio --cad-dir PATH --power` with [both driver models](milestones/M3.2.md#change-motor-drivers-in-studio). The selected driver determines the STEP, dimensions, control scheme, logic supply, electrical checks and BOM. A driver change preserves requirements and wheel commands. A motor change recalculates encoder commands against the same target.
+
+**Next steps**
+
+1. Describe the allowed placement region, datum, connector access and logical signals in each project. Remove Doodle-specific placement constants from the resolver once both boards reproduce the current results.
+2. Exercise a third board that cannot fit. Show the user one blocking reason and keep the last good model available. Test a pin conflict and missing supply separately.
+3. Replay the controller outputs for both control schemes and compare commanded motion, including reversal and stop. Keep the current ideal replay labeled separately.
+4. Allow prompt-created projects to offer swaps only when they declare the required interfaces. Verify a changed board, a subsequent motor change and an undo against the original requirements and exported files.
+
 **Owner:** engineering core. **First fixture implemented.** Original Doodle still fails the reference drive comparison. [Doodle Drive](milestones/M3.2.md) passes it using separate motor, driver and controller records and 358.32 counts per turn. The geometry checks cover static interference and marker clearance. Hub engagement, mounting points, cable paths and swept clearances still need independent checks.
 
 1. Split the catalog from project selection. Store manufacturer, exact orderable number, variant, revision, source date, units, tolerances, model fingerprint and redistribution terms. Record supplier region, price, currency and quotation date independently. Missing prices stay unpriced. Prefer documented parts with accessible drawings and alternatives. Verify actual availability before claiming it.
@@ -309,7 +335,7 @@ Restore the saved plan and rebuild. Confirm that the failed run remains readable
 | Maintain · Studio review | Return to a project and see new work in History without losing the selected run. | Review and History agree on the candidate. A bad receipt cannot confer approval. Keep these as regression tests. |
 | Validate · [W2 browser jobs](milestones/W2.md) | Describe a robot, stop or resume work and review a revision in one browser session. | A local Doodle run survives a disconnect without duplicating work. The terminal and browser agree on the resulting candidate and findings. |
 | In parallel · M3.2 | Trace a motor or board from the assembly to a specific purchasable part, its ratings and source. | Doodle fixtures expose missing ratings and incompatible interfaces. Carry stable part IDs into W3 and M4. |
-| Next · W4, with W3.2 comparisons | Find the cause of a failed check, revise the affected part and approve the reviewed version. | A failing trace selects the right part. A stale tab cannot approve a newer candidate. Compare the exported archive with the terminal result. |
+| Implemented · W4, with W3.2 comparisons | Find the cause of a failed check, revise the affected part and approve the reviewed version. | A failing trace selects the right part. A stale tab cannot approve a newer candidate. Compare the exported archive with the terminal result. |
 | M4 then M5 | Exercise firmware in simulation and reproduce a digital release. | Replay a known failure and its fix from a clean checkout. Report simulated and unverified claims separately. |
 | M6 | Open the same project in a desktop app using local sign-in. | Reuse the job contract and artifact checks across supported platforms. Keep credentials outside project files and browser data. |
 
@@ -323,8 +349,8 @@ Keep manufacturing and physical testing outside this sequence. A digital release
 - **W1.1 — Shared review, implemented.** Studio, the terminal, the offline viewer and `review.md` share decision data. The [original baseline](milestones/M3.3.md) records the earlier interface. Use the [current guide](GUIDE.md) for control names.
 - **W2 — Browser design, implemented for managed workspaces.** The [W2 notes](milestones/W2.md) cover the journal, routes, session boundaries and recovery tests. Progress covers planning, CAD and repair. Separate electronics and verification events remain open. Preserve the read-only path for existing folders.
 - **W3.1 — [Change and compare a part](GUIDE.md#change-one-part), implemented.** Managed revisions accept a stable part ID with the displayed candidate. The service checks both under the writer lock, resolves the name from the plan and includes the ID in duplicate-request checks. Conversation retains the target. Compare centers matching preview meshes at a common scale and reports axis-aligned dimensions rounded to 0.01 mm. A missing ID gives an explicit unavailable result. These are preview measurements, not fit verification. A scripted provider and real CAD exercised the 75 to 70 mm plate change, invalid parts, stale candidates and reopening. Browser checks covered part selection, switching versions, focus return and draft recovery.
-- **W3.2 — Investigate failures, in progress.** [Motion playback](GUIDE.md#what-mango-checks) of saved runs, [failed-run review](GUIDE.md#design-in-the-browser), the first failing pose and [correction from a failure](GUIDE.md#correct-a-failure) are implemented. Still to come: link mesh, feature, BOM line, pin, check and trace by stable ID, and compare revisions using geometry overlays, dimension deltas, signal changes, price and code diffs.
-- **W4 — Review.** Show assumptions and open evidence before approval. Submit the exact displayed candidate ID, revalidate on the server and reject a stale tab. Export the same archive as the CLI. Never expose provider credentials, arbitrary filesystem paths or generic command execution to browser requests. Bind locally by default, authenticate the session and restrict origins and artifact access.
+- **W3.2 — Investigate failures, core complete.** [Motion playback](GUIDE.md#what-mango-checks) of saved runs, [failed-run review](GUIDE.md#design-in-the-browser), the first failing pose and [correction from a failure](GUIDE.md#correct-a-failure) are implemented. Still to come: link mesh, feature, BOM line, pin, check and trace by stable ID, and compare revisions using geometry overlays, dimension deltas, signal changes, price and code diffs.
+- **W4 — Review and export, implemented locally.** [Approval handoff](milestones/M3.3.md#w4--approval-and-export). Inspect assumptions and open checks. Approval is explicit and bound to the displayed candidate. Downloading a draft never approves it. Project paths stay read-only.
 
 **Exit test.** With a scripted provider, create a project, disconnect during generation, reconnect, select a collision, request a fix, replay and export. Compare the candidate and measurements with CLI status. Cover simultaneous tabs, hostile filenames, inaccessible resources, missing WebGL and offline viewing. Inspect 1440, 1024, 768 and 390 px layouts. Run the [usability acceptance tasks](#usability-acceptance) for each supported state. Require zero unnoticed stale approvals.
 
@@ -362,6 +388,7 @@ uv run --frozen python -m unittest discover -s tests -p 'test_motion.py'
 uv run --frozen python -m unittest discover -s tests -p 'test_web_studio.py'
 uv run --frozen python -m unittest discover -s tests -p 'test*jobs.py'
 uv run --frozen python tools/studio_check.py PROJECT --tasks --out DIR  # includes keyboard playback
+uv run --frozen python tools/studio_journey.py --out DIR  # scripted create, failure, correction, compare and reload
 ```
 
 **Exit and rollback.** Save the fixture revision, input hashes, expected and observed poses, first failure time, browser sizes and test results. Require agreement with the simulator and zero accidental approvals. If playback proves unreliable, remove its entry point and route, retain all saved evidence and leave static review and terminal recovery available. Follow with cross-domain part links and assembly, signal, price and code comparisons. W4 owns explicit browser approval.

@@ -1,18 +1,31 @@
 """Create the optional Doodle drive study from bundled demo sources and pinned local CAD."""
 
+import hashlib
 import json
 from runpy import run_path
 
 from . import DOODLE, skill_module
-from .drive import catalog, vendor_bytes
+from .drive import catalog, driver, vendor_bytes
 
 
-def load_models(directory, *, power=False):
+def board_file(number):
+    return "driver.step" if number == "2130" else "driver-2135.step"
+
+
+def board_origin(dimensions):
+    """Centre a bottom-left STEP datum in the existing clear deck rectangle."""
+    width, depth, height = dimensions
+    if not (0 < width <= 12.7 and 0 < depth <= 20.32 and 0 < height <= 3.375):
+        raise ValueError("Driver exceeds the available deck space")
+    return round(29.35 - width / 2, 4), round(24.16 - depth / 2, 4)
+
+
+def load_models(directory, *, power=False, board="2130"):
     # Validate both inputs before reserving a project.
-    parts = catalog()
+    parts = catalog(board=board)
     models = {
         "motor": vendor_bytes(directory / "motors.zip", parts["motor"]),
-        "driver": vendor_bytes(directory / "driver.step", parts["driver"]),
+        "driver": vendor_bytes(directory / board_file(board), parts["driver"]),
     }
     if power:
         models["regulator"] = vendor_bytes(directory / "regulator.step", parts["regulator"])
@@ -22,6 +35,11 @@ def load_models(directory, *, power=False):
 def layout(plan, parts, commands):
     motor = parts["motor"]
     scale = round(motor["gear_ratio"] * motor["encoder_counts_motor_rev"], 4)
+    x, y = board_origin(parts["driver"]["step_mm"])
+    if parts["driver"]["number"] != "2130":
+        plan["parameters"].update(driver_x=x, driver_y=y)
+        plan["checks"].append({"id": "driver_clearance", "kind": "gap", "requirement": "R2",
+                               "a": "driver", "b": "controller", "min": 3.5})
     plan["name"] = "Doodle Drive"
     params = plan["parameters"]
     params.update(track=104, deck_width=90, deck_rise=5.2, shaft_tip_offset=4.5, counts_per_rev=scale)
@@ -93,7 +111,7 @@ def components(data, parts, scale, roles):
     drive = records["drive_motor"]
     drive.update(
         name=motor["name"],
-        part_number="5133",
+        part_number=motor["part_number"],
         notes="Estimated output scale from 12 encoder edges per motor turn times nominal ratio.",
     )
     drive["properties"].update(
@@ -138,8 +156,8 @@ def components(data, parts, scale, roles):
             "name": driver["name"],
             "kind": "purchased",
             "parts": ["driver"],
-            "part_number": "2130",
-            "pins": electrical.pins("driver"),
+            "part_number": driver["number"],
+            "pins": electrical.pins("driver", driver=driver["number"]),
             "revision": None,
             "status": "proposed",
             "properties": {
@@ -232,14 +250,14 @@ def power_profile(plan, records, parts):
     )
 
 
-def configure(project, models):
-    parts = catalog()
-    extras = project / "extras"
-    plan = json.loads((project / "plan.json").read_text(encoding="utf-8"))
-    records = json.loads((project / "components.json").read_text(encoding="utf-8"))
+def inputs(number, power, board="2130"):
+    """Derive all editable records from one catalog selection and the original Doodle."""
+    parts = catalog(number, board=board)
+    output = {}
+    plan = json.loads((DOODLE / "plan.json").read_text(encoding="utf-8"))
+    records = json.loads((DOODLE / "components.json").read_text(encoding="utf-8"))
     scale = layout(plan, parts, run_path(str(DOODLE / "extras" / "square.py"))["commands"])
     electrical = skill_module("electronics")
-    power = "regulator" in models
     roles = ("motor", "driver", "regulator") if power else ("motor", "driver")
     components(records, parts, scale, roles)
     if power:
@@ -250,7 +268,7 @@ def configure(project, models):
                             "skid": 4, "marker": 17, "controller": 5},
             "extras_g": 15.5,
         }
-        (extras / "balance.json").write_text(json.dumps(balance, indent=2) + "\n", encoding="utf-8")
+        output["extras/balance.json"] = balance
         assumptions = {
             "format_version": 1,
             "mass_kg": 0.15,
@@ -260,19 +278,88 @@ def configure(project, models):
             "driver_efficiency": 0.90,
             "usable_fraction": 0.80,
         }
-        (extras / "motion-load.json").write_text(json.dumps(assumptions, indent=2) + "\n", encoding="utf-8")
-    for name, data in (("plan", plan), ("components", records)):
-        (project / f"{name}.json").write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
-    (extras / "netlist.json").write_text(
-        json.dumps(electrical.template(electrical.POWER if power else electrical.PROFILE), indent=2)
-        + "\n",
-        encoding="utf-8",
+        output["extras/motion-load.json"] = assumptions
+    netlist = electrical.template(electrical.POWER if power else electrical.PROFILE, board)
+    netlist["motor"] = number
+    output.update({"plan.json": plan, "components.json": records, "extras/netlist.json": netlist})
+    files = {name: json.dumps(data, indent=2) + "\n" for name, data in output.items()}
+    files["guide.md"] = GUIDE.format(
+        chip=parts["driver"]["name"].split()[-1],
+        supply=POWER_GUIDE if power else "VSYS has no source.", number=number, scale=scale,
     )
+    if board == "2135":
+        files["guide.md"] += (
+            "\nPico 3V3 feeds VCC and MODE. GP2 and GP4 set direction, GP3 and GP5 set enable. "
+            "Check the logic supply budget and terminal access before any physical use.\n"
+        )
+    return files
+
+
+def configure(project, models, number="5133", board="2130"):
+    from .workflow import write
+
+    for name, text in inputs(number, "regulator" in models, board).items():
+        write(project / name, text)
     for role, data in models.items():
-        (extras / f"{role}.step").write_bytes(data)
-    (project / "guide.md").write_text(
-        GUIDE.format(supply=POWER_GUIDE if power else "VSYS has no source."), encoding="utf-8"
-    )
+        (project / "extras" / f"{role}.step").write_bytes(data)
+
+
+def validate_drive(project, state):
+    """Accept only shipped source, pinned CAD and records derived from the selected SKU.
+
+    A stopped swap can leave a mix of the two generated versions. Reject any third
+    value, including user edits, before continuing. Never run project code here.
+    """
+    from . import runner
+
+    number, power = state["motor"], state["power"]
+    board = state.get("driver", "2130")
+    parts = catalog(number, board=board)
+    target = inputs(number, power, board)
+    previous = {}
+    if state.get("replacing"):
+        previous = inputs(state["replacing"], power, state.get("previous_driver", board))
+    expected = {name: hashlib.sha256(text.encode()).hexdigest() for name, text in target.items()}
+    for name in ("intent.txt", "model.py", "extras/square.py"):
+        expected[name] = hashlib.sha256((DOODLE / name).read_bytes()).hexdigest()
+    roles = ("motor", "driver", "regulator") if power else ("motor", "driver")
+    for role in roles:
+        expected[f"extras/{role}.step"] = parts[role]["step_sha256"]
+    actual = {
+        path.relative_to(project).as_posix(): runner._digest(path)
+        for name in ("intent.txt", "model.py", "guide.md", "components.json", "plan.json", "extras")
+        for path in runner._files(project / name)
+    }
+    if actual.keys() != expected.keys():
+        raise ValueError("Unexpected drive files")
+    for name, digest in actual.items():
+        if digest == expected[name]:
+            continue
+        if name == "extras/driver.step" and state.get("previous_driver") and previous:
+            if digest == driver(state["previous_driver"])["step_sha256"]:
+                continue
+        if name not in previous or digest != hashlib.sha256(previous[name].encode()).hexdigest():
+            raise ValueError("Changed drive inputs")
+    return target
+
+
+def cached_driver(project, number):
+    part = driver(number)
+    path = project.parent / "boards" / board_file(number)
+    if path.is_symlink() or path.parent.is_symlink():
+        raise ValueError("Expected local driver models")
+    return vendor_bytes(path, part)
+
+
+def apply_change(project, state):
+    from .workflow import write
+
+    target = validate_drive(project, state)
+    if state.get("previous_driver"):
+        write(project / "extras/driver.step", cached_driver(project, state["driver"]))
+    for name, text in target.items():
+        if (project / name).read_bytes() != text.encode():
+            write(project / name, text)
 
 
 POWER_GUIDE = """The pack feeds Pico VSYS directly and the U3V40F6 boosts motor power.
@@ -288,6 +375,7 @@ The pack envelope excludes leads. Connector limits, thermal margins and protecti
 
 GUIDE = """# Doodle Drive · digital study
 
+The matched Pololu {number} pair uses {scale:g} encoder counts per output turn.
 Open the preview and compare the two shafts, marker and driver against the original Doodle.
 The 104 mm wheel spacing leaves room for the side connectors facing down. Inspect cable bends,
 shaft flats, fasteners and board access separately. The Pico and pack are clearance estimates.
@@ -295,7 +383,7 @@ shaft flats, fasteners and board access separately. The Pico and pack are cleara
 Run `python extras/square.py` to check command counts. Inspect trajectory.svg for the 50 mm square.
 Replay assumes ideal rolling, instantaneous speed changes and no missed counts.
 
-The proposed Pico controls a DRV8833 with one channel per motor. Both quadrature encoders feed
+The proposed Pico controls a {chip} with one channel per motor. Both quadrature encoders feed
 back to the Pico. Review the proposed GP2–GP9 assignments in connections.csv and the load estimates in
 electrical.json. {supply} Supply regulation, loaded behavior and costs are open.
 This is a software study only. The project and its snapshots contain vendor CAD. Check rights

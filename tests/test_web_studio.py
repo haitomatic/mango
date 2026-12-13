@@ -580,7 +580,8 @@ class AttemptTests(unittest.TestCase):
         before = {p: p.read_bytes() for p in project.rglob("*") if p.is_file()}
         with session(project) as get:
             self.assertEqual([row["id"] for row in self.read(get, "runs")], ["001"])
-            self.assertEqual(self.read(get, "attempts"), [{"id": "002", "attempt": attempt}])
+            with patch.object(studio, "contexts", side_effect=AssertionError("unrelated review")):
+                self.assertEqual(self.read(get, "attempts"), [{"id": "002", "attempt": attempt}])
             # The reviewable run stays the default, labelled earlier, and points at the failure.
             earlier = self.read(get, "latest/summary")
             self.assertEqual(earlier["attempts"], [{"id": "002", "attempt": attempt}])

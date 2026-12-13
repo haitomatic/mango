@@ -88,9 +88,9 @@ class Studio(App):
     def __init__(self, project=None, action="home", provider=None, model=None, destination=None):
         super().__init__()
         self.project, self.start_action = project, action
-        self.options = providers.installed()
-        self.provider = provider or os.getenv("MANGO_PROVIDER") or next(iter(self.options), None)
+        self.provider = None
         self.override = provider
+        self.reset_provider()
         self.model, self.destination = model, destination
         self.job = self.result = None
         self.decision = None
@@ -152,6 +152,10 @@ class Studio(App):
         else:
             self.start("build" if self.start_action == "build" else "resume")
 
+    def reset_provider(self):
+        """A saved request's provider belongs to that project only."""
+        self.provider = self.override or os.getenv("MANGO_PROVIDER") or next(iter(providers.installed()), None)
+
     def provider_label(self):
         label = providers.PROVIDERS.get(self.provider, "Offline")
         self.query_one("#provider", Button).label = f"⇄  {label}  ^P"
@@ -160,11 +164,15 @@ class Studio(App):
     def action_provider(self):
         if self.job:
             return
-        if len(self.options) <= 1:
-            self.notify("Run mango providers to check installed CLIs.")
+        options = providers.installed()
+        if not options:
+            self.notify("Try Doodle with Ctrl+D, or run mango providers for setup.")
             return
-        index = self.options.index(self.provider) if self.provider in self.options else -1
-        self.provider = self.override = self.options[(index + 1) % len(self.options)]
+        if options == [self.provider]:
+            self.notify(f"{providers.PROVIDERS[self.provider]} is the only installed provider.")
+            return
+        index = options.index(self.provider) if self.provider in options else -1
+        self.provider = self.override = options[(index + 1) % len(options)]
         self.model = None
         self.provider_label()
         self.notify(f"Requests will use {providers.PROVIDERS[self.provider]}.")
@@ -184,8 +192,14 @@ class Studio(App):
     def action_home(self):
         if self.job:
             return
+        self.reset_provider()
+        self.provider_label()
         self.show_page("home")
-        self.paths = workflow.projects()[:15]
+        try:
+            self.paths = workflow.projects()[:15]
+        except OSError:
+            self.paths = []
+            self.notify("Could not read recent projects.", severity="warning")
         folder_list = self.query_one("#recent", OptionList)
         folder_list.clear_options()
         for path in self.paths:
@@ -198,6 +212,10 @@ class Studio(App):
         self.query_one("#prompt").focus()
 
     def on_option_list_option_selected(self, event):
+        if event.option_index >= len(self.paths) or not self.paths[event.option_index].is_dir():
+            self.action_home()
+            self.notify("Project moved or removed.", severity="warning")
+            return
         self.project = self.paths[event.option_index]
         self.inspect_project()
 
@@ -236,7 +254,7 @@ class Studio(App):
                 self.destination,
                 revise=self.project if field.id == "change" else None,
             )
-        except (ValueError, OSError, RuntimeError) as exc:
+        except (ValueError, TypeError, OSError, RuntimeError) as exc:
             self.notify(str(exc), severity="error")
             return
         self.destination = None
@@ -325,13 +343,12 @@ class Studio(App):
                  "missing": "evidence changed", "failed": "failed", "draft": "not built"}
         label = decision["revision"] + (f" · {words[decision['state']]}" if decision["state"] in words else "")
         summary = Text(label.upper(), style=GOLD)
-        if result.candidate:
-            summary.append("  " + result.candidate, PAPER)
         if counts:
             summary.append(f"    {counts['pass']} passed", MINT)
             if counts["fail"]:
                 summary.append(f"   {counts['fail']} failed", RED)
-            summary.append(f"   {counts['manual']} manual", MUTED)
+            if counts["manual"]:
+                summary.append(f"   {counts['manual']} to review", MUTED)
         self.query_one("#summary", Static).update(summary)
         problem = message or result.error or state.get("issue")
         outcome = Text()
@@ -355,6 +372,8 @@ class Studio(App):
             report.append("Any candidate below predates it. Resume or discard it.\n\n", MUTED)
         if result.archive:
             report.append(f"Archived  {result.archive}\n\n", MINT)
+        if result.candidate:
+            report.append(f"Candidate  {result.candidate}\n", PAPER)
         report.append(f"{os.path.relpath(result.run or self.project)}\n", MUTED)
         if result.run and (result.run / "review.md").is_file():
             report.append(f"{os.path.relpath(result.run / 'review.md')}\n", MUTED)
@@ -374,13 +393,13 @@ class Studio(App):
             report.append(f"\nApproval  {approval['reason']}\n", MUTED)
         self.report = report
         self.query_one("#report", Static).update(report)
-        self.query_one("#change").display = False
         self.query_one("#change", Input).value = ""
         self.show_summary()
 
     def show_summary(self):
         """The default result: outcome, one finding and up to three actions."""
         self.mode = "summary"
+        self.query_one("#change").display = False
         self.query_one("#outcome").display = True
         self.query_one("#scroll").display = False
         self.query_one("#guide", Button).label = "Guide"
@@ -389,6 +408,7 @@ class Studio(App):
     def show_review(self):
         """Every check, the files, history and, only here, approval."""
         self.mode = "review"
+        self.query_one("#change").display = False
         self.query_one("#outcome").display = False
         self.query_one("#scroll").display = True
         self.query_one("#report", Static).update(self.report)
@@ -416,7 +436,11 @@ class Studio(App):
         button = self.query_one("#guide", Button)
         guide = str(button.label) == "Guide"
         if guide:
-            contents = (self.project / "guide.md").read_text(encoding="utf-8")
+            path = self.project / "guide.md"
+            if path.is_symlink():
+                self.notify("Use a guide stored in this project.", severity="warning")
+                return
+            contents = path.read_text(encoding="utf-8")
             self.query_one("#report", Static).update(Text(contents))
         else:
             self.query_one("#report", Static).update(self.report)
@@ -451,5 +475,5 @@ class Studio(App):
                 self.inspect_project()
             elif key == "approve":
                 self.push_screen(Approval(self.result), lambda ok: self.start("approve") if ok else None)
-        except (ValueError, OSError, RuntimeError) as exc:
+        except (ValueError, TypeError, OSError, RuntimeError) as exc:
             self.notify(str(exc), severity="error")

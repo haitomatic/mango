@@ -45,6 +45,15 @@ class StudioTests(unittest.IsolatedAsyncioTestCase):
             await pilot.pause(0.05)
         self.fail(app.report.plain)
 
+    async def test_refresh_provider_after_install(self):
+        app = Studio(provider="codex")
+        async with app.run_test(size=(80, 24)) as pilot:
+            with patch.object(workflow.providers, "installed", return_value=["gemini"]):
+                await pilot.press("ctrl+p")
+                self.assertEqual(app.provider, "gemini")
+                app.action_home()
+                self.assertEqual(app.provider, "gemini")
+
     async def test_offline_review_and_explicit_approval(self):
         app = Studio(provider="codex")
         async with app.run_test(size=(80, 24)) as pilot:
@@ -66,7 +75,12 @@ class StudioTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(app.focused.id, "change")
             await pilot.press("escape")
             self.assertEqual(app.focused.id, "review")
+            await pilot.click("#revise")
+            draft = app.query_one("#change", Input)
+            draft.value = "Keep this draft"
             await pilot.click("#review")
+            self.assertFalse(draft.display)
+            self.assertEqual(draft.value, "Keep this draft")
             self.assertEqual(actions(app), ["approve", "guide", "back"])
             self.assertIn("component_drive_motor", app.report.plain)
             await pilot.click("#guide")

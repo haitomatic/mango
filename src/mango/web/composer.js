@@ -1,9 +1,13 @@
+import { viewport } from "./viewport.js";
+
 // A single prompt follows the user from a blank project to each revision.
 export async function design({ openRun, current, setBusy, highlight, compare }) {
   const dock = document.createElement("div");
   dock.id = "design";
   dock.innerHTML = `
+    <canvas id="starter" hidden tabindex="0" aria-label="Doodle. Drag or use arrow keys to rotate."></canvas>
     <h1>What should we build?</h1>
+    <button type="button" id="compare-change" hidden>Compare</button>
     <details><summary>Conversation</summary><ol></ol></details>
     <button type="button" id="target-part" hidden></button>
     <form>
@@ -11,11 +15,15 @@ export async function design({ openRun, current, setBusy, highlight, compare }) 
         placeholder="A two-wheel rover that fits in my hand"></textarea>
       <strong role="status"></strong>
       <button type="submit" class="primary">Create</button>
-    </form>`;
+    </form>
+    <button type="button" id="try-doodle" hidden>Try Doodle</button>`;
   document.body.append(dock);
   const form = dock.querySelector("form");
   const input = dock.querySelector("textarea");
   const submit = form.querySelector("button");
+  const starter = dock.querySelector("canvas");
+  const demo = /** @type {HTMLButtonElement} */ (document.getElementById("try-doodle"));
+  const shortcut = document.getElementById("compare-change");
   const target = document.getElementById("target-part");
   let focus = null;
   // A recorded failure this correction answers: the failed run, its check and one part it names.
@@ -23,24 +31,26 @@ export async function design({ openRun, current, setBusy, highlight, compare }) 
   function selectPart(part) {
     focus = part;
     answer = null;
-    if (part) sessionStorage.setItem("mango-part", JSON.stringify(part));
-    else sessionStorage.removeItem("mango-part");
+    if (part) save("part", part);
+    else save("part", null);
     target.hidden = !part;
     target.textContent = part ? part.name + " ×" : "";
     target.setAttribute("aria-label", part ? "Clear selection of " + part.name : "Clear selection");
     highlight(part?.id);
+    showComparison();
     input.focus();
   }
   function aim(next) {
     answer = next;
     if (next) {
       focus = null;
-      sessionStorage.removeItem("mango-part");
+      save("part", null);
     }
     target.hidden = !next;
     target.textContent = next ? next.name + " · " + next.label + " ×" : "";
     target.setAttribute("aria-label", next ? "Stop answering " + next.label + " for " + next.name : "Clear selection");
     highlight(next?.part);
+    showComparison();
     input.focus();
   }
   target.onclick = () => (answer ? aim(null) : selectPart(null));
@@ -52,9 +62,94 @@ export async function design({ openRun, current, setBusy, highlight, compare }) 
   message.hidden = true;
   document.querySelector("canvas").style.visibility = "hidden";
   let token, stream, action, lastJob, correction;
-  const key = "mango-draft";
-  input.value = sessionStorage.getItem(key) || "";
-  input.oninput = () => sessionStorage.setItem(key, input.value);
+  let previewModel;
+  let previewCamera;
+  let providerAvailable = false;
+
+  async function preview() {
+    try {
+      previewModel ??= read("doodle.json");
+      const model = await previewModel;
+      if (demo.hidden) return;
+      starter.hidden = false;
+      if (!previewCamera) {
+        previewCamera = viewport(starter, {
+          select: id => previewCamera.highlight(id ? [id] : []),
+          escape: () => false,
+        });
+        previewCamera.load(model);
+      }
+    } catch {
+      starter.hidden = true; // The example can still build without its preview.
+    }
+  }
+
+  window.addEventListener("pageshow", event => {
+    if (event.persisted && demo.disabled) location.reload();
+  });
+  demo.onclick = async () => {
+    if (demo.disabled) return;
+    demo.disabled = true;
+    submit.disabled = true;
+    input.readOnly = true;
+    demo.textContent = "Opening Doodle…";
+    try {
+      const response = await fetch("jobs/example", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Mango-Token": token },
+        body: "{}",
+      });
+      if (!response.ok) throw new Error();
+      location.assign("example/");
+    } catch {
+      demo.disabled = submit.disabled = input.readOnly = false;
+      demo.textContent = "Retry Doodle";
+    }
+  };
+
+  function showComparison() {
+    const run = current()?.decision.run;
+    const reply = Object.values(replies).find(item => item.run === run && item.part);
+    shortcut.hidden = !reply || input.disabled || !!focus || !!answer || !!correction;
+    shortcut.onclick = reply ? () => compare(reply.part, run, reply.corrects?.run) : null;
+  }
+  /** @type {Record<string, {run:string, part?:string, corrects?:{run:string, attempt:string, check:string}}>} */
+  let replies = {};
+  // The list floats over the model and its actions, so it closes like a menu: outside or with Escape.
+  // A comparison opened from the list keeps it open for the next step.
+  document.addEventListener("pointerdown", event => {
+    const starter = dock.querySelector("canvas");
+  const demo = /** @type {HTMLButtonElement} */ (document.getElementById("try-doodle"));
+  const shortcut = document.getElementById("compare-change");
+  const target = event.target instanceof Element ? event.target : null;
+    const inside = target && (history.contains(target) || target.closest("dialog"));
+    if (history.open && !inside) history.open = false;
+  }, true);
+  history.addEventListener("keydown", event => {
+    if (event.key !== "Escape" || !history.open) return;
+    event.stopPropagation();
+    history.open = false;
+    history.querySelector("summary").focus();
+  });
+  // A reused localhost port may serve another project. Storage is optional in private tabs.
+  let workspace;
+  function save(name, value) {
+    if (!workspace) return;
+    const key = "mango:" + workspace + ":" + name;
+    try {
+      if (value) sessionStorage.setItem(key, JSON.stringify(value));
+      else sessionStorage.removeItem(key);
+    } catch { /* Keep the live editor usable even when browser storage is blocked. */ }
+  }
+  function restore(name) {
+    try {
+      return JSON.parse(sessionStorage.getItem("mango:" + workspace + ":" + name) ?? "null");
+    } catch {
+      save(name, null);
+      return null;
+    }
+  }
+  input.oninput = () => save("draft", input.value);
 
   function display(text, label, handler, editing = false) {
     if (editing) history.open = false;
@@ -65,7 +160,11 @@ export async function design({ openRun, current, setBusy, highlight, compare }) 
     submit.disabled = !label;
     submit.hidden = !label;
     action = handler;
-    heading.hidden = !!current() || !editing;
+    const first = !current() && !lastJob && editing;
+    heading.hidden = demo.hidden = !first;
+    if (first) preview();
+    else starter.hidden = true;
+    showComparison();
     document.body.dataset.design = current() ? "model" : "new";
     input.placeholder = current() ? "What would you like to change?" : "A two-wheel rover that fits in my hand";
   }
@@ -75,6 +174,13 @@ export async function design({ openRun, current, setBusy, highlight, compare }) 
     display("", correction ? "Correct" : current() ? "Update" : "Create", () => {
       const prompt = input.value.trim();
       if (!prompt) return input.focus();
+      if (!current() && !providerAvailable) {
+        status.textContent = "Run mango providers in a terminal, then retry.";
+        status.hidden = false;
+        submit.textContent = "Retry";
+        action = reconnect;
+        return;
+      }
       if (current()?.decision.state === "previous" && !correction) {
         return display("Editing requires the latest design", "Open latest", reconnect);
       }
@@ -121,7 +227,14 @@ export async function design({ openRun, current, setBusy, highlight, compare }) 
 
   async function session() {
     const data = await read("jobs/session");
+    if (workspace && workspace !== data.workspace) throw new Error("Workspace changed");
+    if (!workspace) {
+      workspace = data.workspace;
+      const draft = restore("draft");
+      if (typeof draft === "string") input.value = draft;
+    }
     token = data.token;
+    replies = data.replies ?? {};
     history.hidden = !data.turns.length;
     list.replaceChildren();
     for (const [index, turn] of data.turns.entries()) {
@@ -190,7 +303,7 @@ export async function design({ openRun, current, setBusy, highlight, compare }) 
         if (answer) aim(null);
         list.append(item);
         input.value = "";
-        sessionStorage.removeItem(key);
+        save("draft", null);
       }
       await follow(job);
     } catch {
@@ -198,21 +311,23 @@ export async function design({ openRun, current, setBusy, highlight, compare }) 
     }
   }
 
-  async function follow(job) {
+  async function follow(job, snapshot = null) {
     lastJob = job;
     const route = "jobs/" + job;
     const update = await read(route);
     if (lastJob !== job) return;
     if (update.state === "completed") {
       display("Opening model…", "", null);
-      await openRun(update.run);
+      // Read the reply first, so the result can say what this run corrected.
       const data = await session();
       if (data.job !== job) return reconnect();
+      await openRun(update.run);
       if (!current()) return display("Model unavailable", "Retry", reconnect);
       edit();
       return;
     }
-    await session();
+    const active = snapshot ?? await session();
+    if (active.job !== job) return reconnect();
     if (!current()) {
       const runs = await read("runs");
       if (runs.length) await openRun(runs[0].id);
@@ -224,8 +339,12 @@ export async function design({ openRun, current, setBusy, highlight, compare }) 
         follow(job).catch(offline);
       } else if (event.state === "interrupted") {
         stream?.close();
-        const reason = event.message.startsWith("Provider") ? "Check your sign-in" : "Paused";
-        display(reason, "Resume", () => send(route + "/resume"));
+        session().then(data => {
+          if (lastJob !== job) return;
+          if (data.job !== job) return reconnect();
+          const reason = event.message.startsWith("Provider") ? "Check your sign-in" : "Progress saved";
+          display(reason, "Resume", () => send(route + "/resume"));
+        }).catch(offline);
       } else if (event.state === "failed") {
         stream?.close();
         session().then(async data => {
@@ -262,30 +381,34 @@ export async function design({ openRun, current, setBusy, highlight, compare }) 
     try {
       const data = await session();
       correction = null;
-      if (data.job) return await follow(data.job);
-      if (!data.provider) return display("Sign in to a local provider", "Retry", reconnect);
+      if (data.job) return await follow(data.job, data);
+      lastJob = null;
+      providerAvailable = !!data.provider;
       edit();
-      input.focus();
+      if (matchMedia("(pointer: fine)").matches) input.focus();
     } catch {
       offline();
     }
   }
   await reconnect();
-  const saved = sessionStorage.getItem("mango-part");
-  if (saved && !input.disabled) {
-    const part = JSON.parse(saved);
-    if (part.base === current()?.candidate) selectPart(part);
-    else {
-      sessionStorage.removeItem("mango-part");
+  const part = restore("part");
+  if (part && !input.disabled) {
+    if (part.base && part.base === current()?.candidate && typeof part.id === "string" && typeof part.name === "string") {
+      selectPart(part);
+    } else {
+      save("part", null);
       display("Select the part again", "Edit", edit);
     }
   }
   return {
+    showComparison,
     selectPart,
     clear() {
       if (focus) selectPart(null);
       if (answer) aim(null);
     },
+    /** The failure a reviewable run corrected, as the session recorded it, or null. */
+    answered: number => Object.values(replies).find(reply => reply.run === number)?.corrects ?? null,
     /** The failed request a correction would answer, or null. */
     correctable: () => correction ?? null,
     /** Start a correction aimed at one recorded failure, with a proposed wording to edit. */
@@ -294,7 +417,7 @@ export async function design({ openRun, current, setBusy, highlight, compare }) 
       edit();
       aim(failure);
       input.value = failure.proposal;
-      sessionStorage.setItem(key, input.value);
+      save("draft", input.value);
       return true;
     },
   };

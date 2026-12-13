@@ -76,6 +76,10 @@ class JobTests(unittest.IsolatedAsyncioTestCase):
 
         reopened = self.service()
         self.assertEqual(reopened.submit(self.change), job)
+        queued = reopened.submit(Command("p", "queued", "resume", target=job))
+        reopened.submit(Command("p", "cancel", "stop", target=queued))
+        await reopened.tasks[queued]
+        self.assertEqual(reopened.latest_job(), job)
         resume = Command("p", "four", "resume", target=job)
         next_job = reopened.submit(resume)
         self.assertNotEqual(job, next_job)
@@ -93,6 +97,7 @@ class JobTests(unittest.IsolatedAsyncioTestCase):
         self.jobs.submit(Command("p", "two", "stop", target=job))
         await self.jobs.tasks[job]
         self.assertEqual(self.script.calls, [])
+        self.assertIsNone(self.jobs.latest_job())
         self.assertEqual(self.jobs.status(job).state, "interrupted")
         self.assertFalse(locks.held(self.project))
         with self.assertRaises(Conflict):

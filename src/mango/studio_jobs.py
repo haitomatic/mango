@@ -5,11 +5,11 @@ import json
 import re
 import secrets
 import threading
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from dataclasses import asdict
 from pathlib import Path
 
-from . import workflow
+from . import drive, reference_drive, studio_release, workflow
 from .doodle_jobs import Doodle
 from .jobs import Command, Conflict, Jobs
 
@@ -27,6 +27,8 @@ class Transport:
         self.project = workspace / "project"
         self.token = secrets.token_urlsafe(32)
         self.closed = threading.Event()
+        self.resources = ExitStack()
+        self.example = None
 
     def call(self, fn, *args):
         if self.closed.is_set():
@@ -49,18 +51,32 @@ class Transport:
         if tasks:
             await asyncio.gather(*tasks, return_exceptions=True)
         self.jobs.db.close()
+        self.resources.close()
+
+    def completed_run(self):
+        job = self.jobs.latest_job()
+        if job:
+            event = self.jobs.status(job)
+            if event.state == "completed":
+                return event.run
+        return None
 
     def read(self, route):
         if route == "jobs/session":
             session = {"token": self.token, "job": self.jobs.latest_job()}
             if self.design:
                 state = workflow.session(self.project)
+                session["workspace"] = self.workspace.name
                 session["turns"] = state.get("turns", [])
                 session["replies"] = state.get("replies", {})
                 try:
                     session["provider"] = workflow.provider_name(self.design.provider or state.get("provider"))
                 except RuntimeError:
                     session["provider"] = None
+            elif workflow.session(self.project).get("motor"):
+                session["motors"] = drive.choices()
+                if (self.workspace / "boards").is_dir():
+                    session["drivers"] = [drive.driver(number) for number in ("2130", "2135")]
             return session
         match = re.fullmatch(f"jobs/({ID})", route)
         if not match:
@@ -68,6 +84,19 @@ class Transport:
         return asdict(self.jobs.status(match[1]))
 
     def submit(self, route, body):
+        # Serialized on the design loop. A retry or second tab shares one isolated demo.
+        if self.design and route == "jobs/example":
+            if body != {}:
+                raise ValueError
+            if self.example is None:
+                if self.jobs.latest_job():
+                    raise Conflict("Start Doodle from a blank design")
+                with ExitStack() as resources:
+                    demo = resources.enter_context(managed(root=self.workspace.parent.parent))
+                    demo.call(demo.submit, "jobs", {"request": "example"})
+                    self.resources.enter_context(resources.pop_all())
+                    self.example = demo
+            return {"workspace": self.example.workspace.name}
         match = re.fullmatch(f"jobs(?:/({ID})/(stop|resume))?", route)
         if not match:
             raise KeyError
@@ -106,6 +135,20 @@ class Transport:
                     part = body["part"]
                     if not workflow.schema.identifier(part):
                         raise ValueError
+        elif not operation and ("motor" in body or "driver" in body):
+            field = "driver" if "driver" in body else "motor"
+            fields.update((field, "base"))
+            prompt, base = body[field], body.get("base")
+            if field == "driver":
+                drive.driver(prompt)
+                part = "driver"
+            elif prompt not in drive.motor_numbers():
+                raise ValueError
+            if not isinstance(base, str) or not re.fullmatch(
+                r"[0-9]{3,}-[a-f0-9]{12}", base
+            ):
+                raise ValueError
+            operation = "revise"
         elif not operation:
             prompt = Doodle.prompt
         if set(body) != fields:
@@ -139,7 +182,14 @@ class Transport:
             data = handler.rfile.read(size)
             if len(data) != size:
                 raise ValueError
-            result = self.call(self.submit, route, json.loads(data.decode("utf-8")))
+            body = json.loads(data.decode("utf-8"))
+            if route in {"jobs/approve", "jobs/bundle"}:
+                download = route == "jobs/bundle"
+                result = studio_release.release(self, body, download=download)
+                if download:
+                    return handler.reply(result, "application/zip", f"v{body['candidate'].split('-')[0]}.zip")
+                return handler.reply(json.dumps(result).encode())
+            result = self.call(self.submit, route, body)
         except (Conflict, workflow.locks.Busy):
             handler.send_error(409)
         except KeyError:
@@ -182,7 +232,9 @@ class Transport:
 
 
 @contextmanager
-def managed(identifier=None, root=None, *, design=None):
+def managed(identifier=None, root=None, *, design=None, cad_dir=None, power=False, motor=None, board="2130"):
+    if (cad_dir or power or motor or board != "2130") and (identifier or design):
+        raise ValueError("Motor options require a new Doodle workspace")
     root = root or Path.home() / ".mango" / "studio"
     if design:
         root = root / "designs"
@@ -190,11 +242,21 @@ def managed(identifier=None, root=None, *, design=None):
         raise ValueError("Expected a managed workspace ID")
     workspace = root / (identifier or secrets.token_hex(16))
     if identifier is None:
+        models = {}
+        if cad_dir and all((cad_dir / reference_drive.board_file(n)).is_file() for n in ("2130", "2135")):
+            # Inactive geometry stays outside the project and its release ZIP.
+            models = {reference_drive.board_file(n): drive.vendor_bytes(
+                cad_dir / reference_drive.board_file(n), drive.driver(n)) for n in ("2130", "2135")}
         workspace.mkdir(mode=0o700, parents=True)
         if design:
             (workspace / "project").mkdir()
         else:
-            workflow.demo(workspace / "project")
+            workflow.demo(workspace / "project", cad_dir, power=power, motor=motor, board=board)
+            if models:
+                folder = workspace / "boards"
+                folder.mkdir()
+                for name, data in models.items():
+                    workflow.write(folder / name, data)
     elif (workspace.is_symlink() or (workspace / "project").is_symlink()
           or (workspace / "jobs.db").is_symlink() or not (workspace / "jobs.db").is_file()
           or not (workspace / "project").is_dir()):

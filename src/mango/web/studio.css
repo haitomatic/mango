@@ -939,3 +939,69 @@ body[data-design] #result { padding: 10px; }
   padding-bottom: 20px;
 }
 #comparison [aria-pressed="true"] { background: var(--ink); color: var(--paper); }
+
+/* One optional example above the first request. The prompt stays put as the mesh loads. */
+body[data-design="new"] #design:has(#try-doodle:not([hidden])) {
+  top: calc(50% + 12px);
+  padding-top: clamp(112px, 29dvh, 296px);
+}
+#design #starter {
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: clamp(104px, 27dvh, 280px);
+}
+#design #try-doodle, #design #compare-change, #back-design {
+  color: var(--ink);
+  background: transparent;
+  font-size: 14px;
+  font-weight: 550;
+  border-radius: 14px;
+  padding: 0 14px;
+}
+#design #try-doodle { margin: 12px auto 0; }
+#design #try-doodle::after { content: "→"; }
+#design #try-doodle:hover, #design #compare-change:hover, #back-design:hover { background: var(--warm); }
+#design #compare-change {
+  float: right;
+  min-height: 44px;
+  background: var(--warm);
+}
+#design form { clear: both; }
+#back-design {
+  flex: none;
+  line-height: 44px;
+  text-decoration: none;
+}
+@media (max-height: 480px) {
+  body[data-design="new"] #design:has(#try-doodle:not([hidden])) { padding-top: 0; }
+  #design #starter { display: none; }
+  #design h1 { margin-bottom: 12px; font-size: 26px; }
+}
+
+#design form:has(textarea:not([hidden]) + strong:not([hidden])) { flex-wrap: wrap; }
+#design textarea:not([hidden]) + strong:not([hidden]) {
+  order: 3;
+  flex-basis: 100%;
+  font-size: 14px;
+  color: var(--soft);
+}
+#design textarea:not([hidden]) + strong:not([hidden])::before { display: none; }
+
+#body .release { overflow-wrap: anywhere; }
+#body .release button { width: 100%; margin: 0; }
+#body .release button.primary { margin-top: 12px; background: var(--ink); }
+#body .release button.primary:hover { background: #45463f; }
+#body .release button.wide { background: var(--warm); }
+#body .release button:disabled { opacity: .6; cursor: wait; }
+#body .release code { display: block; color: var(--soft); margin: 12px 0; }
+#body .release summary::after { content: "+"; margin-left: auto; }
+#body .release details[open] summary::after { content: "−"; }
+#body .release [role="status"]:empty { display: none; }
+
+.motor-options { display: flex; gap: 4px; padding: 4px; border-radius: 14px; background: #f1f0e9; }
+.motor-options button { flex: 1; padding: 0 8px; }
+.motor-options [aria-pressed="true"] { background: var(--ink); color: var(--paper); }
+.motor-picker .primary { width: 100%; }
+.motor-picker .file { margin-top: 8px; color: var(--soft); }
+.drive-file { display: inline-flex; align-items: center; min-height: 44px; text-decoration: underline; text-underline-offset: 3px; }
