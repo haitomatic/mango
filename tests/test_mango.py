@@ -23,6 +23,7 @@ spec.loader.exec_module(mango)
 
 import build123d as cad
 from mango import cli
+from plan import motion as motion_spec
 from plan import validate
 from synthesize import synthesize
 from verify import motion_checks, print_parts, verify
@@ -277,6 +278,31 @@ class ReviewTests(unittest.TestCase):
         )
         # Studio still reads the model from the one tag older builds used.
         self.assertEqual(preview.count('<script type="application/json" id="model">'), 1)
+
+    def test_preview_records_its_frame(self):
+        # Meshes are centred for viewing. origin_mm maps them back to the plan's coordinates.
+        preview = (self.run / "preview.html").read_text(encoding="utf-8")
+        tag = '<script type="application/json" id="model">'
+        model = json.loads(preview.partition(tag)[2].partition("</script>")[0])
+        origin = model["origin_mm"]
+        meshes = {m["id"]: m["points"] for m in model["meshes"]}
+
+        def bounds(part):
+            points = meshes[part]
+            return [min(p[k] for p in points) for k in range(3)], [max(p[k] for p in points) for k in range(3)]
+
+        plan = mango.load(self.run / "source/plan.json")
+        spec = motion_spec(plan)
+        # Each wheel is centred on its axle, and the pen tip sits within the marker.
+        for joint in ("left_axle", "right_axle"):
+            low, high = bounds(spec["joints"][joint]["child"])
+            axle = [a - o for a, o in zip(spec["joints"][joint]["origin"], origin)]
+            for k in (1, 2):
+                self.assertAlmostEqual((low[k] + high[k]) / 2, axle[k], places=2)
+        low, high = bounds(spec["tool"]["part"])
+        tip = [a - o for a, o in zip(spec["tool"]["at"], origin)]
+        for k in range(3):
+            self.assertTrue(low[k] - 0.01 <= tip[k] <= high[k] + 0.01, (k, low, high, tip))
 
     def test_detect_interference_then_repair(self):
         plan = read_plan()

@@ -53,8 +53,13 @@ def write_preview(
             }
         )
 
+    # origin_mm records the assembly point at the preview's (0, 0, 0), so a viewer can map plan
+    # coordinates such as joint axes and the trace into the mesh frame. Older previews lack it.
+    origin = [round(c, 6) + 0.0 for c in center]
     data = json.dumps(
-        {"name": name, "size": size, "meshes": meshes}, separators=(",", ":"), allow_nan=False
+        {"name": name, "size": size, "origin_mm": origin, "meshes": meshes},
+        separators=(",", ":"),
+        allow_nan=False,
     )
     result = json.dumps(card(summary), ensure_ascii=False, separators=(",", ":"), allow_nan=False)
     template = Path(__file__).with_suffix(".html").read_text(encoding="utf-8")
