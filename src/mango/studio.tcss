@@ -1,0 +1,77 @@
+Screen {
+    background: #101715;
+    color: #edf0e9;
+    align-horizontal: center;
+}
+#top {
+    height: 3;
+    background: #18221f;
+    align-vertical: middle;
+    padding-right: 1;
+}
+#brand { margin-top: 1; width: 12; color: #ffb446; text-style: bold; }
+#crumb { margin-top: 1; width: 1fr; color: #99a69f; }
+#provider { width: auto; min-width: 17; color: #8adbb5; background: transparent; }
+#frame { width: 100%; max-width: 96; padding: 0 3; height: 1fr; }
+#home { align: center middle; }
+#logo { content-align: center middle; height: 5; margin-bottom: 1; }
+#question { text-style: bold; margin-left: 1; }
+#composer { height: 3; margin: 1 0; }
+Input {
+    width: 1fr;
+    border: tall #374940;
+    background: #1c2924;
+    color: #ffffff;
+    padding: 0 1;
+}
+Input:focus { border: tall #ffb446; background: #1c2924; }
+Input > .input--placeholder { color: #94a19b; }
+Input > .input--cursor { color: #151c19; background: #ffb446; }
+Button {
+    border: none;
+    min-width: 10;
+    padding: 0 2;
+    height: 3;
+    background: #263730;
+    color: #edf0e9;
+    text-style: none;
+}
+Button:focus, Button:hover, #demo:hover, #demo:focus, #provider:hover, #provider:focus {
+    background: #3b5448;
+    color: #ffffff;
+    text-style: bold;
+}
+Button.primary { color: #1e2119; background: #ffb446; text-style: bold; }
+Button.primary:focus, Button.primary:hover { background: #ffdb8c; text-style: bold underline; }
+#send { margin-left: 1; }
+#demo { height: 1; width: auto; background: transparent; color: #a5cfbb; padding: 0 1; }
+.caption { text-style: bold; color: #99a69f; margin: 2 0 1 1; }
+#recent { height: auto; max-height: 6; border: none; background: transparent; }
+#recent:focus { border: none; }
+#recent > .option-list--option-highlighted { background: #263730; }
+#recent:focus > .option-list--option-highlighted { background: #384e45; }
+#keys { color: #a6b6ae; background: #18221f; height: 1; text-align: center; }
+#working, #details { padding: 1 0; }
+.title { text-style: bold; color: #f0f3e9; height: auto; max-height: 3; }
+#elapsed, #summary { margin: 1 0; color: #ffb446; }
+#log, #scroll { background: #17221e; border: none; padding: 1 2; height: 1fr; scrollbar-size: 1 1; scrollbar-color: #788b80; }
+#stop, #change, .actions { margin-top: 1; }
+#change { height: 3; width: 100%; }
+.actions { height: 3; }
+.actions Button { margin-right: 1; }
+Approval { align: center middle; background: #09100e 80%; }
+#dialog { background: #1c2924; border: round #ffb446; width: 56; max-width: 96%; height: auto; padding: 1 2; }
+#scope { margin-top: 1; color: #acbdb3; }
+Screen.narrow #frame { padding: 0 1; }
+Screen.narrow .actions Button { min-width: 6; margin-right: 1; padding: 0 1; }
+Screen.narrow #crumb { color: transparent; }
+Screen.short #logo { margin-bottom: 0; }
+Screen.short #recent { max-height: 3; }
+Screen.short .caption { margin: 1 0 0 1; }
+Screen.tiny #logo { display: none; }
+Screen.short #working, Screen.short #details { padding: 0; }
+Screen.short #summary { margin: 0 0 1 0; }
+Screen.short #scroll { padding: 0 1; }
+Screen.tiny .actions Button { min-width: 5; padding: 0; height: 1; }
+Screen.tiny .actions { height: 1; }
+Screen.tiny #keys { display: none; }

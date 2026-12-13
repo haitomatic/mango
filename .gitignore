@@ -1,0 +1,13 @@
+.venv/
+__pycache__/
+.DS_Store
+.ruff_cache/
+.pytest_cache/
+# Regenerable Mango workspaces and local approval archives
+/examples/*/runs/
+/examples/*/releases/
+# Personal projects created by the CLI in this checkout
+/robots/
+
+/dist/
+*.egg-info/

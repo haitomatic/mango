@@ -1,0 +1,168 @@
+"""Terminal entry point. Interactive and redirected runs share the same workflow."""
+
+import argparse
+import asyncio
+import subprocess
+import sys
+import webbrowser
+from importlib.metadata import version
+from pathlib import Path
+
+from rich.console import Console
+from rich.text import Text
+
+from . import providers, runner, workflow
+
+HELP = """Design
+  mango "A tabletop robot that waves a flag"
+  mango demo                      Build Doodle without a model call
+  mango providers                 Show local provider commands
+  mango login PROVIDER            Open the provider's own sign-in
+
+Projects
+  mango list                      List projects under ./robots
+  mango review PROJECT            Inspect checks and review files
+  mango open PROJECT              Open the interactive 3D view
+  mango revise PROJECT "Change…"  Generate a revised design
+  mango build PROJECT             Rebuild trusted project files locally
+  mango resume PROJECT            Continue an interrupted design
+  mango status PROJECT            Verify the current candidate
+  mango approve PROJECT ID        Archive the reviewed design once
+
+Launch mango with no arguments for the terminal workspace.
+PROJECT can be a folder path or a name under ./robots.
+"""
+COMMANDS = {
+    "demo": 0,
+    "providers": 0,
+    "login": 1,
+    "list": 0,
+    "review": 1,
+    "open": 1,
+    "revise": 2,
+    "build": 1,
+    "resume": 1,
+    "status": 1,
+    "approve": 2,
+}
+
+
+def arguments(argv):
+    parser = argparse.ArgumentParser(
+        prog="mango",
+        usage='mango [options] ["robot idea" | command]',
+        description="Mango  /  Robot design in your terminal",
+        epilog=HELP,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    parser.add_argument("--version", action="version", version="mango " + version("mango-robotics"))
+    parser.add_argument(
+        "--provider", "-p", choices=providers.PROVIDERS, help="provider to use for design"
+    )
+    parser.add_argument("--model", "-m", help="model name passed to that provider")
+    parser.add_argument("--project", "-o", type=Path, help="new output directory for a prompt or demo")
+    parser.add_argument("--plain", action="store_true", help="stream text and exit without the TUI")
+    parser.add_argument("args", nargs="*", help=argparse.SUPPRESS)
+    opts = parser.parse_intermixed_args(argv)
+    opts.action = opts.args[0] if opts.args else "home"
+    if opts.args:
+        if opts.action in COMMANDS:
+            opts.args.pop(0)
+            if len(opts.args) != COMMANDS[opts.action]:
+                parser.error(f"Wrong number of arguments for {opts.action}. See mango --help.")
+        else:
+            opts.action = "design"
+    if opts.project and opts.action not in ("design", "demo", "home"):
+        parser.error("--project sets the destination for a new design or demo")
+    return opts
+
+
+def locate(value):
+    project = Path(value).expanduser()
+    if not project.exists() and project.name == value:
+        project = Path("robots") / value
+    if not project.is_dir():
+        raise ValueError(f"No project at {value}. Try mango list.")
+    return project.resolve()
+
+
+def open_preview(result):
+    if not result.run or not (result.run / "preview.html").is_file():
+        raise ValueError("No 3D preview yet. Build this project first.")
+    path = result.run / "preview.html"
+    if path.is_symlink() or not webbrowser.open(path.as_uri()):
+        raise ValueError(f"Open {path} in a browser.")
+
+
+def say(text):
+    Console(highlight=False).print(Text(str(text)), soft_wrap=True)
+
+
+def main(argv=None):
+    opts = arguments(argv)
+    action, args = opts.action, opts.args
+    interactive = not opts.plain and sys.stdin.isatty() and sys.stdout.isatty()
+    try:
+        if action == "providers":
+            found = providers.installed()
+            for key, name in providers.PROVIDERS.items():
+                status = "installed" if key in found else "missing"
+                say(f"  {name:14}  {status:10}  mango login {key}")
+            say("Sign-in is managed by each provider. Availability only checks PATH.")
+            return 0
+        if action == "login":
+            return subprocess.call(providers.login_command(workflow.provider_name(args[0])))
+        if action == "list":
+            paths = workflow.projects()
+            for path in paths:
+                result = runner.snapshot(path)
+                say(f"  {result.status:10}  {path.name:32}  {result.name}")
+            if not paths:
+                say("No projects in ./robots yet. Try mango demo.")
+            return 0
+        if action == "home" and not interactive:
+            if sys.stdin.isatty() or not (prompt := sys.stdin.read().strip()):
+                say(HELP)
+                return 0
+            action, args = "design", [prompt]
+        project = None
+        if action == "design":
+            project = workflow.begin(" ".join(args), opts.provider, opts.model, opts.project)
+        elif action == "demo":
+            project = workflow.demo(opts.project)
+        elif action != "home":
+            project = locate(args[0])
+            if action == "revise":
+                project = workflow.begin(args[1], opts.provider, opts.model, revise=project)
+        if interactive and action in {"home", "design", "demo", "review", "revise", "resume", "build"}:
+            from .ui import Studio
+
+            studio = Studio(
+                project, action, opts.provider, opts.model, opts.project if not project else None
+            )
+            studio.run()
+            return 0
+        if project:
+            say(f"  Project    {project}")
+        if action in ("design", "demo", "resume", "revise"):
+            asyncio.run(workflow.resume(project, say, opts.provider, opts.model))
+        elif action == "open":
+            open_preview(runner.snapshot(project))
+        elif action == "review":
+            result = runner.snapshot(project)
+            say(f"  {result.name}  ·  {result.status}  ·  {result.candidate or 'no candidate'}")
+            for check in result.checks:
+                say(f"  {check['status']:10} {check['id']}  ·  {check['detail']}")
+            if result.run:
+                say(result.run / "review.md")
+            if result.error:
+                raise RuntimeError(result.error)
+        else:
+            asyncio.run(runner.run(project, action, args[1] if action == "approve" else None, say))
+        return 0
+    except KeyboardInterrupt:
+        say("Stopped. Use mango resume PROJECT to continue.")
+        return 130
+    except (OSError, ValueError, TypeError, RuntimeError) as exc:
+        Console(stderr=True).print(Text(f"Mango  ·  {exc}", style="bold red"))
+        return 1

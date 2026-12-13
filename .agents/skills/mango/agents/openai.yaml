@@ -1,0 +1,4 @@
+interface:
+  display_name: "Mango"
+  short_description: "Turn a robot idea into a reviewable engineering design"
+  default_prompt: "Use $mango to design a palm-sized two-wheel drawing robot that carries a marker."

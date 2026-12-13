@@ -1,2 +1,87 @@
-# mango
-prompt-to-robot
+# Mango
+
+Describe a robot in your terminal. Mango turns your idea into a digital prototype with editable CAD, a parts list, a control plan and a build guide. Rotate the assembly, check the dimensions and request changes before approving a version.
+
+![Mango’s terminal workspace with a robot prompt, provider selector and recent projects](docs/terminal.png)
+
+## Get started
+
+From this checkout, install Mango with [uv](https://docs.astral.sh/uv/). The installation includes Python dependencies, the geometry kernel and the Doodle example.
+
+```sh
+uv tool install --python 3.12 .
+mango
+```
+
+To try it directly from the repo without adding a command to your PATH, run `uv run mango`. For a development install that picks up edits, use `uv tool install --python 3.12 --editable .`.
+
+**No account needed for the demo.** Run `mango demo` or press **Ctrl+D** in the workspace. Doodle is a small drawing robot with two wheels and a marker. The first CAD build may take a minute. Select **3D view**, then drag to orbit, scroll to zoom or hide the deck to inspect the motors.
+
+![Doodle in the local 3D viewer with individual part controls](docs/doodle.png)
+
+## Make your own robot
+
+Install and sign in to at least one supported provider CLI. Then run
+
+```sh
+mango "Make a small desktop robot that waves a flag when I press a button. Fit it on a 70 mm square base."
+```
+
+Use **Ctrl+P** to cycle through installed providers before submitting a prompt. The default is the first available command in the table. Override it with `--provider`, or set `MANGO_PROVIDER` in your shell. Pass `--model` to choose a model supported by that provider. Mango never silently retries on a different provider.
+
+| Provider | Select | Start its sign-in flow |
+| --- | --- | --- |
+| [Codex](https://developers.openai.com/codex/noninteractive/) | `-p codex` | `mango login codex` |
+| [Claude Code](https://code.claude.com/docs/en/headless) | `-p claude` | `mango login claude` |
+| [Gemini CLI](https://geminicli.com/docs/cli/headless/) | `-p gemini` | `mango login gemini` |
+
+`mango providers` checks which executables are on PATH. The selected CLI manages its own credentials, account and usage limits. Mango sends the text brief, design instructions and, for revisions or repairs, the existing plan, geometry description, guide and relevant failure details to that CLI. Keep secrets out of those files. A design can use one initial request plus up to two repair requests. Local builds, inspection and approval require no model call.
+
+## Work on a project
+
+Projects are saved under `./robots/` in the directory where you run Mango. Use `-o PATH` to create one at a different location. The workspace shows recent projects from the current directory. In this checkout `robots/` is Git-ignored, so save projects and archives you want to keep separately.
+
+| Action | Example |
+| --- | --- |
+| List projects | `mango list` |
+| See checks, read the guide and inspect the candidate | `mango review doodle` |
+| Open the offline viewer directly | `mango open doodle` |
+| Request a change | `mango revise doodle "Fit a 12 mm marker instead."` |
+| Rebuild after editing trusted local files | `mango build doodle` |
+| Continue an interrupted request | `mango resume doodle` |
+| Check whether the candidate still matches the files | `mango status doodle` |
+| Archive a specific reviewed candidate | `mango approve doodle CANDIDATE_ID` |
+
+In the terminal, **Tab** moves between controls, **Esc** stops work or goes back, **Ctrl+N** returns to the workspace and **Ctrl+Q** quits. A stopped design keeps its project. If the design was saved before interruption, resume starts with the local build. Use `--plain` for a stream of progress lines and an exit code. Redirected output automatically uses this mode.
+
+```sh
+mango --plain demo
+echo "Design a line-following rover under 100 mm wide" | mango --provider claude
+```
+
+## What Mango checks
+
+1. The provider returns a plan, a [geometry description](src/mango/geometry.md) and a guide. Mango validates the response and uses a bundled Python model to build the geometry locally. Edit `plan.json` and `extras/geometry.json` to adjust parameters, component placement or features.
+2. A separate verifier reads the actual STEP assembly. It checks solid validity, interference, requested dimensions and gaps. Plans can also include a mass estimate and a printer volume. Failed measurements go back for targeted repairs with the original checks held fixed.
+3. Each build creates a numbered `runs/NNN/` snapshot. Open `review.md` for the results. The folder includes `source/`, `preview.html`, `assembly.step`, `BOM.csv` and `report.json`. Successful builds include oriented STLs in `print/` for designated print parts.
+4. After you approve a candidate, Mango rechecks its ID and file hashes and writes `releases/vNNN.zip` once. Edits require a fresh build and review. Physical tests stay open.
+
+The CLI accepts text briefs. Geometry uses connected solids assembled from boxes, cylinders, cones and spheres, with rotations, additions and cuts. Printed parts still need slicing and fit checks. A stationary CAD model cannot certify strength, motion, electrical compatibility or real-world behavior. Mango does not order parts, operate hardware or flash firmware.
+
+## Phase 0 skill and custom models
+
+For a sketch, existing CAD, custom build123d features or executable control simulations, use the [Mango skill](.agents/skills/mango/SKILL.md) directly in your coding agent from this repo. For example, run `codex '$mango Design a palm-sized drawing robot around my 10 mm marker.'`
+
+The skill and CLI share the [project format](.agents/skills/mango/references/project.md) and verification helper. Review unfamiliar `model.py` files before using `mango build`. They execute as ordinary Python. Revising a custom Python design, including Doodle, creates a separate project based on its brief and plan and preserves the original.
+
+[Doodle’s guide](examples/doodle/guide.md) includes a control simulation. Run `python3 examples/doodle/extras/square.py` from the repo. Its largest corner error is 0.12 mm in the ideal model. Test traction, balance and marker pressure on hardware.
+
+## Development
+
+```sh
+uv sync --python 3.12
+uv run python -m unittest discover -s tests -v
+uv build
+```
+
+Tests use disposable workspaces, mock provider responses and real CAD exports. The suite includes terminal controls, cancellation, repair limits and approval integrity. Future work includes motion and load simulation, measured component libraries and hardware test feedback.

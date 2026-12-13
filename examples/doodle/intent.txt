@@ -1,0 +1,1 @@
+Design a palm-sized two-wheel drawing robot that holds a 10 mm marker and traces a 50 mm square. Keep the footprint under 120 by 120 mm.
