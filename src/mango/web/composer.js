@@ -1,10 +1,11 @@
 // A single prompt follows the user from a blank project to each revision.
-export async function design({ openRun, current, setBusy }) {
+export async function design({ openRun, current, setBusy, highlight, compare }) {
   const dock = document.createElement("div");
   dock.id = "design";
   dock.innerHTML = `
     <h1>What should we build?</h1>
     <details><summary>Conversation</summary><ol></ol></details>
+    <button type="button" id="target-part" hidden></button>
     <form>
       <textarea rows="2" required maxlength="3000" aria-label="Robot request"
         placeholder="A two-wheel rover that fits in my hand"></textarea>
@@ -14,7 +15,20 @@ export async function design({ openRun, current, setBusy }) {
   document.body.append(dock);
   const form = dock.querySelector("form");
   const input = dock.querySelector("textarea");
-  const submit = dock.querySelector("button");
+  const submit = form.querySelector("button");
+  const target = document.getElementById("target-part");
+  let focus = null;
+  function selectPart(part) {
+    focus = part;
+    if (part) sessionStorage.setItem("mango-part", JSON.stringify(part));
+    else sessionStorage.removeItem("mango-part");
+    target.hidden = !part;
+    target.textContent = part ? part.name + " ×" : "";
+    target.setAttribute("aria-label", part ? "Clear selection of " + part.name : "Clear selection");
+    highlight(part?.id);
+    input.focus();
+  }
+  target.onclick = () => selectPart(null);
   const status = dock.querySelector("strong");
   const history = dock.querySelector("details");
   const list = dock.querySelector("ol");
@@ -51,6 +65,13 @@ export async function design({ openRun, current, setBusy }) {
       }
       const base = current()?.candidate;
       if (correction) return send("jobs", { prompt, correct: correction });
+      if (focus) {
+        if (base !== focus.base) {
+          selectPart(null);
+          return display("Select the part again", "Edit", edit);
+        }
+        return send("jobs", { prompt, base, part: focus.id });
+      }
       send("jobs", base ? { prompt, base } : { prompt });
     }, true);
   }
@@ -85,6 +106,12 @@ export async function design({ openRun, current, setBusy }) {
         const result = document.createElement("div");
         result.textContent = (index ? "Updated " : "Created ") + reply.name + " · " + reply.run;
         item.append(result);
+        if (reply.part) {
+          const button = document.createElement("button");
+          button.textContent = "Compare";
+          button.onclick = () => compare(reply.part, reply.run);
+          item.append(button);
+        }
       }
       list.append(item);
     }
@@ -120,7 +147,8 @@ export async function design({ openRun, current, setBusy }) {
       if (route === "jobs") {
         history.hidden = false;
         const item = document.createElement("li");
-        item.textContent = payload.prompt;
+        item.textContent = focus ? focus.name + " · " + payload.prompt : payload.prompt;
+        if (focus) selectPart(null);
         list.append(item);
         input.value = "";
         sessionStorage.removeItem(key);
@@ -199,4 +227,19 @@ export async function design({ openRun, current, setBusy }) {
     }
   }
   await reconnect();
+  const saved = sessionStorage.getItem("mango-part");
+  if (saved && !input.disabled) {
+    const part = JSON.parse(saved);
+    if (part.base === current()?.candidate) selectPart(part);
+    else {
+      sessionStorage.removeItem("mango-part");
+      display("Select the part again", "Edit", edit);
+    }
+  }
+  return {
+    selectPart,
+    clear() {
+      if (focus) selectPart(null);
+    },
+  };
 }

@@ -39,6 +39,7 @@ class Command:
     prompt: str = ""
     base: str = ""
     target: str = ""
+    part: str = ""
 
 
 @dataclass(frozen=True)
@@ -133,6 +134,10 @@ class Jobs:
         elif command.target or (op == "create" and command.base):
             raise Conflict("Unexpected job or candidate")
         payload = [op, command.prompt, command.base, command.target]
+        if command.part:
+            if op != "revise":
+                raise Conflict("Select a part on a saved design")
+            payload.append(command.part)
         digest = hashlib.sha256(json.dumps(payload).encode()).hexdigest()
         with ExitStack() as owner:
             with self.db:

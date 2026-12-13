@@ -415,7 +415,7 @@ def design_request(prompt, provider=None, model=None):
     }
 
 
-def prepare_revision(revise, state):
+def prepare_revision(revise, state, *, part=None):
     """Caller holds the lock. Return a seed only when a new project is needed."""
     request = state["request"]
     current = session(revise)
@@ -424,7 +424,14 @@ def prepare_revision(revise, state):
         raise ValueError("No design to revise. Resume the unfinished project instead.")
     if current.get("phase") == "publish":
         raise ValueError("A design save was interrupted. Run mango resume to finish it first.")
-    state.update(kind="revision", intent=intent_file(revise).rstrip() + "\n\nRevision: " + request)
+    turn = "Revision: " + request
+    if part:
+        turn = (
+            f"Revision for part {part['id']} ({part['name']}): {request}"
+            "\nRetain stable IDs and preserve unrelated parts. Adjust mating parts only as needed."
+        )
+        state["focus"] = part["id"]
+    state.update(kind="revision", intent=intent_file(revise).rstrip() + "\n\n" + turn)
     if editable(revise, current):
         if current.get("compiler"):
             state["compiler"] = current["compiler"]
@@ -571,7 +578,10 @@ async def _resume(project, emit, provider, model, *, attempt=None, stage=lambda 
                 emit(f"Repair {ATTEMPTS - state['attempts_left']}/2  ·  {issue[:240]}")
             continue
         if state.get("turns"):
-            state["replies"][str(len(state["turns"]))] = {"run": result.run.name, "name": result.name}
+            reply = {"run": result.run.name, "name": result.name}
+            if state.get("focus"):
+                reply["part"] = state["focus"]
+            state["replies"][str(len(state["turns"]))] = reply
         state.update(phase="done", issue="")
         write_session(project, state)
         return result

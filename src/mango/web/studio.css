@@ -760,3 +760,41 @@ body[data-design][data-panel="open"] #result:has(#finding[hidden]) { display: no
   background: #ed990c;
 }
 body[data-design] #result { padding: 10px; }
+
+.part-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+#design #target-part {
+  background: var(--warm);
+  margin-bottom: 8px;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+#design li button { margin-top: 8px; }
+#comparison {
+  width: min(640px, 94vw);
+  max-height: 92dvh;
+  border-radius: 22px;
+  border: 1px solid var(--line);
+  padding: 0;
+  color: var(--ink);
+  background: var(--paper);
+  box-shadow: 0 16px 80px #302c2433;
+}
+#comparison::backdrop { background: #25262055; }
+#comparison canvas {
+  position: relative;
+  height: min(48dvh, 82vw);
+  background: radial-gradient(#dedbcf .7px, transparent .9px) center/20px 20px;
+}
+#comparison output:not(:empty) {
+  display: block;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  padding: 16px;
+}
+#comparison .versions {
+  display: flex;
+  justify-content: center;
+  gap: 8px;
+  padding-bottom: 20px;
+}
+#comparison [aria-pressed="true"] { background: var(--ink); color: var(--paper); }
