@@ -19,6 +19,9 @@ STATIC = {
     "studio.css": ("studio.css", "text/css"),
     "composer.js": ("composer.js", "text/javascript"),
     "studio.js": ("studio.js", "text/javascript"),
+    "drive.js": ("drive.js", "text/javascript"),
+    "release.js": ("release.js", "text/javascript"),
+    "motion.js": ("motion.js", "text/javascript"),
     "viewport.js": ("viewport.js", "text/javascript"),
 }
 DOWNLOADS = {
@@ -102,10 +105,33 @@ def artifact(run, name, identity, context=None, history=None, failed=None, attem
     records = optional(run, "source/components.json", hashes, missing)
     if records is not None:
         studies["components"] = records
+    if "electrical.json" in hashes and not attempt:
+        electrical = optional(run, "electrical.json", hashes, missing) or {}
+        number = electrical.get("motor_part_number")
+        lines = studies.get("costs", {}).get("lines", [])
+        pair = next((line for line in lines if line.get("id") == "drive_motor"), None)
+        connected = any(c.get("id") == "electrical_connections" and c.get("status") == "pass" for c in checks)
+        if (number and connected and pair and pair.get("part_number") == number
+                and pair.get("quantity") == 2 and set(pair.get("instances", [])) == {"left_motor", "right_motor"}):
+            summary["drive"] = {
+                "number": number, "nets": len(electrical["nets"]), "quantity": pair["quantity"],
+                "counts": plan["parameters"]["counts_per_rev"],
+                "forward": plan["motion"]["commands"][0]["counts"]["left_drive"],
+            }
+            board = electrical.get("driver_part_number")
+            driver_line = next((line for line in lines if line.get("id") == "motor_driver"), None)
+            if board and driver_line and driver_line.get("part_number") == board:
+                pins = [
+                    [net[0].removeprefix("controller."), target.removeprefix("driver.")]
+                    for net in electrical["nets"].values() if net and net[0].startswith("controller.")
+                    for target in net[1:] if target.startswith("driver.")
+                ]
+                summary["drive"].update(driver=board, pins=pins)
     replay = optional(run, "simulation.json", hashes, missing)
     if replay is not None:
         studies["simulation"] = replay  # For when each motion check first failed, not served whole
     summary["requirements"] = plan.get("requirements", [])
+    summary["assumptions"] = plan.get("assumptions", [])
     summary["name"] = plan.get("name")
     state = {
         "run": run.name,
@@ -177,7 +203,8 @@ def contexts(project, runs, attempts):
     return found
 
 
-def server(project, *, trial=None):
+def _reader(project, trial, *, embedded=False):
+    """Keep each workspace’s run identities and freshness checks separate."""
     if trial is not None and project != trial.project:
         raise ValueError("Trial workspace mismatch")
     runs, attempts = {}, {}
@@ -187,12 +214,16 @@ def server(project, *, trial=None):
     # Request threads share the run map. Each reads it under the lock and never sees a half update.
     guard = threading.Lock()
 
-    def current():
-        """Every known run, newest first, with freshness checked at the time of the request."""
+    def catalog():
+        """List run identities without hashing unrelated geometry for the failures list."""
         with guard:
             discover(project, runs, attempts)
             known = dict(sorted(runs.items(), key=lambda item: int(item[0]), reverse=True))
             failed = dict(sorted(attempts.items(), key=lambda item: int(item[0]), reverse=True))
+        return known, failed
+
+    def current():
+        known, failed = catalog()
         return known, failed, contexts(project, known, failed)
 
     def listing(known, found):
@@ -201,6 +232,80 @@ def server(project, *, trial=None):
              "current": found[k].get("freshness") == "current"}
             for k, v in known.items()
         ]
+
+    def read(handler, route):
+        mime = "application/json"
+        download = None
+        try:
+            if trial and route.startswith("jobs/"):
+                if "/events" in route:
+                    return trial.stream(handler, route)
+                data = encode(trial.call(trial.read, route))
+            elif trial and route == "doodle.json":
+                data = gzip.decompress((ASSETS / "doodle.json.gz").read_bytes())
+            elif route in STATIC:
+                filename, mime = STATIC[route]
+                data = (ASSETS / filename).read_bytes()
+                if route == "":
+                    mode = b"review" if not trial else b"design" if trial.design else b"doodle"
+                    if embedded:
+                        mode = b"example"
+                    data = data.replace(b'<html lang="en"', b'<html lang="en" data-workspace="' + mode + b'"', 1)
+            elif route == "raster.js":
+                data = (SKILL / "scripts/raster.js").read_bytes()
+                mime = "text/javascript"
+            elif route == "runs":
+                known, _, found = current()
+                data = encode(listing(known, found))
+            elif route == "attempts":
+                data = encode([{"id": k, "attempt": v} for k, v in catalog()[1].items()])
+            else:
+                number, _, name = route.partition("/")
+                context = history = failed = None
+                if name == "summary":
+                    # One freshness check supplies both the active decision and its history.
+                    known, failed, found = current()
+                    if number == "latest":  # The newest reviewable run, else the newest failure
+                        number = next(iter(known), None) or next(iter(failed), None)
+                    attempt = number not in known
+                    identity = failed[number] if attempt else known[number]
+                    context = {"reviewable": next(iter(known), None)} if attempt else found[number]
+                    history = listing(known, found)
+                    failed = [{"id": k, "attempt": v} for k, v in failed.items()]
+                else:
+                    with guard:
+                        attempt = number not in runs
+                        identity = attempts[number] if attempt else runs[number]
+                run = project / "runs" / number
+                data = artifact(run, name, identity, context, history, failed, attempt)
+                if name in DOWNLOADS or name == "manifest.json":
+                    mime = "application/octet-stream"
+                    download = name
+        except (ValueError, KeyError, TypeError, OSError, AttributeError):
+            handler.send_error(404)
+            return
+        handler.reply(data, mime, download)
+
+    return read
+
+
+def server(project, *, trial=None):
+    read = _reader(project, trial)
+    example_read = None
+    example_lock = threading.Lock()
+
+    def resolve(path):
+        nonlocal example_read
+        route = path[len(prefix):]
+        if not route.startswith("example/"):
+            return trial, read, route
+        example = trial.example if trial else None
+        if not example:
+            return None, None, None
+        with example_lock:
+            if example_read is None:
+                example_read = _reader(example.project, example, embedded=True)
+        return example, example_read, route.removeprefix("example/")
 
     prefix = "/" + secrets.token_urlsafe(24) + "/"
 
@@ -221,62 +326,21 @@ def server(project, *, trial=None):
             if trial is None or not self.allowed(write=True):
                 self.send_error(404)
                 return
-            trial.post(self, self.path[len(prefix):])
+            target, _, route = resolve(self.path)
+            if target is None:
+                self.send_error(404)
+                return
+            target.post(self, route)
 
         def do_GET(self):
             if not self.allowed():
                 self.send_error(404)
                 return
-            route = self.path[len(prefix) :]
-            mime = "application/json"
-            download = None
-            try:
-                if trial and route.startswith("jobs/"):
-                    if "/events" in route:
-                        return trial.stream(self, route)
-                    data = encode(trial.call(trial.read, route))
-                elif trial and not trial.design and route == "doodle.json":
-                    data = gzip.decompress((ASSETS / "doodle.json.gz").read_bytes())
-                elif route in STATIC:
-                    filename, mime = STATIC[route]
-                    data = (ASSETS / filename).read_bytes()
-                    if route == "":
-                        mode = b"review" if not trial else b"design" if trial.design else b"doodle"
-                        data = data.replace(b'<html lang="en"', b'<html lang="en" data-workspace="' + mode + b'"', 1)
-                elif route == "raster.js":
-                    data = (SKILL / "scripts/raster.js").read_bytes()
-                    mime = "text/javascript"
-                elif route == "runs":
-                    known, _, found = current()
-                    data = encode(listing(known, found))
-                elif route == "attempts":
-                    data = encode([{"id": k, "attempt": v} for k, v in current()[1].items()])
-                else:
-                    number, _, name = route.partition("/")
-                    context = history = failed = None
-                    if name == "summary":
-                        # One freshness check supplies both the active decision and its history.
-                        known, failed, found = current()
-                        if number == "latest":  # The newest reviewable run, else the newest failure
-                            number = next(iter(known), None) or next(iter(failed), None)
-                        attempt = number not in known
-                        identity = failed[number] if attempt else known[number]
-                        context = {"reviewable": next(iter(known), None)} if attempt else found[number]
-                        history = listing(known, found)
-                        failed = [{"id": k, "attempt": v} for k, v in failed.items()]
-                    else:
-                        with guard:
-                            attempt = number not in runs
-                            identity = attempts[number] if attempt else runs[number]
-                    run = project / "runs" / number
-                    data = artifact(run, name, identity, context, history, failed, attempt)
-                    if name in DOWNLOADS or name == "manifest.json":
-                        mime = "application/octet-stream"
-                        download = name
-            except (ValueError, KeyError, TypeError, OSError, AttributeError):
+            _, reader, route = resolve(self.path)
+            if reader is None:
                 self.send_error(404)
                 return
-            self.reply(data, mime, download)
+            reader(self, route)
 
         def reply(self, data, mime="application/json", download=None, status=200):
             self.send_response(status)

@@ -8,10 +8,27 @@ From the repository root, install Mango with [uv](https://docs.astral.sh/uv/). T
 
 ```sh
 uv tool install --python 3.12 .
-mango
+mango studio
 ```
 
 To try it directly from the repo without adding a command to your PATH, run `uv run mango`. For a development install that picks up edits, use `uv tool install --python 3.12 --editable .`.
+
+## Your first five minutes
+
+1. Drag the little robot to turn it, or focus it and use the arrow keys. Select **Try Doodle** to build the example in a separate workspace. No provider account is needed. Your prompt stays in this tab.
+2. Open **Review → Play motion**. Follow the pen around the square. The simulation checks a planned path. It cannot tell whether a real wheel will slip.
+3. Press Escape to close Review. Choose **Back to design** to return to your prompt. Save the printed reopen command before stopping the terminal with Ctrl+C. It reopens your design. For a dedicated example with its own reopen command, use `mango studio --doodle`.
+4. For your own design, run `mango providers` and sign in through an installed CLI. Start a separate workspace with `mango studio`. Try “Make a two-wheel drawing robot with a pen at the center.” Then ask “Keep the pen centered and make the base 80 mm wide.”
+
+| If you see this | What to do |
+| --- | --- |
+| The browser didn't open | Open the private local link printed by Mango on the same computer. Use `--plain` to print the link without opening a tab. Keep the terminal running. |
+| Mango can't find a provider | Run `mango providers` in the same shell. It checks installation, not sign-in. After installation restart Studio with the printed reopen command. In the terminal workspace Ctrl+P checks again. |
+| Work stopped | Resume a saved step. If you stopped before work began, Studio returns to the previous request or empty workspace. Check the request before resubmitting. |
+| A file is missing or changed | Reopen the intended project. If its inputs changed, build a fresh version and inspect it. Don't overwrite old evidence or approve a different version to clear the error. |
+| You opened the model but can't edit | A folder opens for inspection. Use the printed `mango studio --design ID` command for a managed project. Doodle has its own `--doodle ID` command. |
+
+Unsent drafts are best effort in the current browser tab. A private window, a different local port or closing the tab can lose them. Save important text separately. Submitted designs are stored in the project.
 
 ## Design in the browser
 
@@ -25,25 +42,38 @@ When the newest build fails its checks, Studio keeps the last reviewable version
 
 ## Correct a failure
 
-When a request fails, open the failed check in **Review → See evidence**, or show the failure in playback, and select **Try correction**. The part the failure names appears above the prompt, with the check, and the prompt holds a proposed change such as “Keep pen within 1 mm of the requested path.” Edit it and press **Correct**. Mango sends the recorded failure with your words and keeps the original checks and limits, so a reply that relaxes a limit is rejected. **Try correction** appears only for the newest failed run of the request still open, and only for a part that the failure names. For anything else, select **Edit** and describe the correction.
+When a request fails, Studio opens the failed run and its result card leads with **Try correction** for the check that failed first. The same button sits in a failed check's evidence and on the failure card in playback. The part the failure names appears above the prompt, with the check, and the prompt holds a proposed change such as “Keep pen within 1 mm of the requested path.” Edit it and press **Correct**. Mango sends the recorded failure with your words and keeps the original checks and limits, so a reply that relaxes a limit is rejected. **Try correction** appears only for the newest failed run of the request still open, and only for a part that the failure names. For anything else, select **Edit** and describe the correction.
 
-In **Conversation**, the new version reads “Corrects CHECK from run NNN”. **Open run NNN** shows the failed run again, and **Compare** shows the part before and after the correction.
+The corrected version's result names the check that now passes, with its value in the failed run and now, such as “Motion path passes. 10.039 mm in run 003, now 0 mm.” Its evidence lists the earlier value as **Before**. In **Conversation**, the new version reads “Corrects CHECK from run NNN”. **Open run NNN** shows the failed run again, and **Compare** shows the part before and after the correction. Click the model or press Esc to close **Conversation**.
 
 ## Change one part
 
 Select a part on the model or choose it from **Explore parts**. On the latest version, select **Change this part**. Check the name above the prompt, then type a change like “Make it 70 mm wide.” Clear the name with × to return to a whole-design request. Mango asks the designer to preserve unrelated parts. Review the assembly for other changes.
 
-Choose **Compare** from the part or its entry in **Conversation**. Turn or zoom the part and switch between **Before** and **After**. The camera stays fixed. The comparison uses the previous reviewable version, skipping incomplete builds. Size changes are measured from the 3D preview along the assembly axes. Matching outer dimensions do not rule out other changes, such as a new hole.
+After updating a specific part, choose **Compare** beside **Conversation**. For an older change, use **Compare** in its conversation entry. You can also compare from the selected part. Turn or zoom the part and switch between **Before** and **After**. The camera stays fixed. The comparison uses the previous reviewable version, skipping incomplete builds. Size changes are measured from the 3D preview along the assembly axes. Matching outer dimensions do not rule out other changes, such as a new hole.
 
-![Before and after comparison of a base plate, from 75 to 70 mm wide](part-comparison.png)
+![Switching between the 78 mm and 70 mm deck](studio-compare.png)
+
+## Approve and export a version
+
+1. In a managed design or Doodle session, open **Review** on the latest completed version. Look at the result and replay the motion if available. **Files** lets you download individual draft files without approving anything.
+2. Choose **Approve design**. Read **Still to check** and **Assumptions** when present. Expand **Version ID** to compare with the terminal. Use Back or Escape to leave without approving.
+3. Choose **Confirm approval** once. Mango saves this version in the project as `releases/vNNN.zip`. You can keep editing the design. A later revision needs its own approval.
+4. Select **Save approved ZIP** from **Review** or **Files**. Mango verifies the archived files and downloads the existing ZIP. It includes the recorded design sources, outputs, manifest and approval record. Check the contents before sharing.
+
+![Reviewing a version with the 3D model still visible](studio-approval.png)
+
+Approval records your design decision. Any manual checks remain open. A folder opened with `mango studio PROJECT` stays read-only. Use the managed reopen command or the terminal approval command for that project.
+
+If another tab changes the design, refresh and review the current version before confirming again. If a download fails verification, keep the original archive for investigation. Check the version with `mango status PROJECT` and rebuild from trusted inputs when needed. Never replace the files inside an approved ZIP.
 
 ## Try Doodle
 
 **No account needed for the demo.** Run `mango demo` or press **Ctrl+D** in the workspace. Doodle is a small drawing robot with two wheels and a marker. The first CAD build may take a minute. The result leads with how closely the pen followed the square and the check that most needs you, with up to three actions. Select **Open 3D**, then drag to orbit, scroll to zoom, or open **Parts** and hide the deck to inspect the motors.
 
-**Try Doodle in your browser** with `mango studio --doodle-jobs`. Open the printed link, then select **Try Doodle**. You can stop the build and resume it later. For an existing project, `mango studio doodle` opens the saved model for review.
+**Try Doodle in your browser** with `mango studio --doodle`. The older `--doodle-jobs` option still prints a link without opening a tab. Select **Try Doodle**. You can stop the build and resume it later. For an existing project, `mango studio doodle` opens the saved model for review.
 
-**Review** explains what passed and what still needs checking. Choose **Technical details** for individual checks and measurements. **Files** lists downloads. Escape steps back one level. Stop the server with Ctrl+C. Approval stays in the terminal.
+**Review** explains what passed and what still needs checking. Choose **Technical details** for individual checks and measurements. **Files** lists downloads. Escape steps back one level. Stop the server with Ctrl+C.
 
 Select **Explore parts** and choose **Left wheel**. Open **View tools** and choose **Explode** to see how the wheel fits onto its motor. **Reset view** in the same menu restores the assembly, and **Back** returns to the result.
 
@@ -94,6 +124,12 @@ echo "Design a line-following rover under 100 mm wide" | mango --provider claude
 ```
 
 ## Compare standard components in software
+
+For a working example, [prepare the local motor and driver models](milestones/M3.2.md#reproduce), then run `mango studio --cad-dir PATH`. Add `--power` with the regulator model for energy estimates. Choose **Build drive → Review → Drive motors**. Select **Pololu 5135** and **Change both motors**. Mango keeps the previous version and rebuilds the robot. The new motor has the same housing and connector, so the visible shape and pin assignments stay the same. Compare the counts and simulated path, or download **Parts list** and **Wiring**.
+
+The picker is specific to managed Doodle Drive and Doodle Power examples. Ordinary Doodle uses placeholder geometry. Local vendor models are included in project snapshots and approved ZIPs. Check redistribution terms before sharing. See [the measured comparison](milestones/M3.2.md#verified-swap).
+
+To try a smaller board, [add the second driver model](milestones/M3.2.md#change-motor-drivers-in-studio) before starting Studio. Choose **Review → Motor driver → Pololu 2135 → Change driver**. Compare the boards in 3D or download the new wiring.
 
 Run `mango drive doodle` after the demo. It compares the exported design with a Pololu 5133 pair and a 2130 driver. **Expect a mismatch** on the original design. The motor exceeds the reserved space and has a different encoder scale. See the [reference study](milestones/M3.2.md) for vendor sources, local STEP reimport and report interpretation. No hardware is needed.
 

@@ -1,4 +1,4 @@
-"""Read-only drive substitution study against a reviewed STEP assembly."""
+"""Drive catalog, pinned vendor geometry and comparisons against a reviewed assembly."""
 
 import hashlib
 import json
@@ -10,8 +10,45 @@ from zipfile import ZipFile
 from . import runner, skill_module
 
 
-def catalog():
+def _catalog():
     return json.loads(Path(__file__).with_name("drive.json").read_text(encoding="utf-8"))
+
+
+def motor_numbers():
+    return tuple(_catalog()["motor"]["variants"])
+
+
+def driver(number):
+    data = _catalog()
+    for key in ("driver", "compact_driver"):
+        if number == data[key]["number"]:
+            return data[key]
+    raise ValueError("Unsupported driver")
+
+
+def catalog(number="5133", *, board="2130"):
+    """Resolve one SKU against its shared side-connector STEP and electrical ratings."""
+    data = _catalog()
+    data.pop("compact_driver")
+    data["driver"] = driver(board)
+    motor = data["motor"]
+    variants = motor.pop("variants")
+    if not isinstance(number, str) or number not in variants:
+        raise ValueError("Unknown drive motor")
+    motor.update(
+        variants[number], name=f"Pololu {number}", part_number=number,
+        specs=f"https://www.pololu.com/product/{number}/specs",
+    )
+    return data
+
+
+def choices():
+    motors = (catalog(number)["motor"] for number in motor_numbers())
+    return [
+        {"number": part["part_number"], "rpm": part["no_load_rpm"],
+         "voltage": part["nominal_v"], "specs": part["specs"], "ratio": part["gear_ratio"]}
+        for part in motors
+    ]
 
 
 def vendor_bytes(path, part):
@@ -72,16 +109,18 @@ def study(project, cad_dir=None):
     snapshot = runner.snapshot(project)
     if snapshot.pending or not snapshot.candidate:
         raise ValueError("Finish a valid build before comparing the drive.")
-    parts = catalog()
-    if cad_dir:
-        for role, filename in (("motor", "motors.zip"), ("driver", "driver.step")):
-            part = parts[role]
-            part["step_mm"] = vendor_size(cad_dir / filename, part)
     source = snapshot.run / "source"
     records = json.loads((source / "components.json").read_text(encoding="utf-8"))
     motor = next((r for r in records["components"] if r["id"] == "drive_motor"), None)
     if not motor or not motor.get("parts"):
         raise ValueError("Expected a drive_motor record with linked CAD parts.")
+    number = motor.get("part_number")
+    board = next((r.get("part_number") for r in records["components"] if r["id"] == "motor_driver"), None)
+    parts = catalog(number if number in motor_numbers() else "5133", board=board or "2130")
+    if cad_dir:
+        for role, filename in (("motor", "motors.zip"), ("driver", "driver-2135.step" if board == "2135" else "driver.step")):
+            part = parts[role]
+            part["step_mm"] = vendor_size(cad_dir / filename, part)
     assembly = cad.import_step(snapshot.run / "assembly.step")
     slots = {
         p.label: [round(v, 4) for v in p.bounding_box().size]

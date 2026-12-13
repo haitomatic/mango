@@ -80,6 +80,7 @@ class Jobs:
                 project TEXT, request TEXT, digest TEXT, operation TEXT,
                 job TEXT, parent TEXT, PRIMARY KEY(project, request)
             );
+            CREATE INDEX IF NOT EXISTS commands_by_job ON commands(project, job);
             CREATE TABLE IF NOT EXISTS events (
                 job TEXT, sequence INTEGER, kind TEXT, state TEXT,
                 stage TEXT, message TEXT, run TEXT, PRIMARY KEY(job, sequence)
@@ -87,8 +88,16 @@ class Jobs:
         """)
 
     def latest_job(self) -> str | None:
+        # A stop before execution writes no checkpoint. Keep the previous request
+        # addressable (including a failed correction or a resumable parent).
         row = self.db.execute(
-            "SELECT job FROM commands WHERE project = ? ORDER BY rowid DESC LIMIT 1",
+            """SELECT job FROM commands AS c
+               WHERE project = ? AND operation != 'stop'
+               AND NOT (
+                   EXISTS (SELECT 1 FROM events WHERE job = c.job AND state = 'interrupted')
+                   AND NOT EXISTS (SELECT 1 FROM events WHERE job = c.job AND state = 'running')
+               )
+               ORDER BY c.rowid DESC LIMIT 1""",
             (self.project_id,),
         ).fetchone()
         return row[0] if row else None

@@ -22,8 +22,11 @@ class Finding:
     requirement: str = "R2"
 
 
-def template(profile=PROFILE):
+def template(profile=PROFILE, driver="2130"):
     """Ordered endpoints are source first, except on common return."""
+    if driver not in ("2130", "2135"):
+        raise ValueError("Unsupported driver")
+    phase_enable = driver == "2135"
     nets = {
         "return": ["battery.GND", "controller.GND", "driver.GND", "left_motor.GND", "right_motor.GND"],
         "motor_supply": ["battery.VOUT", "driver.VIN"],
@@ -34,10 +37,14 @@ def template(profile=PROFILE):
         for offset, phase in enumerate(("A", "B")):
             n = offset + 1
             pin = 2 * index + offset
-            nets[f"{side}_control_{n}"] = [f"controller.GP{2 + pin}", f"driver.{channel}IN{n}"]
+            function = ("PHASE", "ENABLE")[offset] if phase_enable else f"IN{n}"
+            nets[f"{side}_control_{n}"] = [f"controller.GP{2 + pin}", f"driver.{channel}{function}"]
             nets[f"{side}_winding_{n}"] = [f"driver.{channel}OUT{n}", f"{side}_motor.M{n}"]
             nets[f"{side}_encoder_{phase}"] = [f"{side}_motor.{phase}", f"controller.GP{6 + pin}"]
     result = {"format_version": 1, "profile": profile, "nets": nets}
+    if phase_enable:
+        result["driver"] = driver
+        nets["encoder_supply"].extend(["driver.VCC", "driver.MODE"])
     if profile == POWER:
         nets["return"].append("regulator.GND")
         nets["system_supply"] = ["battery.VOUT", "controller.VSYS", "regulator.VIN"]
@@ -46,9 +53,9 @@ def template(profile=PROFILE):
     return result
 
 
-def pins(instance, profile=PROFILE):
+def pins(instance, profile=PROFILE, driver="2130"):
     result = []
-    for net, endpoints in template(profile)["nets"].items():
+    for net, endpoints in template(profile, driver)["nets"].items():
         for endpoint in endpoints:
             owner, name = endpoint.split(".")
             if owner == instance:
@@ -60,7 +67,12 @@ def pins(instance, profile=PROFILE):
 
 def check_connections(data, instances):
     profile = data.get("profile") if isinstance(data, dict) else None
-    reference = template(profile)
+    driver = data.get("driver", "2130") if isinstance(data, dict) else "2130"
+    reference = template(profile, driver)
+    if isinstance(data, dict) and "motor" in data:
+        if data["motor"] not in ("5133", "5135"):
+            raise ValueError("Unsupported side-connector motor")
+        reference["motor"] = data["motor"]
     if (
         not isinstance(data, dict)
         or data.keys() != reference.keys()
@@ -74,7 +86,9 @@ def check_connections(data, instances):
     expected = reference["nets"]
     if nets.keys() != expected.keys():
         raise ValueError(f"R2 net IDs differ from {profile}: {sorted(nets.keys() ^ expected.keys())}")
-    required = dict(PARTS)
+    required = dict(PARTS, driver=driver)
+    if "motor" in data:
+        required.update(left_motor=data["motor"], right_motor=data["motor"])
     if profile == POWER:
         required.update(battery="SPMX8001S30", regulator="4013")
     elif "regulator" in instances:
@@ -138,7 +152,7 @@ def analyze(data, records, plan):
     logic = scalar(instances["controller"], "logic_voltage")
     motor = instances["left_motor"]
     if motor is not instances["right_motor"]:
-        raise ValueError("R2 requires the matched 5133 pair in a single component record")
+        raise ValueError("R2 requires the matched motor pair in a single component record")
     nominal = scalar(motor, "voltage")
     driver = instances["driver"]
     limits = driver["properties"].get("voltage") or {}
@@ -175,7 +189,13 @@ def analyze(data, records, plan):
     )
     peak = None if stall is None else round(2 * stall, 6)
     extra = {}
-    sources = dict(SOURCES)
+    if driver["part_number"] == "2135":
+        check(
+            "driver_logic", "DRV8835 VCC and MODE use the 3.3 V rail for phase/enable control.",
+            logic, predicate=lambda v: 1.8 <= v <= 7,
+        )
+    sources = dict(SOURCES, driver="https://www.pololu.com/product/" + driver["part_number"],
+                   encoder="https://www.pololu.com/product/" + motor["part_number"])
     if data["profile"] == POWER:
         from power import Boost, study
 
@@ -283,6 +303,8 @@ def analyze(data, records, plan):
         "sources": sources,
         **extra,
         "nets": nets,
+        "motor_part_number": motor["part_number"],
+        "driver_part_number": driver["part_number"],
         "motor_budget": {
             "formula": "2 × drive_motor current at nominal voltage, excluding all other loads",
             "nominal_v": nominal,

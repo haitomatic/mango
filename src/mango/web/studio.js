@@ -1,3 +1,6 @@
+import { driverView, motorView } from "./drive.js";
+import { releaseAction } from "./release.js";
+import { at, locate, outline, poses, same, sample, scene, tracked } from "./motion.js";
 import { viewport } from "./viewport.js";
 
 /** @typedef {{id:string, mass_g:number|null, source:string}} PartMass */
@@ -15,7 +18,8 @@ import { viewport } from "./viewport.js";
  * actions:{id:string,label:string,run?:string}[],approval:{allowed:boolean,reason:string},counts:Record<string,number>,
  * findings:Finding[],checks:Row[],candidate:string,run:string}} Decision */
 /** @typedef {{id:string,candidate:string,approved:boolean,current:boolean}} Run */
-/** @typedef {{candidate:string,history:Run[],intent:string,downloads:string[],requirements:{id:string,text:string}[],
+/** @typedef {{candidate:string,history:Run[],intent:string,assumptions?:string[],downloads:string[],requirements:{id:string,text:string}[],
+ * drive?:{number:string,nets:number,counts:number,forward:number,quantity:number,driver?:string,pins?:string[][]},
  * decision:Decision,balance?:Balance,costs?:{lines:Cost[],known_subtotal_cents:number|null,basis:string,unpriced:string[]},
  * energy?:{duration_s:number,peak_rpm:number,energy_wh:number[]|null,repeat_runtime_h:number[]|null,auxiliary_a:number|null},
  * motion?:boolean,attempt?:string|null,attempts?:{id:string,attempt:string}[],geometry?:boolean,name?:string|null}} Summary */
@@ -76,6 +80,7 @@ const human = (key) => key.charAt(0).toUpperCase() + key.slice(1).replaceAll("_"
 const doodleParts = {
   deck: "Body",
   controller: "Controller",
+  driver: "Motor driver",
   battery: "Battery",
   marker: "Pen",
   skid: "Glide",
@@ -186,6 +191,7 @@ function overview() {
 }
 
 function result() {
+  composer?.showComparison();
   const d = info.decision;
   const simple = simpleReview();
   get("headline").textContent = simple ? "Your 3D model is ready" : d.headline;
@@ -209,9 +215,25 @@ function result() {
       attempt: () => switchRun(action.run),
       reviewable: () => switchRun(action.run),
     }[action.id];
-    const label = {inspect: "Explore parts", export: "Files"}[action.id] || action.label;
+    const label = {
+      inspect: "Explore parts", export: "Files", review: simple ? "Review" : action.label,
+    }[action.id] || action.label;
     if (handler) button(label, row, handler, index || document.body.dataset.design ? "" : "primary").dataset.action = action.id;
   });
+  // A failure of the request still open leads with a correction of the check that failed first.
+  const first = finding && d.checks.filter((r) => r.status === "fail" && finding.checks.includes(r.id))
+    .sort((a, b) => (a.at_s ?? Infinity) - (b.at_s ?? Infinity))[0];
+  const part = first ? correctable(first.parts) : null;
+  if (part) {
+    const fix = button("Try correction", row, async () => {
+      const id = run, words = await proposalFor(first);
+      if (id === run) tryCorrection(first.id, part, words);
+    }, "primary");
+    fix.dataset.action = "correct";
+    row.prepend(fix);
+  }
+  const answered = simple ? composer?.answered(run) : null;
+  if (answered) confirmFix(answered);
   get("revision").textContent = simple && runs.length === 1 && d.state === "ready" ? "" : d.revision;
   get("context").textContent = "";
   get("result").hidden = false;
@@ -368,6 +390,12 @@ function partView(id) {
       });
       const block = node("section", "", body);
       const changes = node("div", "", block, "part-actions");
+      if (id === "driver" && canChangeDriver()) {
+        button("Change driver", changes, openDriver, "primary");
+      }
+      if (canChangeMotors() && ["left_motor", "right_motor"].includes(id)) {
+        button("Drive motors", changes, () => push(motorView(info, motors, changeDrive)), "primary");
+      }
       if (canEdit) {
         button("Change this part", changes, () => {
           leave();
@@ -418,6 +446,8 @@ function evidenceView(row) {
       node("p", row.detail, block);
       if (row.requirement) pair(block, "Requirement", row.requirement, row.requirement_text ?? "");
       if (row.shown) pair(block, "Observed", row.shown);
+      if (fixed?.run === run && fixed.check === row.id)
+        pair(block, "Before", fixed.before, "Run " + fixed.from + " · failed");
       pair(block, "Evidence", row.evidence);
       pair(block, "Revision", info.decision.revision.split(" · ")[0], info.candidate);
       if (row.parts.length) pair(block, "Parts", row.parts.map(named).join(", "));
@@ -425,8 +455,10 @@ function evidenceView(row) {
         button(`Show first failure, ${row.at_s.toFixed(3)} s`, block, (e) => play(e, row.at_s)).dataset.action = "failure";
       const part = row.status === "fail" ? correctable(row.parts) : null;
       if (part) {
-        const words = proposal(row.id, null, row);
-        button("Try correction", block, () => tryCorrection(row.id, part, words)).dataset.action = "correct";
+        button("Try correction", block, async () => {
+          const id = run, words = await proposalFor(row);
+          if (id === run) tryCorrection(row.id, part, words);
+        }).dataset.action = "correct";
       }
       study(body, row.id);
       files(body, row.sources);
@@ -495,7 +527,10 @@ function reviewView() {
       } else if (info.decision.finding) {
         node("h3", info.decision.finding.title, block);
       }
+      if (!trialActive) releaseAction(body, info, push, refresh);
       const links = node("div", "", body, "rows");
+      if (canChangeMotors()) button("Drive motors", links, () => push(motorView(info, motors, changeDrive)));
+      if (canChangeDriver()) button("Motor driver", links, openDriver);
       if (info.costs) button("Estimated cost", links, () => push(costsView()));
       if (runs.length + (info.attempts?.length ?? 0) > 1) button("History", links, () => push(historyView()));
       button("Technical details", links, () => push(technicalView())).dataset.action = "details";
@@ -557,7 +592,9 @@ function technicalView() {
       }
       const note = node("p", "", body, "quiet");
       note.textContent = d.approval.allowed
-        ? `Approval happens in the terminal: mango approve PROJECT ${info.candidate}. Physical checks stay open.`
+        ? document.documentElement.dataset.workspace === "review"
+          ? `Read-only review. To approve in the terminal: mango approve PROJECT ${info.candidate}.`
+          : "Return to Review to approve this design."
         : "Approval: " + d.approval.reason;
     },
   };
@@ -687,6 +724,7 @@ function exportView() {
   return {
     title: info.decision.state === "approved" ? "Files" : "Draft files",
     render(body) {
+      if (!trialActive) releaseAction(body, info, null, refresh);
       const labels = {
         "assembly.step": "3D model", "costs.csv": "Cost estimate", "connections.csv": "Wiring",
         "quantities.csv": "Parts list", "energy.csv": "Power use", "balance.json": "Balance",
@@ -762,7 +800,6 @@ const clock = (s) => s.toFixed(2) + " s";
 const mm = (n) => n.toFixed(2);
 const moment = (m) => (m.kind === "failure" ? human(m.check) + " fails" + (m.first ? " first" : "") : m.label);
 // The same instant as a recorded mark. Both come from simulation.json, so they agree exactly.
-const same = (a, b) => Math.abs(a - b) < 1e-9;
 const limit = (n, unit) => (unit === "deg" ? n + "°" : n + " mm");
 /** A value beside its limit, with enough decimals to show which side of it the value lies. @param {Failure} f */
 function reading(f) {
@@ -807,135 +844,59 @@ function proposal(check, f, row) {
 // correction aimed at a part it names. Returns that part, or null. The service checks all of it again.
 /** @param {string[]} ids */
 function correctable(ids) {
-  if (!composer?.correctable() || !info?.attempt || info.attempts?.[0]?.attempt !== info.attempt) return null;
+  if (trialActive || !composer?.correctable() || !info?.attempt || info.attempts?.[0]?.attempt !== info.attempt)
+    return null;
   if (runs.some((row) => Number(row.id) > Number(run))) return null;
   return ids.find((id) => parts.some((m) => m.id === id)) ?? null;
 }
+/**
+ * The proposal for a failed row, from the replay's recorded failure when the run has one.
+ * @param {Row} row @returns {Promise<string>}
+ */
+async function proposalFor(row) {
+  if (info.motion && row.at_s != null) {
+    try {
+      /** @type {Motion} */
+      const record = await read(run + "/motion");
+      const mark = record.available ? record.marks.find((m) => m.check === row.id && m.failure) : null;
+      if (mark) return proposal(row.id, mark.failure);
+    } catch {
+      // The check's own detail still makes a proposal.
+    }
+  }
+  return proposal(row.id, null, row);
+}
+// A run that corrected a failure says so on its result: the check, its value then and now.
+/** @type {{run:string, check:string, from:string, before:string}|null} */
+let fixed = null;
+/** @param {{run:string, check:string}} answered */
+async function confirmFix(answered) {
+  const id = run,
+    now = info.decision.checks.find((r) => r.id === answered.check);
+  let before = "";
+  try {
+    /** @type {{decision:Decision}} */
+    const earlier = await read(answered.run + "/summary");
+    before = earlier.decision.checks.find((r) => r.id === answered.check)?.shown ?? "";
+  } catch {
+    // The earlier run may be unreadable now. The result still names it.
+  }
+  if (id !== run || !now) return;
+  fixed = before ? { run: id, check: now.id, from: answered.run, before } : null;
+  get("mark").replaceChildren();
+  mark(now.status, get("mark"));
+  get("finding-title").textContent = `${human(now.id)} ${now.status === "pass" ? "passes" : "changed"}.`;
+  get("finding-detail").textContent =
+    before && now.shown ? `${before} in run ${answered.run}, now ${now.shown}.` : `It failed in run ${answered.run}.`;
+  get("finding").hidden = false;
+}
 function tryCorrection(check, part, words) {
+  if (trialActive || !composer?.correctable()) return say("The request is already being corrected.");
   if (playback) stopMotion(false);
   if (inspecting) leave();
   if (stack.length) close();
   composer.correct({ attempt: info.attempt, check, part, name: named(part), label: human(check), proposal: words });
   say(`Correcting ${human(check)} for ${named(part)}. Edit the request, then choose Correct.`);
-}
-
-// Rigid transforms as a 3x3 rotation then a translation, the same rule simulate.py replays.
-function turn(axis, angle, origin) {
-  const [x, y, z] = axis,
-    c = Math.cos(angle),
-    s = Math.sin(angle),
-    k = 1 - c;
-  const r = [
-    c + x * x * k, x * y * k - z * s, x * z * k + y * s,
-    y * x * k + z * s, c + y * y * k, y * z * k - x * s,
-    z * x * k - y * s, z * y * k + x * s, c + z * z * k,
-  ];
-  return [...r, ...origin.map((o, i) => o - r[3 * i] * origin[0] - r[3 * i + 1] * origin[1] - r[3 * i + 2] * origin[2])];
-}
-const shift = (v) => [1, 0, 0, 0, 1, 0, 0, 0, 1, ...v];
-function compose(a, b) {
-  const m = [];
-  for (let i = 0; i < 3; i++)
-    for (let j = 0; j < 3; j++) m[3 * i + j] = a[3 * i] * b[j] + a[3 * i + 1] * b[3 + j] + a[3 * i + 2] * b[6 + j];
-  for (let i = 0; i < 3; i++)
-    m[9 + i] = a[3 * i] * b[9] + a[3 * i + 1] * b[10] + a[3 * i + 2] * b[11] + a[9 + i];
-  return m;
-}
-const apply = (m, p) => [0, 1, 2].map((i) => m[3 * i] * p[0] + m[3 * i + 1] * p[1] + m[3 * i + 2] * p[2] + m[9 + i]);
-
-// The last sample at or before a time, and the channels interpolated between it and the next.
-function locate(times, t) {
-  let low = 0,
-    high = times.length - 1;
-  if (t >= times[high]) return high;
-  while (high - low > 1) {
-    const mid = (low + high) >> 1;
-    if (times[mid] <= t) low = mid;
-    else high = mid;
-  }
-  return low;
-}
-function sample(t) {
-  const trace = playback.record.trace,
-    times = trace.time_s;
-  const index = locate(times, t),
-    next = Math.min(index + 1, times.length - 1);
-  // At a failing instant the simulator recorded the exact pose, which can fall between samples.
-  const exact = playback.record.marks.find((m) => m.failure && same(m.at_s, t))?.failure?.sample;
-  if (exact) return { index, value: (name) => exact[name] };
-  const f = next > index ? Math.min(1, Math.max(0, (t - times[index]) / (times[next] - times[index]))) : 0;
-  return { index, value: (name) => trace[name][index] + f * (trace[name][next] - trace[name][index]) };
-}
-// Each part in the preview frame: into the plan's frame, along its joints and the body, and back.
-function poses(value) {
-  const { record, origin } = playback,
-    trace = record.trace;
-  const x0 = trace.x_mm[0],
-    y0 = trace.y_mm[0];
-  const yaw = ((value("heading_deg") - trace.heading_deg[0]) * Math.PI) / 180;
-  const body = compose(shift([value("x_mm") - x0, value("y_mm") - y0, 0]), turn([0, 0, 1], yaw, [x0, y0, 0]));
-  const into = shift(origin),
-    out = shift(origin.map((v) => -v));
-  const found = new Map();
-  for (const m of parts) {
-    let pose = body;
-    for (const link of record.chains[m.id] ?? [])
-      pose = compose(pose, turn(link.axis, (value(link.joint + "_deg") * Math.PI) / 180, link.origin));
-    found.set(m.id, compose(out, compose(pose, into)));
-  }
-  return found;
-}
-// The point the path follows: the tool tip when there is one, otherwise the drive centre.
-function tracked(value) {
-  const { record, origin } = playback;
-  const [x, y] = record.tool ? [value("tool_x_mm"), value("tool_y_mm")] : [value("x_mm"), value("y_mm")];
-  return [x - origin[0], y - origin[1], (record.tool?.at[2] ?? 0) - origin[2]];
-}
-const at = (index) => (name) => playback.record.trace[name][index];
-
-// An obstacle's edges in the preview frame: a box's twelve, or a cylinder's two rims and four sides.
-/** @param {Obstacle} o @param {number[]} origin @returns {number[][][]} */
-function outline(o, origin) {
-  const at = (x, y, z) => [x - origin[0], y - origin[1], z - origin[2]];
-  if (o.box) {
-    const [a, b] = [o.box.min, o.box.max];
-    const ring = (z) => [at(a[0], a[1], z), at(b[0], a[1], z), at(b[0], b[1], z), at(a[0], b[1], z), at(a[0], a[1], z)];
-    const corners = [[a[0], a[1]], [b[0], a[1]], [b[0], b[1]], [a[0], b[1]]];
-    const sides = corners.map(([x, y]) => [at(x, y, a[2]), at(x, y, b[2])]);
-    return [ring(a[2]), ring(b[2]), ...sides];
-  }
-  const { at: [cx, cy], radius, height } = o.cylinder;
-  const round = (z) => Array.from({ length: 49 }, (_, i) =>
-    at(cx + radius * Math.cos((i * Math.PI) / 24), cy + radius * Math.sin((i * Math.PI) / 24), z));
-  const sides = [0, 1, 2, 3].map((k) => [0, height].map((z) =>
-    at(cx + radius * Math.cos((k * Math.PI) / 2), cy + radius * Math.sin((k * Math.PI) / 2), z)));
-  return [round(0), round(height), ...sides];
-}
-
-// Fix the camera once around everything the run reaches, so playback never rescales the view.
-function scene(record, showParts) {
-  const samples = record.trace.time_s.length,
-    stride = Math.max(1, Math.floor(samples / 1500));
-  /** @type {[number[], number][]} points and the radius around each */
-  const reach = [];
-  for (let n = 0; n < samples + stride - 1; n += stride) {
-    const i = Math.min(n, samples - 1); // Always include the last sample
-    reach.push([tracked(at(i)), 0]);
-    if (!showParts) continue;
-    const placed = poses(at(i));
-    for (const m of parts) {
-      const size = Math.hypot(...m.high.map((v, k) => v - m.low[k])) / 2;
-      reach.push([apply(placed.get(m.id), m.center), size]);
-    }
-  }
-  for (const point of playback.requested) reach.push([point, 0]);
-  for (const wall of playback.walls) for (const edge of wall.edges) for (const point of edge) reach.push([point, 0]);
-  const low = [0, 1, 2].map((k) => Math.min(...reach.map(([p, r]) => p[k] - r)));
-  const high = [0, 1, 2].map((k) => Math.max(...reach.map(([p, r]) => p[k] + r)));
-  const center = low.map((v, k) => (v + high[k]) / 2);
-  const radius = Math.max(1, ...reach.map(([p, r]) => Math.hypot(...p.map((v, k) => v - center[k])) + r));
-  // Paths alone have no parts around them, so leave room for the readout over the corner.
-  return { center, radius: showParts ? radius : 1.3 * radius };
 }
 
 /** @param {Event} e @param {number} [when] seconds to open at, such as a check's first failure */
@@ -1000,7 +961,7 @@ function enter(record, showParts, drives, when) {
     hidden: parts.filter((m) => !m.input.checked),
     lit: "",
   };
-  for (let i = 0; i < samples; i += stride) playback.track.push(tracked(at(i)));
+  for (let i = 0; i < samples; i += stride) playback.track.push(tracked(playback, at(record, i)));
   stack = [];
   get("panel").hidden = true;
   document.body.dataset.panel = "";
@@ -1008,7 +969,7 @@ function enter(record, showParts, drives, when) {
   get("result").hidden = true;
   view.highlight([]);
   for (const m of parts) m.input.checked = showParts;
-  view.stage(scene(record, showParts));
+  view.stage(scene(playback, parts));
   // Look down on the floor the path is drawn on. Back restores the earlier camera.
   if (!showParts) view.top();
   else view.orbit(0, Math.max(0, 0.95 - view.save().tilt));
@@ -1056,9 +1017,9 @@ function seek(time) {
   const p = playback,
     record = p.record;
   p.time = Math.min(record.duration_s, Math.max(0, time));
-  const { index, value } = sample(p.time);
+  const { index, value } = sample(p.record, p.time);
   const tool = record.tool;
-  const now = tracked(value);
+  const now = tracked(p, value);
   /** @type {import("./viewport.js").Line[]} */
   const lines = [];
   if (p.requested.length) lines.push({ points: p.requested, rgb: INK, width: 1.5, dash: [6, 5] });
@@ -1068,7 +1029,7 @@ function seek(time) {
     for (const points of wall.edges)
       lines.push(wall.id === struck ? { points, rgb: FAIL, width: 2.5 } : { points, rgb: WALL, width: 1.5 });
   lines.push({ points: [...p.track.slice(0, Math.floor(index / p.stride) + 1), now], rgb: TRACE, width: 2.5 });
-  view.pose(p.showParts ? poses(value) : new Map(), { lines, dots: [{ at: now, rgb: TRACE }], moving: p.playing });
+  view.pose(p.showParts ? poses(p, parts, value) : new Map(), { lines, dots: [{ at: now, rgb: TRACE }], moving: p.playing });
 
   const times = record.trace.time_s;
   const exact = record.marks.find((m) => same(m.at_s, p.time));
@@ -1375,7 +1336,34 @@ function disconnected() {
   card("Studio disconnected", "Reconnect", connect);
 }
 
-async function submitJob(route, id = crypto.randomUUID()) {
+let motors = [];
+let drivers = [];
+let priorDrive = null;
+function canChangeMotors() {
+  return !trialActive && simpleReview() && info.drive && motors.some(m => m.number === info.drive.number);
+}
+
+function canChangeDriver() {
+  return canChangeMotors() && drivers.some(board => board.number === info.drive.driver);
+}
+
+function openDriver() {
+  push(driverView(info, drivers, changeDrive, comparePart));
+}
+
+function changeDrive(number, summary, field = "motor") {
+  if (!canChangeMotors() || info.candidate !== summary.candidate) return;
+  priorDrive = summary;
+  if (inspecting) leave();
+  else close();
+  trialActive = true;
+  get("result").hidden = true;
+  message.hidden = false;
+  card("Updating drive…");
+  submitJob("jobs", crypto.randomUUID(), { [field]: number, base: summary.candidate });
+}
+
+async function submitJob(route, id = crypto.randomUUID(), payload = {}) {
   stream?.close();
   const control = message.querySelector("button");
   if (control?.getAttribute("aria-disabled") === "true") return;
@@ -1384,10 +1372,11 @@ async function submitJob(route, id = crypto.randomUUID()) {
     const response = await fetch(route, {
       method: "POST",
       headers: { "Content-Type": "application/json", "X-Mango-Token": token },
-      body: JSON.stringify({ request: id }),
+      body: JSON.stringify({ request: id, ...payload }),
     });
-    if (response.status === 409 && route.endsWith("/resume")) {
-      card("No saved step available");
+    if (response.status === 409 && payload.base) {
+      priorDrive = null;
+      card("Design changed", "Refresh", () => location.reload());
       return;
     }
     if (response.status === 409) return connect();
@@ -1395,7 +1384,7 @@ async function submitJob(route, id = crypto.randomUUID()) {
     const { job } = await response.json();
     watch(job);
   } catch {
-    card("Connection interrupted", "Retry", () => submitJob(route, id));
+    card("Connection interrupted", "Retry", () => submitJob(route, id, payload));
   }
 }
 
@@ -1406,13 +1395,28 @@ async function watch(job) {
     if (update.state === "completed") {
       stream?.close();
       trialActive = false;
-      if (previewReady) previewCamera = view.save();
+      if (previewReady || priorDrive) previewCamera = view.save();
       get("intro").hidden = true;
       delete document.body.dataset.trial;
-      switchRun(update.run);
+      const before = priorDrive;
+      priorDrive = null;
+      switchRun(update.run).then(() => {
+        if (!before || !info || run !== update.run || !canChangeMotors()) return;
+        const from = get("actions").querySelector("button");
+        if (canChangeDriver() && before.drive.driver !== info.drive.driver)
+          start(driverView(info, drivers, changeDrive, comparePart, before), from);
+        else if (before.drive.number !== info.drive.number)
+          start(motorView(info, motors, changeDrive, before), from);
+      });
     } else if (update.state === "interrupted") {
       stream?.close();
-      card("Build stopped", "Resume", () => submitJob(route + "/resume"));
+      fetch("jobs/session").then(response => {
+        if (!response.ok) throw new Error();
+        return response.json();
+      }).then(data => {
+        if (data.job !== job) return connect();
+        card("Build stopped", "Resume", () => submitJob(route + "/resume"));
+      }).catch(disconnected);
     } else if (update.state === "failed") {
       stream?.close();
       card("Doodle couldn’t finish");
@@ -1426,7 +1430,7 @@ async function watch(job) {
     const response = await fetch(route);
     if (!response.ok) return disconnected();
     const current = await response.json();
-    if (current.state !== "completed") preview();
+    if (current.state !== "completed" && !priorDrive) preview();
     show(current);
     if (["completed", "interrupted", "failed"].includes(current.state)) return;
     const source = new EventSource(route + "/events?after=" + current.sequence);
@@ -1453,10 +1457,12 @@ async function connect() {
     if (!response.ok) return disconnected();
     const session = await response.json();
     token = session.token;
+    motors = session.motors ?? [];
+    drivers = session.drivers ?? [];
     if (session.job) return watch(session.job);
     preview();
-    card("Meet Doodle",
-      "Try Doodle", () => submitJob("jobs"));
+    card(motors.length ? "Doodle with drive motors" : "Meet Doodle",
+      motors.length ? "Build drive" : "Try Doodle", () => submitJob("jobs"));
   } catch {
     disconnected();
   }
@@ -1535,7 +1541,8 @@ async function comparePart(id, number, earlier) {
       camera.redraw();
     }
     buttons.forEach((button, i) => {
-      button.textContent = i ? "After · " + number : "Before · " + previous + (earlier ? " (failed)" : "");
+      button.textContent = i ? "After" : "Before";
+      button.title = "Run " + (i ? number : previous + (earlier ? " (failed)" : ""));
       button.onclick = () => show(i);
     });
     show(1);
@@ -1560,6 +1567,14 @@ async function startWorkspace() {
       },
     });
     return;
+  }
+  if (mode === "example") {
+    const back = document.createElement("a");
+    back.id = "back-design";
+    back.href = "../";
+    back.textContent = "Back to design";
+    document.querySelector("header").append(back);
+    return connect();
   }
   if (mode === "doodle") return connect();
   // Already-running trial servers serve new assets without the workspace attribute.

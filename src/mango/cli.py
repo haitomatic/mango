@@ -22,7 +22,8 @@ HELP = """Design
   mango login PROVIDER            Open the provider's own sign-in
 
 Projects
-  mango studio --doodle-jobs [ID]  Try Doodle without signing in
+  mango studio --cad-dir PATH     Try Doodle with local vendor CAD
+  mango studio --doodle [ID]       Try Doodle without signing in
   mango studio                    Design a robot in the browser
   mango studio --design ID        Reopen a browser design
   mango studio PROJECT            Open the read-only local 3D workspace
@@ -74,17 +75,20 @@ def arguments(argv):
     )
     parser.add_argument("--model", "-m", help="model name passed to that provider")
     parser.add_argument("--project", "-o", type=Path, help="new output directory for a prompt or demo")
-    parser.add_argument("--cad-dir", type=Path, help="vendor models for demo or drive (motors.zip and driver.step)")
+    parser.add_argument("--cad-dir", type=Path, help="vendor models for Studio, demo or drive")
+    parser.add_argument("--driver", choices=("2130", "2135"), help="Pololu driver for a new drive demo")
+    parser.add_argument("--motor", help="Pololu motor number for a new drive demo (5133 or 5135)")
     parser.add_argument("--compare", help="second project for a BOM comparison")
     parser.add_argument("--power", action="store_true", help="include regulator.step in the drive demo")
     mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--doodle-jobs", action="store_true", help="try Doodle in Studio")
+    mode.add_argument("--doodle", action="store_true", help="try Doodle in Studio without signing in")
+    mode.add_argument("--doodle-jobs", action="store_true", help=argparse.SUPPRESS)
     mode.add_argument("--design", action="store_true", help="open a managed browser design")
-    parser.add_argument("--plain", action="store_true", help="stream text and exit without the TUI")
+    parser.add_argument("--plain", action="store_true", help="use plain text or print the Studio link without opening a browser")
     parser.add_argument("args", nargs="*", help=argparse.SUPPRESS)
     opts = parser.parse_intermixed_args(argv)
     opts.action = opts.args[0] if opts.args else "home"
-    if (opts.doodle_jobs or opts.design) and opts.action != "studio":
+    if (opts.doodle or opts.doodle_jobs or opts.design) and opts.action != "studio":
         parser.error("Browser workspace options require studio")
     if opts.args:
         if opts.action in COMMANDS:
@@ -95,12 +99,17 @@ def arguments(argv):
             opts.action = "design"
     if opts.project and opts.action not in ("design", "demo", "home"):
         parser.error("--project sets the destination for a new design or demo")
-    if opts.cad_dir and opts.action not in ("drive", "demo"):
-        parser.error("--cad-dir is only used with drive or demo")
+    new_demo = opts.action == "demo" or (opts.action == "studio" and not opts.design and not opts.args)
+    if opts.cad_dir and not (new_demo or opts.action == "drive"):
+        parser.error("--cad-dir requires drive, demo or a new Studio example")
+    if opts.driver and not (new_demo and opts.cad_dir):
+        parser.error("--driver requires a new demo with --cad-dir")
+    if opts.motor is not None and not (new_demo and opts.cad_dir):
+        parser.error("--motor requires a new demo with --cad-dir")
     if opts.compare is not None and opts.action != "bom":
         parser.error("--compare is only used with bom")
-    if opts.power and (opts.action != "demo" or not opts.cad_dir):
-        parser.error("--power requires demo --cad-dir PATH")
+    if opts.power and (not new_demo or not opts.cad_dir):
+        parser.error("--power requires local CAD for a new demo")
     return opts
 
 
@@ -147,24 +156,21 @@ def main(argv=None):
     interactive = not opts.plain and sys.stdin.isatty() and sys.stdout.isatty()
     try:
         if action == "studio":
+            from .design_jobs import Design
             from .studio import serve
+            from .studio_jobs import managed
 
-            if opts.design or (not args and not opts.doodle_jobs):
-                from .studio_jobs import managed
-                from .design_jobs import Design
-
-                adapter = Design(opts.provider, opts.model)
-                with managed(args[0] if args else None, design=adapter) as trial:
-                    print(f"Reopen with mango studio --design {trial.workspace.name}")
-                    serve(trial.project, launch=not opts.plain, trial=trial)
-            elif opts.doodle_jobs:
-                from .studio_jobs import managed
-
-                with managed(args[0] if args else None) as trial:
-                    print(f"Reopen with mango studio --doodle-jobs {trial.workspace.name}")
-                    serve(trial.project, launch=False, trial=trial)
-            else:
+            doodle = opts.doodle or opts.doodle_jobs or opts.cad_dir is not None
+            if args and not (opts.design or doodle):
                 serve(locate(args[0]), launch=not opts.plain)
+            else:
+                adapter = None if doodle else Design(opts.provider, opts.model)
+                flag = "--doodle" if doodle else "--design"
+                options = dict(cad_dir=opts.cad_dir, power=opts.power, motor=opts.motor, board=opts.driver or "2130") if opts.cad_dir else {}
+                with managed(args[0] if args else None, design=adapter, **options) as trial:
+                    print(f"Reopen with mango studio {flag} {trial.workspace.name}")
+                    # Preserve the original link-only flag for scripts.
+                    serve(trial.project, launch=not (opts.plain or opts.doodle_jobs), trial=trial)
             return 0
         if action == "bom":
             from . import bom
@@ -211,7 +217,7 @@ def main(argv=None):
         if action == "design":
             project = workflow.begin(" ".join(args), opts.provider, opts.model, opts.project)
         elif action == "demo":
-            project = workflow.demo(opts.project, opts.cad_dir, power=opts.power)
+            project = workflow.demo(opts.project, opts.cad_dir, power=opts.power, motor=opts.motor, board=opts.driver or "2130")
         elif action != "home":
             project = locate(args[0])
             if action == "revise":

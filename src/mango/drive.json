@@ -1,8 +1,10 @@
 {
   "source_date": "2026-12-13",
   "motor": {
-    "name": "Pololu 5133",
-    "specs": "https://www.pololu.com/product/5133/specs",
+    "variants": {
+      "5133": {"gear_ratio": 29.86, "no_load_rpm": 720, "stall_kgf_cm_estimate": 0.33},
+      "5135": {"gear_ratio": 51.45, "no_load_rpm": 420, "stall_kgf_cm_estimate": 0.54}
+    },
     "cad": "https://www.pololu.com/file/0J2042/Pololu%20Micro%20Metal%20Gearmotor%203D%20(STEP)%20Models.zip",
     "member": "With Encoder, Side Connector/mmgm-pm-enc-side-con.step",
     "step_sha256": "d3bb597f0e9fb2d02fd104d5896b2c67647963914295ee362d76ad01245e0967",
@@ -10,13 +12,25 @@
     "mass_g": 11,
     "nominal_v": 6,
     "stall_a_estimate": 0.67,
-    "stall_kgf_cm_estimate": 0.33,
     "no_load_a": 0.07,
-    "no_load_rpm": 720,
-    "gear_ratio": 29.86,
     "encoder_counts_motor_rev": 12
   },
+  "compact_driver": {
+    "number": "2135",
+    "name": "Pololu 2135 DRV8835",
+    "specs": "https://www.pololu.com/product/2135",
+    "cad": "https://www.pololu.com/file/0J1537/drv8835-dual-motor-driver-carrier.step",
+    "step_sha256": "100acac934e7feabbd427fce66058720c5a03dab084998ee794a8544f8f3cc38",
+    "step_mm": [10.16, 17.78, 2.816],
+    "mass_g": 0.5,
+    "supply_v": [1.5, 11],
+    "logic_v": [1.8, 7],
+    "channels": 2,
+    "continuous_a_per_channel": 1.2,
+    "peak_a_per_channel": 1.5
+  },
   "driver": {
+    "number": "2130",
     "name": "Pololu 2130 DRV8833",
     "specs": "https://www.pololu.com/product/2130/specs",
     "cad": "https://www.pololu.com/file/0J1616/drv8833-dual-motor-driver-carrier-step.step",

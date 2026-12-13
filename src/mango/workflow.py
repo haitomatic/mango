@@ -109,13 +109,13 @@ def digests(project):
 
 def write(path, value):
     """Replace one file atomically. An interrupted write leaves the previous file and no residue."""
-    if not isinstance(value, str):
+    if not isinstance(value, (str, bytes)):
         value = _json(value)
     handle, name = tempfile.mkstemp(dir=path.parent, prefix=TEMP)
     temp = Path(name)
     try:
-        with os.fdopen(handle, "w", encoding="utf-8", newline="\n") as stream:
-            stream.write(value)
+        with os.fdopen(handle, "wb") as stream:
+            stream.write(value if isinstance(value, bytes) else value.encode("utf-8"))
         temp.replace(path)
     except BaseException:
         temp.unlink(missing_ok=True)
@@ -456,20 +456,26 @@ def begin(prompt, provider=None, model=None, destination=None, revise=None):
     return project
 
 
-def demo(destination=None, cad_dir=None, *, power=False):
-    from . import reference_drive
+def demo(destination=None, cad_dir=None, *, power=False, motor=None, board="2130"):
+    from . import drive, reference_drive
 
+    if motor is not None and (not cad_dir or motor not in drive.motor_numbers()):
+        raise ValueError("Choose a supported drive motor and supply --cad-dir")
     if power and not cad_dir:
         raise ValueError("The power study requires a vendor CAD directory")
-    models = reference_drive.load_models(cad_dir, power=power) if cad_dir else None
+    if board != "2130" and not cad_dir:
+        raise ValueError("Use --cad-dir for a driver selection")
+    models = reference_drive.load_models(cad_dir, power=power, board=board) if cad_dir else None
     name = "doodle-power" if power else "doodle-drive" if models else "doodle"
     project = reserve(name, destination)
     for name in ("intent.txt", "plan.json", "model.py", "guide.md", "components.json"):
         shutil.copyfile(DOODLE / name, project / name)
     shutil.copytree(DOODLE / "extras", project / "extras", ignore=shutil.ignore_patterns("__pycache__"))
+    state = {"kind": "demo", "request": "Build the Doodle demo", "phase": "demo"}
     if models:
-        reference_drive.configure(project, models)
-    write_session(project, {"kind": "demo", "request": "Build the Doodle demo", "phase": "demo"})
+        state.update(motor=motor or "5133", power=power, driver=board)
+        reference_drive.configure(project, models, state["motor"], board)
+    write_session(project, state)
     return project
 
 
@@ -489,6 +495,13 @@ async def _resume(project, emit, provider, model, *, attempt=None, stage=lambda 
             return await runner.run(project, "status", emit=emit)
         raise RuntimeError("Use build for local edits or revise to request a change.")
     if phase == "demo":
+        if state.get("replacing"):
+            from . import reference_drive
+
+            reference_drive.apply_change(project, state)
+            state.pop("replacing")
+            state.pop("previous_driver", None)
+            write_session(project, state)
         if (project / "model.py").read_bytes() != (DOODLE / "model.py").read_bytes():
             raise ValueError("Demo model changed. Inspect it before running mango build.")
         stage("cad")
@@ -605,15 +618,20 @@ async def build(project, emit=print):
 async def approve(project, candidate, emit=print):
     """Archive a reviewed candidate, never while a requested change is still unfinished."""
     with locks.hold(project):
-        session(project)  # Refuse formats newer than this Mango
-        design(project)
-        request = runner.pending(project)
-        if request:
-            raise ValueError(
-                f"A requested change is unfinished: {request!r}. The candidate predates it. "
-                "Finish it with mango resume, or keep the current design with mango discard."
-            )
-        return await runner.run(project, "approve", candidate, emit, locked=True)
+        return await approve_locked(project, candidate, emit)
+
+
+async def approve_locked(project, candidate, emit):
+    """Share the terminal approval path with callers already holding the writer lock."""
+    session(project)  # Refuse formats newer than this Mango
+    design(project)
+    request = runner.pending(project)
+    if request:
+        raise ValueError(
+            f"A requested change is unfinished: {request!r}. The candidate predates it. "
+            "Finish it with mango resume, or keep the current design with mango discard."
+        )
+    return await runner.run(project, "approve", candidate, emit, locked=True)
 
 
 def discard(project):

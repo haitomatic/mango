@@ -84,7 +84,9 @@ def build(params):
     else:
         place("battery", Pos(0, -24, deck_top + 6) * rounded_box(48, 24, 12, 4), "#516584")
     if reference:
-        place("driver", Pos(23, 14, deck_top) * import_step(extras / "driver.step"), "#3377BC")
+        driver = import_step(extras / "driver.step")
+        origin = Pos(params.get("driver_x", 23), params.get("driver_y", 14), deck_top)
+        place("driver", origin * driver, "#3377BC")
         place("controller", Pos(-8, 24, deck_top + 4) * Box(55, 22, 8), "#088C81")
     else:
         place("controller", Pos(0, 24, deck_top + 4) * rounded_box(40, 22, 8, 3), "#088C81")
