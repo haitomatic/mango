@@ -378,6 +378,8 @@ def publish(project, state):
                 "Move the edit aside, then run mango resume to finish saving."
             )
         write(path, text)
+    if "attempt" in state:
+        state["inputs"] = digests(project)
     for key in ("response", "before", "seed"):
         state.pop(key, None)
     state.update(
@@ -391,12 +393,13 @@ def publish(project, state):
 # ---- Requests ------------------------------------------------------------------------------
 
 
-def begin(prompt, provider=None, model=None, destination=None, revise=None):
+def design_request(prompt, provider=None, model=None):
+    """Prepare a request without allocating a project or starting a provider."""
     if not prompt.strip():
         raise ValueError("Describe what the robot should do.")
     provider = provider_name(provider)
     request = prompt.strip()
-    state = {
+    return {
         "kind": "design",
         "request": request,
         "intent": request,
@@ -407,18 +410,31 @@ def begin(prompt, provider=None, model=None, destination=None, revise=None):
         "attempts_left": ATTEMPTS,
         "criteria": None,
     }
+
+
+def prepare_revision(revise, state):
+    """Caller holds the lock. Return a seed only when a new project is needed."""
+    request = state["request"]
+    current = session(revise)
+    previous = design(revise)
+    if not previous:
+        raise ValueError("No design to revise. Resume the unfinished project instead.")
+    if current.get("phase") == "publish":
+        raise ValueError("A design save was interrupted. Run mango resume to finish it first.")
+    state.update(kind="revision", intent=intent_file(revise).rstrip() + "\n\nRevision: " + request)
+    if editable(revise, current):
+        if current.get("compiler"):
+            state["compiler"] = current["compiler"]
+        return None
+    return previous
+
+
+def begin(prompt, provider=None, model=None, destination=None, revise=None):
+    state = design_request(prompt, provider, model)
     if revise is not None:
         with locks.hold(revise):
-            current = session(revise)
-            previous = design(revise)
-            if not previous:
-                raise ValueError("No design to revise. Resume the unfinished project instead.")
-            if current.get("phase") == "publish":
-                raise ValueError("A design save was interrupted. Run mango resume to finish it first.")
-            state.update(kind="revision", intent=intent_file(revise).rstrip() + "\n\nRevision: " + request)
-            if editable(revise, current):
-                if current.get("compiler"):
-                    state["compiler"] = current["compiler"]
+            previous = prepare_revision(revise, state)
+            if previous is None:
                 write_session(revise, state)
                 return revise
         # Keep custom Python projects intact. Seed a new design from their brief and plan.
@@ -453,7 +469,7 @@ async def resume(project, emit=print, provider=None, model=None):
         return await _resume(project, emit, provider, model)
 
 
-async def _resume(project, emit, provider, model, *, attempt=None):
+async def _resume(project, emit, provider, model, *, attempt=None, stage=lambda _: None):
     state = session(project)
     design(project)  # Refuse plan or geometry formats newer than this Mango
     phase = state.get("phase")
@@ -465,6 +481,7 @@ async def _resume(project, emit, provider, model, *, attempt=None):
     if phase == "demo":
         if (project / "model.py").read_bytes() != (DOODLE / "model.py").read_bytes():
             raise ValueError("Demo model changed. Inspect it before running mango build.")
+        stage("cad")
         result = await runner.run(project, emit=emit, locked=True, attempt=attempt)
         state.update(phase="done")
         write_session(project, state)
@@ -498,6 +515,7 @@ async def _resume(project, emit, provider, model, *, attempt=None):
             selected = provider_name(state["provider"])
             write_session(project, state)
             expected = session(project)
+            stage("repair" if issue else "requirements")
             label = "Repairing the design" if issue else "Planning the robot"
             emit(f"{label}  ·  {providers.PROVIDERS[selected]}")
             prompt = instructions(state["intent"], previous, issue, records(project))
@@ -537,7 +555,8 @@ async def _resume(project, emit, provider, model, *, attempt=None):
             original = intent_file(project)
             phase, issue = "build", ""
         try:
-            result = await runner.run(project, emit=emit, locked=True)
+            stage("cad")
+            result = await runner.run(project, emit=emit, locked=True, attempt=attempt)
         except RuntimeError as exc:
             issue = redact(str(exc), project)[-3500:]
             phase = "design"

@@ -1,6 +1,6 @@
 # Mango development plan and engineering handoff
 
-**Handoff · 13 December 2026.** The checkout declares 0.3.0 and supports plan format 3. Distinguish it from older installed distributions. M1 through M3.1 are implemented. M3.2 is underway. The read-only browser workspace and its simplified W1.1 review are implemented. W2.1 runs a managed Doodle build locally and reconciles interrupted jobs. Prompt and revision adapters are next. Cross-platform desktop follows later.
+**Handoff · 13 December 2026.** The checkout declares 0.3.0 and supports plan format 3. Distinguish it from older installed distributions. M1 through M3.1 are implemented. M3.2 is underway. The read-only browser workspace and its simplified W1.1 review are implemented. W2.1 runs local Doodle, prompt and revision jobs with checkpoint recovery. The opt-in local transport is next. Cross-platform desktop follows later.
 
 ## 1. Start here
 
@@ -382,5 +382,5 @@ First task for the next contributor
 
 - Engineering core — preserve all three Doodle fixtures and the original missing supply case. Compare the static mass scenario to motion assumptions. Add explicit selection of inertia inputs and load sensitivity before changing energy defaults.
 - Product lead — the automated W1 baseline is recorded. Run the participant sessions on W1 and W1.1 with the same saved evidence. Record the top three sources of hesitation and the evidence people missed.
-- Browser and terminal leads — the shared result summary and W1.1 are implemented in the terminal, Studio, `review.md` and the portable viewer. Keep read-only Studio available. Continue [W2.1](milestones/W2.md#w21--workflow-integration-and-recovery) with trusted prompt and revision workflows. Preserve the single writer lock and prove that restart never repeats a saved provider response.
+- Browser and terminal leads — the shared result summary and W1.1 are implemented in the terminal, Studio, `review.md` and the portable viewer. Keep read-only Studio available. Start [W2.2](milestones/W2.md#w22--local-transport) with a managed Doodle session. Test session isolation and rejected writes before adding browser controls.
 - Verification lead — prepare the missing-rating, incompatible-pin and stale-revision cases before enabling edits. Choose the first firmware target only after reviewing its interface data.

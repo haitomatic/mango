@@ -1,12 +1,13 @@
 """Provider-free job adapter for a fresh, trusted workflow.demo() workspace."""
 
-import json
-
 from . import DOODLE, runner, workflow
-from .jobs import Conflict, Stage
+from .design_jobs import WorkflowAdapter
+from .jobs import Conflict
 
 
-class Doodle:
+class Doodle(WorkflowAdapter):
+    kinds = ("demo",)
+    phases = ("demo",)
     prompt = "Build the Doodle demo"
 
     def validate(self, project, command):
@@ -31,34 +32,5 @@ class Doodle:
             if actual != expected:
                 raise Conflict("Doodle inputs changed. Start a fresh demo.")
 
-    def candidate(self, project):
-        return runner.snapshot(project).candidate
-
-    def resumable(self, project, attempt):
-        state = workflow.session(project)
-        return state.get("phase") == "demo" and state.get("attempt") == attempt
-
-    def recover(self, project, job):
-        state = workflow.session(project)
-        if state.get("kind") != "demo" or state.get("attempt") != job:
-            return None
-        result = runner.snapshot(project)
-        if not result.candidate:
-            return None
-        report = json.loads((result.run / "report.json").read_text(encoding="utf-8"))
-        if report.get("attempt") != job:
-            return None
-        if state.get("phase") == "demo":
-            workflow.write_session(project, {**state, "phase": "done"})
-        return result.run.name
-
-    async def execute(self, project, job, command, progress):
-        workflow.clean(project)
-        if command.operation == "resume":
-            published = self.recover(project, command.target)
-            if published:
-                return published
-        workflow.write_session(project, {**workflow.session(project), "attempt": job})
-        progress(Stage.CAD)
-        result = await workflow._resume(project, lambda _: None, None, None, attempt=job)
-        return result.run.name
+    def prepare(self, project, command):
+        return workflow.session(project)
