@@ -192,6 +192,9 @@ def server(project, *, trial=None):
                 elif route in STATIC:
                     filename, mime = STATIC[route]
                     data = (ASSETS / filename).read_bytes()
+                    if route == "":
+                        mode = b"doodle" if trial else b"review"
+                        data = data.replace(b'<html lang="en"', b'<html lang="en" data-workspace="' + mode + b'"', 1)
                 elif route == "raster.js":
                     data = (SKILL / "scripts/raster.js").read_bytes()
                     mime = "text/javascript"

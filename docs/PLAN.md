@@ -1,6 +1,6 @@
 # Mango development plan and engineering handoff
 
-**Handoff · 13 December 2026.** The checkout declares 0.3.0 and supports plan format 3. Distinguish it from older installed distributions. M1 through M3.1 are implemented. M3.2 is underway. The read-only browser workspace and its simplified W1.1 review are implemented. W2.1 runs local Doodle, prompt and revision jobs with checkpoint recovery. W2.2 exposes a managed Doodle API on loopback. W2.3 adds browser controls next. Cross-platform desktop follows later.
+**Handoff · 13 December 2026.** The checkout declares 0.3.0 and supports plan format 3. Distinguish it from older installed distributions. M1 through M3.1 are implemented. M3.2 is underway. The read-only browser workspace and its simplified W1.1 review are implemented. W2.1 runs local Doodle, prompt and revision jobs with checkpoint recovery. W2.2 exposes a managed Doodle API on loopback. W2.3 exposes Try Doodle, Stop and Resume in that trial. Cross-platform desktop follows later.
 
 ## 1. Start here
 
@@ -12,7 +12,7 @@
 
 [Quick start](../README.md) · [User guide](GUIDE.md) · [Studio walkthrough](milestones/M3.3.md)
 
-**Current checkout · 0.3.0 · 13 December 2026.** The terminal is the creation and revision workspace. Studio W1.1 is available for read-only review. The W2 Doodle API is opt-in. Browser creation controls are pending.
+**Current checkout · 0.3.0 · 13 December 2026.** The terminal is the creation and revision workspace. Studio W1.1 is available for read-only review. The W2 Doodle API is opt-in. The trial can build Doodle directly in the browser.
 
 | Area | Working behavior | Boundary |
 | --- | --- | --- |
@@ -382,5 +382,5 @@ First task for the next contributor
 
 - Engineering core — preserve all three Doodle fixtures and the original missing supply case. Compare the static mass scenario to motion assumptions. Add explicit selection of inertia inputs and load sensitivity before changing energy defaults.
 - Product lead — the automated W1 baseline is recorded. Run the participant sessions on W1 and W1.1 with the same saved evidence. Record the top three sources of hesitation and the evidence people missed.
-- Browser and terminal leads — the shared result summary and W1.1 are implemented in the terminal, Studio, `review.md` and the portable viewer. Keep read-only Studio available. Start [W2.3](milestones/W2.md#w23--browser-rollout) with Try Doodle, Stop and Resume. Reconnect from the last sequence and open the recorded run without resubmitting the request.
+- Browser and terminal leads — the shared result summary and W1.1 are implemented in the terminal, Studio, `review.md` and the portable viewer. Keep read-only Studio available. Continue [W2.3](milestones/W2.md#w23--browser-rollout) with narrow-screen and keyboard checks for the managed Doodle flow.
 - Verification lead — prepare the missing-rating, incompatible-pin and stale-revision cases before enabling edits. Choose the first firmware target only after reviewing its interface data.

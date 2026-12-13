@@ -548,3 +548,30 @@ section svg {
     scroll-behavior: auto !important;
   }
 }
+
+body[data-trial] .hint {
+  display: none;
+}
+body[data-trial] #message {
+  top: 48%;
+  transform: translate(-50%, -50%);
+  width: min(380px, 90%);
+  padding: 32px;
+  text-align: center;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  box-shadow: 0 12px 36px #30230b0a;
+}
+#message h1 {
+  margin: 0;
+  font-size: 24px;
+  letter-spacing: -0.04em;
+}
+#message p {
+  margin: 8px 0 0;
+  color: var(--soft);
+}
+#message button {
+  margin-top: 22px;
+  padding: 10px 24px;
+}

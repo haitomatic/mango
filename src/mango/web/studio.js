@@ -706,7 +706,119 @@ async function refresh() {
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "visible") {
     if (info) refresh();
-    else if (!get("message").hidden) load();
+    else if (!trialActive && !get("message").hidden) load();
   }
 });
-load();
+
+// A managed demo can exist before its first assembly. Only the server grants write access.
+let trialActive = false;
+let token = "";
+let stream;
+const message = get("message");
+
+function card(title, detail, label = "", action = null) {
+  message.replaceChildren();
+  node("h1", title, message);
+  node("p", detail, message);
+  if (label) button(label, message, action, "primary");
+}
+
+function disconnected() {
+  stream?.close();
+  card("Studio disconnected", "Check that Mango is still running in your terminal.", "Reconnect", connect);
+}
+
+async function submitJob(route, id = crypto.randomUUID()) {
+  stream?.close();
+  card("Updating Doodle…", "Waiting for Studio.");
+  try {
+    const response = await fetch(route, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Mango-Token": token },
+      body: JSON.stringify({ request: id }),
+    });
+    if (response.status === 409 && route.endsWith("/resume")) {
+      card("No saved step available", "Start a fresh demo with mango studio --doodle-jobs in your terminal.");
+      return;
+    }
+    if (response.status === 409) return connect();
+    if (!response.ok) return disconnected();
+    const { job } = await response.json();
+    watch(job);
+  } catch {
+    card("Connection interrupted", "Check your terminal and retry this request.", "Retry", () => submitJob(route, id));
+  }
+}
+
+async function watch(job) {
+  stream?.close();
+  const route = "jobs/" + job;
+  function show(update) {
+    if (update.state === "completed") {
+      stream?.close();
+      trialActive = false;
+      delete document.body.dataset.trial;
+      switchRun(update.run);
+    } else if (update.state === "interrupted") {
+      stream?.close();
+      card("Build stopped", "Continue from the saved Doodle project.", "Resume", () => submitJob(route + "/resume"));
+    } else if (update.state === "failed") {
+      stream?.close();
+      card("Doodle couldn’t finish", "Start a fresh demo with mango studio --doodle-jobs in your terminal.");
+    } else if (update.state === "stopping") {
+      card("Stopping Doodle…", "Waiting for the current step to close.");
+    } else {
+      card("Building Doodle", update.message, "Stop", () => submitJob(route + "/stop"));
+    }
+  }
+  try {
+    const response = await fetch(route);
+    if (!response.ok) return disconnected();
+    const current = await response.json();
+    show(current);
+    if (["completed", "interrupted", "failed"].includes(current.state)) return;
+    const source = new EventSource(route + "/events?after=" + current.sequence);
+    stream = source;
+    source.onerror = () => {
+      if (stream === source) disconnected();
+    };
+    source.onmessage = (event) => {
+      if (stream === source) show(JSON.parse(event.data));
+    };
+  } catch {
+    disconnected();
+  }
+}
+
+async function connect() {
+  trialActive = true;
+  document.body.dataset.trial = "true";
+  canvas.style.visibility = "hidden";
+  get("name").textContent = "Doodle";
+  try {
+    const response = await fetch("jobs/session");
+    if (!response.ok) return disconnected();
+    const session = await response.json();
+    token = session.token;
+    if (session.job) return watch(session.job);
+    card("Meet Doodle", "Build a small drawing robot on your computer, then explore its parts in 3D.",
+      "Try Doodle", () => submitJob("jobs"));
+  } catch {
+    disconnected();
+  }
+}
+
+async function startWorkspace() {
+  const mode = document.documentElement.dataset.workspace;
+  if (mode === "doodle") return connect();
+  // Already-running trial servers serve new assets without the workspace attribute.
+  if (!mode) {
+    try {
+      if (!(await read("runs")).length) return connect();
+    } catch {
+      return disconnected();
+    }
+  }
+  load();
+}
+startWorkspace();

@@ -52,6 +52,7 @@ class TransportTests(unittest.TestCase):
         self.assertFalse(cli.arguments(["studio", "doodle"]).doodle_jobs)
         make_run(self.root, "001")
         with api(self.root) as call:
+            self.assertIn(b'data-workspace="review"', call("")[1])
             self.assertEqual(call("jobs/session")[0], 404)
             self.assertEqual(call("jobs", {"request": "a"})[0], 404)
         for value in ("../project", "f" * 32):
@@ -63,6 +64,8 @@ class TransportTests(unittest.TestCase):
             with self.assertRaises(workflow.locks.Busy), managed(trial.workspace.name, self.root):
                 self.fail("Opened two writers")
             self.assertEqual(call("jobs/session")[1]["token"], trial.token)
+            self.assertIn(b'data-workspace="doodle"', call("")[1])
+            self.assertIsNone(call("jobs/session")[1]["job"])
             self.assertEqual(call("latest/summary")[0], 404)
             for headers, expected in [
                 ({"Origin": "null"}, 404), ({"Host": "other"}, 404),
