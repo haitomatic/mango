@@ -54,7 +54,7 @@ The terminal and skill share one build pipeline. Keep engineering decisions in t
 
 ## 3. Reproduce the baseline
 
-Use a disposable checkout and [uv](https://docs.astral.sh/uv/). Python 3.12 is the reference interpreter. The package declares 3.11–3.13. Initial dependency installation can require network access. The automated suite uses local provider doubles and real geometry exports.
+Hosted CI is paused for the Actions budget. Run tests locally and record the commands and results in the handoff. Use a disposable checkout and [uv](https://docs.astral.sh/uv/). Python 3.12 is the reference interpreter. The package declares 3.11–3.13. Initial dependency installation can require network access. The automated suite uses local provider doubles and real geometry exports.
 
 ```sh
 git status --short --branch
@@ -115,11 +115,11 @@ Restore the saved plan and rebuild. Confirm that the failed run remains readable
 | [M1.1](milestones/M1.1.md) and [M1.2](milestones/M1.2.md) | Install smoke, versioned inputs, locking, recoverable requests | Old projects readable, no duplicate model call after a saved reply |
 | [M2.1](milestones/M2.1.md) and [M2.2](milestones/M2.2.md) | Motion schema, STEP agreement, trace, target and obstacle checks | Target independent of command generation, failed replay blocks review |
 | [M3.1](milestones/M3.1.md) | Component records merged in #9 | Human provenance, explicit unknowns and private reviewer data |
-| [M3.2 study](milestones/M3.2.md) | Reference motor and driver comparison, quantity export | Partial. Full electrical analysis and compatible CAD placement still open |
+| [M3.2 study](milestones/M3.2.md) | Reference motor and driver comparison, quantity export | Partial. Two vendor STEP models integrated. Wiring, power and mounting evidence remain open |
 
 ### M3.2 · Complete the digital component pipeline
 
-**Owner:** engineering core. **First fixture:** keep original Doodle as a known mismatch and create a passing sibling variant. Evaluate the real drive STEP against the marker bore, wheel engagement, mounting points, cable clearance and full motion. Resolve the 358.32 versus 360 encoder scale in the new variant without changing the path target.
+**Owner:** engineering core. **First fixture implemented.** Original Doodle still fails the reference drive comparison. [Doodle Drive](milestones/M3.2.md) passes it using separate motor, driver and controller records and 358.32 counts per turn. The geometry checks cover static interference and marker clearance. Hub engagement, mounting points, cable paths and swept clearances still need independent checks.
 
 1. Split the catalog from project selection. Store manufacturer, exact orderable number, variant, revision, source date, units, tolerances, model fingerprint and redistribution terms. Record supplier region, price, currency and quotation date independently. Missing prices stay unpriced. Prefer documented parts with accessible drawings and alternatives. Verify actual availability before claiming it.
 2. Add a versioned netlist using stable instance and pin IDs. Separate motor power, logic and signals. Resolve direction, shared buses, return paths, voltage ranges and channel allocation. Produce a connection table and schematic view from the same data. Check an overvoltage, duplicate exclusive pin, incompatible logic level and missing source separately.
@@ -238,6 +238,6 @@ First task for the next contributor
 
 ### First assignments
 
-- Engineering core — preserve the two failing motor envelopes as regression fixtures and create the separate digital variant. Document candidate and source digests.
+- Engineering core — preserve the paired Doodle fixtures. Next add pin and net validation for the Pico, driver and encoders. Include a failing pin conflict and a missing supply case.
 - Browser lead — define W1 project and artifact responses using the existing Doodle run. Show the assembly and linked checks without invoking a provider.
 - Verification lead — prepare the missing-rating, incompatible-pin and stale-revision cases before enabling edits. Choose the first firmware target only after reviewing its interface data.

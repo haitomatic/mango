@@ -430,11 +430,16 @@ def begin(prompt, provider=None, model=None, destination=None, revise=None):
     return project
 
 
-def demo(destination=None):
-    project = reserve("doodle", destination)
+def demo(destination=None, cad_dir=None):
+    from . import reference_drive
+
+    models = reference_drive.load_models(cad_dir) if cad_dir else None
+    project = reserve("doodle-drive" if models else "doodle", destination)
     for name in ("intent.txt", "plan.json", "model.py", "guide.md", "components.json"):
         shutil.copyfile(DOODLE / name, project / name)
     shutil.copytree(DOODLE / "extras", project / "extras", ignore=shutil.ignore_patterns("__pycache__"))
+    if models:
+        reference_drive.configure(project, models)
     write_session(project, {"kind": "demo", "request": "Build the Doodle demo", "phase": "demo"})
     return project
 
