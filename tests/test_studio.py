@@ -38,7 +38,8 @@ class StudioTests(unittest.IsolatedAsyncioTestCase):
             await app.workers.wait_for_complete()
             await pilot.pause()
             self.assertEqual(app.result.status, "review")
-            self.assertEqual(app.result.project, Path.cwd() / "robots/doodle")
+            # Mango resolves the folder. Windows may report the working folder by its short name.
+            self.assertEqual(app.result.project, (Path.cwd() / "robots/doodle").resolve())
             self.assertFalse((app.result.project / "releases").exists())
             await pilot.click("#guide")
             self.assertEqual(str(app.query_one("#guide").label), "Checks")

@@ -93,6 +93,13 @@ def file_digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def compiler_digest(path):
+    """Identify a compiler by content: a CRLF copy of the source is the same compiler."""
+    if path.is_symlink() or not path.is_file():
+        return None
+    return hashlib.sha256(path.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
+
+
 def digests(project):
     return {name: file_digest(project / name) for name in SAVED}
 
@@ -124,7 +131,7 @@ def _legacy(path):
     if path.is_symlink() or not path.is_file():
         return False
     if path.name == "model.py":
-        return file_digest(path) in LEGACY_COMPILERS
+        return compiler_digest(path) in LEGACY_COMPILERS
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -218,7 +225,7 @@ def design(project):
 
 
 def compilers(state):
-    known = set(LEGACY_COMPILERS) | {file_digest(COMPILER)}
+    known = set(LEGACY_COMPILERS) | {compiler_digest(COMPILER)}
     recorded = (state or {}).get("compiler") or {}
     if isinstance(recorded, dict) and isinstance(recorded.get("sha256"), str):
         known.add(recorded["sha256"])
@@ -232,7 +239,7 @@ def editable(project, state=None):
         return False
     if not model.exists():
         return True
-    return file_digest(model) in compilers(session(project) if state is None else state)
+    return compiler_digest(model) in compilers(session(project) if state is None else state)
 
 
 # ---- Provider exchange ---------------------------------------------------------------------
@@ -341,7 +348,7 @@ def publish(project, state):
     state.update(
         phase="build",
         issue="",
-        compiler={"format": geometry.FORMAT, "sha256": file_digest(project / "model.py")},
+        compiler={"format": geometry.FORMAT, "sha256": compiler_digest(project / "model.py")},
     )
     write_session(project, state)
 

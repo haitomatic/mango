@@ -153,8 +153,13 @@ class LegacyProjectTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await runner.run(self.project, "status", emit=mute)).candidate, LEGACY_ID)
         self.assertTrue(workflow.editable(self.project))  # The 0.1.0 compiler is recognized by digest
 
-        rebuilt = await workflow.build(self.project, mute)
+        lines = []
+        with patch.dict(os.environ, PYTHONIOENCODING="cp1252"):  # As a Windows pipe would be
+            rebuilt = await workflow.build(self.project, lines.append)
         self.assertEqual((rebuilt.status, rebuilt.run.name), ("review", "002"))
+        output = "\n".join(map(str, lines))  # The helper writes UTF-8 whatever the console uses
+        self.assertIn("  ·  ", output)
+        self.assertNotIn("\ufffd", output)
         old = json.loads((self.project / "runs/001/report.json").read_text())
         new = json.loads((rebuilt.run / "report.json").read_text())
         self.assertNotIn("format_version", old)
@@ -168,6 +173,13 @@ class LegacyProjectTests(unittest.IsolatedAsyncioTestCase):
         after = tree(self.project)
         self.assertEqual({k: v for k, v in after.items() if not k.startswith("runs/002")}, before)
         self.assertFalse((self.project / ".mango/legacy").exists())
+
+    def test_line_endings_do_not_change_compiler_identity(self):
+        model = self.project / "model.py"
+        model.write_bytes(model.read_bytes().replace(b"\n", b"\r\n"))
+        self.assertTrue(workflow.editable(self.project))  # An editor or checkout changed only line endings
+        model.write_bytes(model.read_bytes() + b"# Tuned by hand\r\n")
+        self.assertFalse(workflow.editable(self.project))
 
     async def test_revision_keeps_the_originals_and_saves_current_formats(self):
         names = [".mango.json", "intent.txt", "plan.json", "extras/geometry.json", "guide.md", "model.py"]
@@ -192,8 +204,11 @@ class LegacyProjectTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(json.loads((self.project / "plan.json").read_text())["format_version"], schema.PLAN_FORMAT)
         recipe = json.loads((self.project / "extras/geometry.json").read_text())
         self.assertEqual(recipe["format_version"], geometry.FORMAT)
-        self.assertEqual((self.project / "model.py").read_bytes(), workflow.COMPILER.read_bytes())
-        self.assertEqual(workflow.session(self.project)["compiler"]["sha256"], workflow.file_digest(workflow.COMPILER))
+        # Mango writes the compiler with LF line endings, whatever the checkout of its source uses.
+        source = workflow.COMPILER.read_bytes().replace(b"\r\n", b"\n")
+        self.assertEqual((self.project / "model.py").read_bytes(), source)
+        recorded = workflow.session(self.project)["compiler"]["sha256"]
+        self.assertEqual(recorded, workflow.compiler_digest(workflow.COMPILER))
         # The originals and the first run are untouched. The earlier candidate stays listed.
         self.assertEqual({n: (legacy / n).read_bytes() for n in names}, original)
         self.assertEqual([r["candidate"] for r in runner.history(self.project)][1], LEGACY_ID)

@@ -16,6 +16,7 @@ import csv
 import hashlib
 import io
 import json
+import locale
 import os
 import platform
 import re
@@ -203,7 +204,7 @@ class Smoke:
 
     # ---- process helpers -------------------------------------------------------------------
 
-    def command(self, name, args, *, cwd, env=None, success=True, timeout=900):
+    def command(self, name, args, *, cwd, env=None, success=True, timeout=900, encoding="utf-8"):
         self.count += 1
         log = self.logs / f"{self.count:02d}-{name}.log"
         started = time.monotonic()
@@ -219,7 +220,7 @@ class Smoke:
             )
         except subprocess.TimeoutExpired:
             raise Failure(f"{name} exceeded {timeout} s") from None
-        output = done.stdout.decode("utf-8", errors="replace")
+        output = done.stdout.decode(encoding, errors="replace")
         seconds = round(time.monotonic() - started, 1)
         header = f"$ {' '.join(map(str, args))}\n# cwd {cwd}\n# exit {done.returncode} in {seconds} s\n\n"
         log.write_text(header + output, encoding="utf-8")
@@ -247,7 +248,9 @@ class Smoke:
 
     def mango(self, name, *args, success=True):
         args = [self.exe, "--plain", *args]
-        return self.command(name, args, cwd=self.work, env=self.sandbox(), success=success)
+        # Without PYTHONIOENCODING, Mango writes to a pipe in the system encoding, as for any user.
+        console = locale.getencoding() if os.name == "nt" else "utf-8"
+        return self.command(name, args, cwd=self.work, env=self.sandbox(), success=success, encoding=console)
 
     def step(self, name, action):
         started = time.monotonic()
@@ -521,6 +524,9 @@ def main(argv=None):
         "--unlocked", action="store_true", help="resolve dependencies instead of using uv.lock"
     )
     args = parser.parse_args(argv)
+    for stream in (sys.stdout, sys.stderr):  # CI logs are read as UTF-8 whatever the system uses
+        if callable(getattr(stream, "reconfigure", None)):
+            stream.reconfigure(encoding="utf-8", errors="replace")
     root = (args.workdir or Path(tempfile.mkdtemp(prefix="mango-smoke-"))).resolve()
     if root.exists() and any(root.iterdir()):
         parser.error(f"{root} is not empty. Use a fresh folder each time.")
