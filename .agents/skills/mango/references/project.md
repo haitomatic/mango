@@ -137,6 +137,8 @@ The reference demo with local vendor CAD includes `extras/netlist.json`. Preserv
 
 Builds include `wiring.svg`, `connections.csv` and `electrical.json` in the reviewed artifacts. Inspect R2 failures before accepting any pin changes. Leave missing supply evidence and loaded behavior open. Preserve unknown quantities as null.
 
+The optional `doodle-power-v1` profile adds a Spektrum SPMX8001S30 pack, Pololu 4013 boost stage and a `scenario` object. The pack serves VSYS and regulator VIN, while regulator VOUT serves the driver. Keep the pack voltage interval (`low_v`, `high_v`), interpolated motor current fraction (`load_fraction`, 0–1) and assumed direct input load (`auxiliary_a`) separate from manufacturer ratings. Review the `power_study` cases as estimates only.
+
 ## Geometry
 
 ```python

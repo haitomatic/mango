@@ -77,7 +77,12 @@ def build(params):
     place("skid", foot, "#E9E8DE")
 
     # Clearance envelopes include mounting pads and component heights.
-    place("battery", Pos(0, -24, deck_top + 6) * rounded_box(48, 24, 12, 4), "#516584")
+    if "pack_length" in params:
+        pack = Box(params["pack_length"], params["pack_width"], params["pack_height"])
+        place("battery", Pos(-9, -24, deck_top + params["pack_height"] / 2) * pack, "#516584")
+        place("regulator", Pos(20, -32, deck_top) * import_step(extras / "regulator.step"), "#7057A6")
+    else:
+        place("battery", Pos(0, -24, deck_top + 6) * rounded_box(48, 24, 12, 4), "#516584")
     if reference:
         place("driver", Pos(23, 14, deck_top) * import_step(extras / "driver.step"), "#3377BC")
         place("controller", Pos(-8, 24, deck_top + 4) * Box(55, 22, 8), "#088C81")

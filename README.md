@@ -68,7 +68,9 @@ Run `mango drive doodle` after the demo. It compares the exported design with a 
 
 With the two local vendor files described in the study, run `mango --plain demo --cad-dir PATH` to build **Doodle Drive** in a separate project. Run `mango drive doodle-drive` to compare the result. Its 104 mm track and revised commands preserve the same 50 mm square target. The new project contains vendor CAD, including in its snapshots and archives. Keep those local pending rights review.
 
-Open **Wiring** in the generated review to inspect the 16 proposed nets. **Connections** lists individual pins and **Electrical analysis** separates motor current estimates from unresolved supply and load questions. Edit `extras/netlist.json` and run `mango build doodle-drive` to check a GPIO reassignment. This first electrical profile supports Doodle Drive only.
+Open **Wiring** in the generated review to inspect the 16 proposed nets. **Connections** lists individual pins and **Electrical analysis** separates motor current estimates from unresolved supply and load questions. Edit `extras/netlist.json` and run `mango build doodle-drive` to check a GPIO reassignment. The profile is specific to this drivetrain.
+
+For **Doodle Power**, add the [Pololu 4013 STEP model](https://www.pololu.com/product/4013/resources) as `regulator.step` alongside the two drive files. Run `mango --plain demo --cad-dir PATH --power`. The review compares pack current and converter losses at three assumed loads. The underlying inputs and limitations are in the [power study](docs/milestones/M3.2.md#doodle-power).
 
 Builds with component records now produce `quantities.csv` for grouped parts, consumables and tools alongside the per-instance `BOM.csv`. Both belong to the candidate. Proposed components stay visibly unverified.
 

@@ -430,11 +430,14 @@ def begin(prompt, provider=None, model=None, destination=None, revise=None):
     return project
 
 
-def demo(destination=None, cad_dir=None):
+def demo(destination=None, cad_dir=None, *, power=False):
     from . import reference_drive
 
-    models = reference_drive.load_models(cad_dir) if cad_dir else None
-    project = reserve("doodle-drive" if models else "doodle", destination)
+    if power and not cad_dir:
+        raise ValueError("The power study requires a vendor CAD directory")
+    models = reference_drive.load_models(cad_dir, power=power) if cad_dir else None
+    name = "doodle-power" if power else "doodle-drive" if models else "doodle"
+    project = reserve(name, destination)
     for name in ("intent.txt", "plan.json", "model.py", "guide.md", "components.json"):
         shutil.copyfile(DOODLE / name, project / name)
     shutil.copytree(DOODLE / "extras", project / "extras", ignore=shutil.ignore_patterns("__pycache__"))

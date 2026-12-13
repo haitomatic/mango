@@ -115,15 +115,15 @@ Restore the saved plan and rebuild. Confirm that the failed run remains readable
 | [M1.1](milestones/M1.1.md) and [M1.2](milestones/M1.2.md) | Install smoke, versioned inputs, locking, recoverable requests | Old projects readable, no duplicate model call after a saved reply |
 | [M2.1](milestones/M2.1.md) and [M2.2](milestones/M2.2.md) | Motion schema, STEP agreement, trace, target and obstacle checks | Target independent of command generation, failed replay blocks review |
 | [M3.1](milestones/M3.1.md) | Component records merged in #9 | Human provenance, explicit unknowns and private reviewer data |
-| [M3.2 study](milestones/M3.2.md) | Reference motor and driver comparison, quantity export | Partial. Vendor STEP, proposed netlist, schematic and motor current checks available. Supply, loaded operation and mounting remain open |
+| [M3.2 study](milestones/M3.2.md) | Reference motor and driver comparison, quantity export | Partial. Three vendor STEP models, pack envelope, proposed nets and power scenarios available. Actual loads, converter limits and mounting remain open |
 
 ### M3.2 · Complete the digital component pipeline
 
 **Owner:** engineering core. **First fixture implemented.** Original Doodle still fails the reference drive comparison. [Doodle Drive](milestones/M3.2.md) passes it using separate motor, driver and controller records and 358.32 counts per turn. The geometry checks cover static interference and marker clearance. Hub engagement, mounting points, cable paths and swept clearances still need independent checks.
 
 1. Split the catalog from project selection. Store manufacturer, exact orderable number, variant, revision, source date, units, tolerances, model fingerprint and redistribution terms. Record supplier region, price, currency and quotation date independently. Missing prices stay unpriced. Prefer documented parts with accessible drawings and alternatives. Verify actual availability before claiming it.
-2. **Reference profile implemented.** Doodle Drive v1 checks instance pins, motor channels, return continuity and nominal domains. One netlist generates CSV and SVG. Local tests cover duplicate GPIO, supply overvoltage, incompatible logic and missing sources. Next model regulated rails, voltage intervals, input thresholds and shared buses independently of this profile. Keep the existing conflict tests as regression cases.
-3. Per-channel and paired motor estimates now appear in `electrical.json`. Compute load cases for idle, nominal motion and short peaks. Keep per-channel and aggregate current separate. Add efficiency assumptions, torque at operating speed, mass distribution, center of mass and uncertainty ranges. Record formula, unit, inputs and source for each result. No unsupported assumption may yield a pass.
+2. **Reference profile implemented.** Doodle Drive v1 checks instance pins, motor channels, return continuity and nominal domains. One netlist generates CSV and SVG. Local tests cover duplicate GPIO, supply overvoltage, incompatible logic and missing sources. Doodle Power adds a boost stage, an output interval and a direct controller branch. Next generalize signal thresholds, bus sharing and rail topology beyond the two profiles. Keep the existing conflict tests as regression cases.
+3. [Doodle Power](milestones/M3.2.md#doodle-power) includes converter losses and pack current for no-load, partial-load and stall scenarios. Next derive time-varying loads from motion, with separate stopped, accelerating, pivoting and cruising states. Keep per-channel and aggregate current separate. Add efficiency assumptions, torque at operating speed, mass distribution, center of mass and uncertainty ranges. Record formula, unit, inputs and source for each result. No unsupported assumption may yield a pass.
 4. Reconcile instance list, quantities, supply lines and tooling. Include known subtotal and unpriced lines. Show replacement impact before applying a change. A motor edit invalidates mounting, netlist, loads, encoder conversion, firmware, simulation, renders and BOM.
 5. Move comparison logic into pure functions returning typed results. Keep CLI parsing, provider I/O, STEP loading and report rendering at boundaries. Add a versioned analysis artifact to the candidate manifest. Hold user constraints fixed across repairs.
 
@@ -238,6 +238,6 @@ First task for the next contributor
 
 ### First assignments
 
-- Engineering core — preserve the paired Doodle fixtures. Next add a sourced regulator and explicit supply domains. Compare rail tolerances and conversion losses against a known pack model. Keep the missing supply case unresolved on the original study.
+- Engineering core — preserve the paired Doodle fixtures. Keep the original missing supply case unresolved. Next reconcile price evidence and instance quantities across all three fixtures. In parallel, define the motor load model using trajectory timing, mass, rolling resistance and uncertainty.
 - Browser lead — define W1 project and artifact responses using the existing Doodle run. Show the assembly and linked checks without invoking a provider.
 - Verification lead — prepare the missing-rating, incompatible-pin and stale-revision cases before enabling edits. Choose the first firmware target only after reviewing its interface data.

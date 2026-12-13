@@ -26,5 +26,24 @@
     "channels": 2,
     "continuous_a_per_channel": 1.2,
     "peak_a_per_channel": 2
+  },
+  "battery": {
+    "name": "Spektrum SPMX8001S30",
+    "specs": "https://www.horizonhobby.com/product/1s-3.7v-800mah-30c-li-po-battery-jst-rcy/SPMX8001S30.html",
+    "size_mm": [51, 24, 8],
+    "mass_g": 21,
+    "nominal_v": 3.7,
+    "capacity_mah": 800,
+    "continuous_a": 24
+  },
+  "regulator": {
+    "name": "Pololu 4013 U3V40F6",
+    "specs": "https://www.pololu.com/product/4013",
+    "cad": "https://www.pololu.com/file/0J1845/step-up-voltage-regulator-u3v40fx.step",
+    "step_sha256": "c3bc39621e8d936523255ce6062075959609d8c7c7d60cadfc244ac4ea85857a",
+    "step_mm": [15.24, 15.24, 5.5118],
+    "mass_g": 1.5,
+    "output_v": 6,
+    "accuracy_fraction": 0.04
   }
 }
