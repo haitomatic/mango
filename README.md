@@ -66,10 +66,11 @@ echo "Design a line-following rover under 100 mm wide" | mango --provider claude
 
 1. The provider returns a plan, a [geometry description](src/mango/geometry.md) and a guide. Mango validates the response and uses a bundled Python model to build the geometry locally. Edit `plan.json` and `extras/geometry.json` to adjust parameters, component placement or features.
 2. A separate verifier reads the actual STEP assembly. It checks solid validity, interference, requested dimensions and gaps. Plans can also include a mass estimate and a printer volume. Failed measurements go back for targeted repairs with the original checks held fixed.
+   A robot that moves can describe its joints, motors, wheels, ground contacts and tool in a `motion` section (plan format 2). The verifier compares each drive wheel with its declared axle, diameter and track, and checks that the contacts and tool lie on their parts with the robot resting on the ground. The plan also stores the timed motor commands and the target path from the request. A repair cannot move that target. Simulating the commands is the next milestone.
 3. Each build creates a numbered `runs/NNN/` snapshot. Open `review.md` for the results. The folder includes `source/`, `preview.html`, `assembly.step`, `BOM.csv` and `report.json`. Successful builds include oriented STLs in `print/` for designated print parts.
 4. After you approve a candidate, Mango rechecks its ID and file hashes and writes `releases/vNNN.zip` once. Edits require a fresh build and review. Physical tests stay open.
 
-Plans, geometry, reports and sessions record a `format_version`. Mango reads projects made by 0.1.0 as they are. Before first saving one in the current format, it copies the original files to `.mango/legacy/`. A project written by a newer Mango is refused, unchanged, with a request to upgrade. A design request survives interruption at any point. Its validated reply is saved before any project file changes, the remaining repair attempts and original checks carry across restarts, and `mango resume` finishes an interrupted save without another model call.
+Plans, geometry, reports and sessions record a `format_version`. Plans are now format 2, which Mango 0.2.0 and earlier refuse. Format 1 plans still open unchanged. Mango reads projects made by 0.1.0 as they are. Before first saving one in the current format, it copies the original files to `.mango/legacy/`. A project written by a newer Mango is refused, unchanged, with a request to upgrade. A design request survives interruption at any point. Its validated reply is saved before any project file changes, the remaining repair attempts and original checks carry across restarts, and `mango resume` finishes an interrupted save without another model call.
 
 The CLI accepts text briefs. Geometry uses connected solids assembled from boxes, cylinders, cones and spheres, with rotations, additions and cuts. Printed parts still need slicing and fit checks. A stationary CAD model cannot certify strength, motion, electrical compatibility or real-world behavior. Mango does not order parts, operate hardware or flash firmware.
 
@@ -85,10 +86,12 @@ The skill and CLI share the [project format](.agents/skills/mango/references/pro
 
 ```sh
 uv sync --frozen --python 3.12
-uv run --frozen python -m unittest discover -s tests -v
+uv run --frozen python tools/parallel_tests.py
 uv run --no-project --python 3.12 tools/smoke.py
 ```
 
+`tools/parallel_tests.py` runs the same tests as `python -m unittest discover -s tests`, with one worker per CPU. Most of the suite's time goes into independent CAD builds, so this is two to three times faster. Name modules, classes or tests to run only those, for example `tools/parallel_tests.py test_workflow`.
+
 Tests use disposable workspaces, mock provider responses and real CAD exports. The suite includes terminal controls, cancellation, repair limits, approval integrity and the contents of the built distributions.
 
-`tools/smoke.py` builds the sdist and wheel and rejects missing resources or private files. It installs the wheel outside the checkout with no provider CLI on PATH, then runs the Doodle demo, a deliberate failure, a rebuild and an approval. Every log and a `smoke-report.json` stay in its work folder. CI runs the suite and the smoke test on macOS and Linux. The [development plan](docs/PLAN.md) describes the milestones. Future work includes motion and load simulation, measured component libraries and hardware test feedback.
+`tools/smoke.py` builds the sdist and wheel and rejects missing resources or private files. It installs the wheel outside the checkout with no provider CLI on PATH, then runs the Doodle demo, a deliberate failure, a rebuild and an approval. Every log and a `smoke-report.json` stay in its work folder. CI runs the suite and the smoke test side by side on macOS and Linux. The [development plan](docs/PLAN.md) describes the milestones. Future work includes motion and load simulation, measured component libraries and hardware test feedback.

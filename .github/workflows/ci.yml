@@ -21,14 +21,18 @@ env:
 
 jobs:
   test:
+    # 3.12 is the reference on both systems. The package also declares 3.11 and 3.13.
     name: Suite · ${{ matrix.os }} · ${{ matrix.python }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
-        python: ["3.12"]
+        include:
+          - { os: ubuntu-latest, python: "3.12" }
+          - { os: macos-latest, python: "3.12" }
+          - { os: ubuntu-latest, python: "3.11" }
+          - { os: ubuntu-latest, python: "3.13" }
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v10.4.2
@@ -42,30 +46,14 @@ jobs:
           uv run --frozen python -c "import platform, sys; print(platform.platform(), sys.version)"
           uv run --frozen mango --version
       - name: Offline suite
-        run: uv run --frozen python -m unittest discover -s tests -v
-
-  compatibility:
-    # The package declares 3.11 to 3.13. These run separately from the 3.12 reference.
-    name: Suite · ubuntu-latest · ${{ matrix.python }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        python: ["3.11", "3.13"]
-    steps:
-      - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v10.4.2
-        with:
-          enable-cache: true
-      - run: uv sync --frozen --python ${{ matrix.python }}
-      - run: uv run --frozen python -m unittest discover -s tests -v
+        # One worker per CPU. Most of the time is CAD builds, which are independent.
+        run: uv run --frozen python tools/parallel_tests.py --durations 5
 
   package:
+    # Runs alongside the suite. It builds and installs on its own, so it need not wait.
     name: Distribution smoke · ${{ matrix.os }}
-    needs: test
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
@@ -106,7 +94,7 @@ jobs:
           enable-cache: true
       - run: uv sync --frozen --python 3.12
       - name: Offline suite
-        run: uv run --frozen python -m unittest discover -s tests -v
+        run: uv run --frozen python tools/parallel_tests.py --durations 5
       - name: Distribution smoke
         if: always()
         run: uv run --no-project --python 3.12 tools/smoke.py --python 3.12 --workdir "${{ runner.temp }}/smoke"

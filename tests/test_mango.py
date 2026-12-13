@@ -24,7 +24,7 @@ spec.loader.exec_module(mango)
 import build123d as cad
 from plan import validate
 from synthesize import synthesize
-from verify import print_parts, verify
+from verify import motion_checks, print_parts, verify
 
 
 def read_plan():
@@ -170,6 +170,44 @@ class ReviewTests(unittest.TestCase):
         self.assertFalse((run / "manifest.json").exists())
         with self.assertRaises(ValueError):
             mango.inspect_candidate(self.project)
+
+    def test_motion_matches_exported_solids(self):
+        report = mango.load(self.run / "report.json")
+        motion = {row["id"]: row["status"] for row in report["checks"] if row["id"].startswith("motion_")}
+        expected = ["drive_left", "drive_right", "track", "contact_glide", "tool", "ground"]
+        self.assertEqual(motion, {f"motion_{key}": "pass" for key in expected})
+
+        # The STEP stays as built. Each plan below declares something the solids contradict.
+        assembly = cad.import_step(self.run / "assembly.step")
+        parts = {shape.label: shape for shape in assembly.children}
+
+        def failures(change):
+            plan = read_plan()
+            change(plan)
+            validate(plan)
+            return {row["id"] for row in motion_checks(plan, parts, assembly) if row["status"] == "fail"}
+
+        def axle_y(value):
+            return lambda p: [j["origin"].__setitem__(1, value) for j in p["motion"]["joints"]]
+
+        WHEELS = {"drive_left", "drive_right"}
+        for name, change, expected_failures in [
+            ("wheel size", lambda p: p["parameters"].update(wheel_diameter=42), WHEELS),
+            ("track", lambda p: p["parameters"].update(track=96), WHEELS | {"track"}),
+            ("axle forward of the wheels", axle_y(2), WHEELS),
+            ("glide", lambda p: p["motion"]["contacts"][0].update(at=[0, -35, 0]), {"contact_glide"}),
+            ("tool", lambda p: p["motion"]["tool"].update(at=[3, 0, 0]), {"tool"}),
+        ]:
+            with self.subTest(name):
+                self.assertEqual(failures(change), {f"motion_{key}" for key in expected_failures})
+
+        # A part below the ground plane, and a plan without motion data.
+        sunk = {key: shape.translate((0, 0, -1)) if key == "skid" else shape for key, shape in parts.items()}
+        rows = motion_checks(read_plan(), sunk, cad.Compound(children=list(sunk.values())))
+        self.assertEqual({r["id"] for r in rows if r["status"] == "fail"}, {"motion_ground"})
+        plain = read_plan()
+        del plain["motion"]
+        self.assertEqual(motion_checks(plain, parts, assembly), [])
 
     def test_newer_plan_is_refused_before_a_run_exists(self):
         plan = read_plan()

@@ -288,12 +288,16 @@ def parse(text):
 def criteria(plan):
     """The acceptance criteria a repair must keep, in a form that survives a JSON round trip."""
     printed = sorted(p["id"] for p in plan["parts"] if "print_rotation_deg" in p)
-    return {
+    frozen = {
         "requirements": plan["requirements"],
         "checks": plan["checks"],
         "build_volume_mm": plan.get("build_volume_mm"),
         "printed": printed,
     }
+    target = (plan.get("motion") or {}).get("target")
+    if target is not None:  # Absent otherwise, so criteria saved by 0.2.0 still compare equal
+        frozen["motion_target"] = target
+    return frozen
 
 
 def _json(value):

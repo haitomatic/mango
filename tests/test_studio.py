@@ -1,5 +1,6 @@
 """Drive the actual terminal widgets without a provider account or a browser."""
 
+import asyncio
 import contextlib
 import tempfile
 import unittest
@@ -16,6 +17,10 @@ LEGACY = Path(__file__).resolve().parent / "fixtures/legacy-0.1.0.zip"
 
 
 class StudioTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        # Rendering on a busy machine can pass asyncio's 0.1 s debug warning. It is not a failure.
+        asyncio.get_running_loop().slow_callback_duration = 1
+
     def setUp(self):
         root = self.enterContext(tempfile.TemporaryDirectory())
         self.enterContext(contextlib.chdir(root))

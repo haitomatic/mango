@@ -1,10 +1,13 @@
 """Measure only the exported assembly, independently of the design program."""
 
 from itertools import combinations
-from math import isfinite
+from math import dist, hypot, isfinite
 
 import build123d as cad
-from plan import require
+from plan import motion, require
+
+# Motion data must describe the exported solids. They are exact, so allow kernel rounding only.
+MOTION_TOLERANCE = 0.01
 
 
 def measure(check, plan, parts, assembly):
@@ -23,6 +26,74 @@ def measure(check, plan, parts, assembly):
         )
         return "Estimated assembly mass", total, "g"
     raise ValueError(f"Unsupported measurement {kind}")
+
+
+def point(values):
+    return "(" + ", ".join(f"{v:g}" for v in values) + ")"
+
+
+def motion_checks(plan, parts, assembly):
+    """Compare the declared wheels, ground contacts and tool with the exported solids."""
+    spec = motion(plan)
+    if spec is None:
+        return []
+    rows = []
+
+    def row(key, ok, detail):
+        rows.append({"id": f"motion_{key}", "status": "pass" if ok else "fail", "detail": detail})
+
+    drive = spec["drive"]
+    if drive:
+        centres = {}
+        size = drive["wheel_diameter"]
+        for side in ("left", "right"):
+            joint = spec["joints"][drive[side]]
+            wheel = parts[joint["child"]]
+            # Look along the declared axle from the joint origin, with local X pointing up.
+            axle = cad.Plane(origin=joint["origin"], z_dir=joint["axis"], x_dir=(0, 0, 1))
+            box = axle.to_local_coords(wheel).bounding_box()
+            centre = box.center()
+            off_axis, along = hypot(centre.X, centre.Y), centre.Z
+            low = wheel.bounding_box().min.Z
+            centres[side] = tuple(axle.from_local_coords(centre))
+            ok = (
+                off_axis <= MOTION_TOLERANCE
+                and abs(along) <= MOTION_TOLERANCE
+                and all(abs(d - size) <= MOTION_TOLERANCE for d in (box.size.X, box.size.Y))
+                and abs(low) <= MOTION_TOLERANCE
+            )
+            row(
+                f"drive_{side}",
+                ok,
+                f"{joint['child']} on {drive[side]} measures {box.size.X:.3f} × {box.size.Y:.3f} mm "
+                f"across the axle (wheel_diameter {size:g} mm). Its centre is {off_axis:.3f} mm off "
+                f"the axle and {along:+.3f} mm along it. Lowest point Z {low:.3f} mm.",
+            )
+        track = dist(centres["left"], centres["right"])
+        row(
+            "track",
+            abs(track - drive["track"]) <= MOTION_TOLERANCE,
+            f"Wheel centres measured {track:.3f} mm apart (track {drive['track']:g} mm)",
+        )
+    for key, contact in spec["contacts"].items():
+        gap = parts[contact["part"]].distance_to(cad.Vector(*contact["at"]))
+        row(
+            f"contact_{key}",
+            gap <= MOTION_TOLERANCE,
+            f"{contact['part']} is {gap:.3f} mm from ground contact {key} at {point(contact['at'])}",
+        )
+    if spec["tool"]:
+        tool = spec["tool"]
+        gap = parts[tool["part"]].distance_to(cad.Vector(*tool["at"]))
+        detail = f"{tool['part']} is {gap:.3f} mm from the tool point {point(tool['at'])}"
+        row("tool", gap <= MOTION_TOLERANCE, detail)
+    low = assembly.bounding_box().min.Z
+    row(
+        "ground",
+        abs(low) <= MOTION_TOLERANCE,
+        f"The zero pose rests on the ground plane. Lowest point Z {low:.3f} mm.",
+    )
+    return rows
 
 
 def print_parts(parts, plan):
@@ -88,6 +159,8 @@ def verify(step, plan):
                     "detail": f"{key} in print orientation measures {size} mm (limit {limit} mm)",
                 }
             )
+
+    results.extend(motion_checks(plan, parts, assembly))
 
     for check in plan["checks"]:
         row = {"id": check["id"], "requirement": check["requirement"]}

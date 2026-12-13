@@ -1,7 +1,7 @@
 # Mango development plan and engineering handoff
 
 **Baseline** — 0.1.0, reviewed 12 December 2026. Now 0.2.0, because M1.2 changed the project formats and compiler.  
-**Milestones** — M1.1 (reproducible baseline) and M1.2 (project integrity) passed their exit tests locally and in CI on Linux and macOS ([pull request #1](https://github.com/keivalya/mango/pull/1)). See the [M1.1](milestones/M1.1.md) and [M1.2](milestones/M1.2.md) records.  
+**Milestones** — M1.1 (reproducible baseline) and M1.2 (project integrity) passed their exit tests locally and in CI on Linux and macOS, and are merged ([pull request #1](https://github.com/keivalya/mango/pull/1)). M2.1 (motion contract) passes locally on a branch. See the [M1.1](milestones/M1.1.md), [M1.2](milestones/M1.2.md) and [M2.1](milestones/M2.1.md) records.  
 **First new capability** — M2.1, a motion specification that can be checked against the exported assembly
 
 Mango should let a hobbyist describe a robot, see what it will do, discover problems before buying parts and build a working prototype with understandable instructions. Use one robot to prove that sequence end to end before expanding the range of machines. Start with **Doodle**, the two-wheel marker robot already in the repository.
@@ -55,7 +55,7 @@ The terminal and skill share one build pipeline. Keep engineering decisions in t
 
 1. `workflow.begin` reserves a project and saves the request, intent, provider, three attempts and empty acceptance criteria in `.mango.json` (format 1). The phase is `design`, `publish`, `build`, `demo` or `done`. Every writer holds `.mango/lock`. A completed session may still await approval.
 2. The adapter sends the brief, the [provider contract](../src/mango/contract.md), the geometry instructions, the current design and any repair evidence, with local paths redacted, through stdin. The reply has exactly `plan`, `geometry` and `guide`. Each reply uses one of three attempts for the request, across restarts. The first valid plan freezes the acceptance criteria.
-3. Mango first saves the validated reply in the session (phase `publish`), then writes `intent.txt`, `plan.json`, `guide.md`, `extras/geometry.json` (both format 1) and the bundled compiler as `model.py`. A resume finishes an interrupted save, but refuses to overwrite a file edited in between. The session records the compiler digest. A model is replaceable if its digest matches that record, the bundled compiler or a released one. Any other `model.py` is custom, and revising it creates a separate project.
+3. Mango first saves the validated reply in the session (phase `publish`), then writes `intent.txt`, `plan.json` (format 2), `guide.md`, `extras/geometry.json` (format 1) and the bundled compiler as `model.py`. A resume finishes an interrupted save, but refuses to overwrite a file edited in between. The session records the compiler digest. A model is replaceable if its digest matches that record, the bundled compiler or a released one. Any other `model.py` is custom, and revising it creates a separate project.
 4. The helper snapshots inputs into `runs/NNN/source/`, executes synthesis separately and verifies `assembly.step`. A successful run includes `report.json`, `review.md`, `BOM.csv`, `preview.html`, `manifest.json` and STLs for designated print parts. A failed run may contain only a report and partial evidence.
 5. The candidate ID combines the run number and the first 12 hexadecimal characters of the SHA-256 digest of the manifest. Approval rechecks the latest run, original sources and archived bytes, then creates `releases/vNNN.zip` with `approval.json`. Never modify an approved run to add new evidence.
 
@@ -74,7 +74,7 @@ uv run --frozen python -m unittest discover -s tests -v
 uv run --frozen python examples/doodle/extras/square.py
 ```
 
-For a focused run replace the discovery arguments with `discover -s tests -p test_workflow.py -v`. `uv run --no-project --python 3.12 tools/smoke.py` automates the next two sections and writes `smoke-report.json` with every assertion. Run the full suite before merging. When diagnosing a failure, record the OS, architecture, Python, uv, package and provider CLI versions, exact command, fixture and first failing check. Redact account details and private project contents.
+For a focused run replace the discovery arguments with `discover -s tests -p test_workflow.py -v`. `uv run --frozen python tools/parallel_tests.py` runs the same suite with one worker per CPU. `uv run --no-project --python 3.12 tools/smoke.py` automates the next two sections and writes `smoke-report.json` with every assertion. Run the full suite before merging. When diagnosing a failure, record the OS, architecture, Python, uv, package and provider CLI versions, exact command, fixture and first failing check. Redact account details and private project contents.
 
 ### Test the distribution in isolation
 
@@ -102,7 +102,7 @@ tail -5 build.log
 | Test discovery | 36 passing tests at handoff, 45 after M1.1, on the reference Mac. Report skips separately on other platforms. |
 | Assembly | Nine valid solids, 100 × 84 × 92 mm, no detected overlap above 0.000001 mm³ |
 | Fit and print | Both wheel gaps 3 mm, marker gap 0.25 mm. Only `print/deck.stl` is generated, oriented at Z = 0, 78 × 84 × 17.5 mm. |
-| Review | Nine automatic passes, three manual checks, a candidate ID and no release ZIP |
+| Review | Fifteen automatic passes (six of them motion checks), three manual checks, a candidate ID and no release ZIP |
 | Ideal square | Four 50 mm strokes, worst corner error 0.12 mm and closure 0.00 mm to two decimal places. No bench result is implied. |
 
 Check measurements within defined tolerances. STEP metadata can vary between builds, so compare geometry and report semantics across builds. For a single reviewed run, hashes must match exactly.
@@ -135,7 +135,7 @@ Assign each role to a named person in the milestone tracker. One contributor can
 
 **Exit test.** A contributor with a clean checkout and no provider login follows section 3. Capture the jobs, versions, run report and any skipped tests. Break one packaged resource deliberately in a test fixture and verify that the smoke test detects it.
 
-**Status.** `tools/smoke.py`, `tests/test_smoke.py` and `.github/workflows/ci.yml` implement this milestone. The exit test passed on macOS with Python 3.11, 3.12 and 3.13. CI passed on Linux and macOS. Windows awaits its first run on `main`. Details and fixed defects are in [the M1.1 record](milestones/M1.1.md).
+**Status.** `tools/smoke.py`, `tests/test_smoke.py` and `.github/workflows/ci.yml` implement this milestone. The exit test passed on macOS with Python 3.11, 3.12 and 3.13. CI passed on Linux and macOS. The first experimental Windows run found three defects, listed in the record. Details and fixed defects are in [the M1.1 record](milestones/M1.1.md).
 
 **M1.2 — Project integrity.** Give plans, geometry, reports and session state explicit format versions. Read today's unversioned fixtures as legacy data. Migrate a copy, retain the original and refuse unknown future versions with a recovery message. Extract the provider contract into a maintained resource so changing a documentation heading cannot break generation. Record compiler version and digest separately from hand-edited source.
 
@@ -143,11 +143,13 @@ Persist the original acceptance criteria, remaining repair count and current sta
 
 **Exit test.** Interrupt before and after each file write, during verification and during archive creation. Resume twice. Prove no mixed-generation files, silent overwrites, extra repair allowance or second model call for a saved build. Race two writers. One must receive a clear conflict. Run legacy fixtures and compare their measurements.
 
-**Status.** Implemented and passing locally on Python 3.11 to 3.13. `tests/test_integrity.py` holds the exit tests, and a project made by the 0.1.0 code is the legacy fixture. Details, decisions and open items are in [the M1.2 record](milestones/M1.2.md).
+**Status.** Merged, and passing on Python 3.11 to 3.13 locally and in CI. `tests/test_integrity.py` holds the exit tests, and a project made by the 0.1.0 code is the legacy fixture. Details, decisions and open items are in [the M1.2 record](milestones/M1.2.md).
 
 ### Phase 2 · Simulate behavior before fabrication
 
 **M2.1 — Motion contract.** Define optional link and joint data keyed by stable part IDs. Specify coordinate frames, zero pose, axis, limits, units, actuator mapping, wheel diameter, track and contact points. Start with fixed and revolute joints. Add a time-stamped command sequence and independent target path. Keep mechanical dimensions in one place. Compare wheel locations and diameter against exported solids to catch inconsistent geometry.
+
+**Status.** Implemented on branch `m2.1-motion-contract` and passing locally. Plan format 2 adds the optional `motion` section. Doodle declares its axles, encoders, drive, glide, pen and square, and six `motion_*` checks compare that data with the exported solids. Details and decisions are in [the M2.1 record](milestones/M2.1.md).
 
 **M2.2 — Run and review.** Move the logic demonstrated in [square.py](../examples/doodle/extras/square.py) behind a deterministic differential-drive simulator. Record tool version, timestep, initial pose, input digest, assumptions and seed when randomized. Produce a trace, trajectory preview and requirement-linked metrics for corner error, final pose, clearance and limit violations. Show the first failing time, parts and measured margin in the TUI and plain output. Add the results to the manifest before issuing the review ID.
 
@@ -276,4 +278,4 @@ First task for the next contributor
 | What physical tolerances and stop conditions are acceptable? | Before M5 trials | User intent, available measurement equipment and engineering review |
 | What distribution and support model should the beta use? | M6.2 | Licensing review, packaging evidence, usability results and maintainer capacity |
 
-**Next contributor's first change.** Review and merge pull request #1. Attach the first experimental Windows run to the M1.1 record. Then start M2.1 or M3.1. Both may proceed now that M1.2 has passed.
+**Next contributor's first change.** Review and merge the CI speed-up and M2.1. Fix the three Windows defects in the M1.1 record. Then start M2.2 or M3.1. Both may proceed now that M1.2 has passed.

@@ -392,7 +392,7 @@ class Smoke:
         report = json.loads((run / "report.json").read_text(encoding="utf-8"))
         expect(report.get("status") == "review", f"Report status {report.get('status')}")
         counts = Counter(c["status"] for c in report["checks"])
-        wanted = {"pass": 9, "manual": 3}
+        wanted = {"pass": 15, "manual": 3}
         expect(counts == Counter(wanted), f"Check counts {dict(counts)}, expected {wanted}")
         rows = {c["id"]: c for c in report["checks"]}
         expect(rows["topology"]["detail"] == "9 valid solids", rows["topology"]["detail"])
@@ -401,6 +401,10 @@ class Smoke:
             value = rows[key]["value"]
             expect(abs(value - target) <= 1e-4, f"{key} measured {value}, expected {target}")
         expect("78 × 84 × 17.5 mm" in rows["bed_deck"]["detail"], rows["bed_deck"]["detail"])
+        motion = sorted(key for key in rows if key.startswith("motion_"))
+        wheels = ["motion_contact_glide", "motion_drive_left", "motion_drive_right", "motion_ground"]
+        expect(motion == [*wheels, "motion_tool", "motion_track"], f"Motion checks {motion}")
+        expect("92.000 mm apart" in rows["motion_track"]["detail"], rows["motion_track"]["detail"])
 
         listing = (run / "manifest.json").read_bytes()
         manifest = json.loads(listing)
@@ -428,7 +432,7 @@ class Smoke:
         expect(not absent, f"preview.html lacks parts {absent}")
         self.facts["assembly_mm"] = bounds
         self.facts["measurements"] = {key: rows[key]["value"] for key in targets}
-        return "9 pass, 3 manual, 100 × 84 × 92 mm, deck.stl 78 × 84 × 17.5 mm, no release"
+        return "15 pass (6 motion), 3 manual, 100 × 84 × 92 mm, deck.stl 78 × 84 × 17.5 mm, no release"
 
     def review(self):
         status = self.mango("status", "status", "doodle")
