@@ -16,6 +16,20 @@ from . import providers, runner, workflow
 from .cli import open_preview
 
 GOLD, MINT, MUTED, PAPER, RED = "#ffb446", "#8adbb5", "#99a69f", "#f1f2e9", "#ff8f7e"
+# Every result action. The shared summary chooses up to three; Review holds the rest.
+ACTIONS = (
+    ("review", "Review"),
+    ("revise", "Revise"),
+    ("view", "Open 3D"),
+    ("resume", "Resume"),
+    ("discard", "Discard"),
+    ("rebuild", "Rebuild"),
+    ("approve", "Approve"),
+    ("guide", "Guide"),
+    ("back", "Back"),
+)
+BUTTONS = {"open": "view"}  # Summary action IDs that use a different widget ID
+CHECKS = ("pass", "fail", "manual")
 
 
 def logo():
@@ -79,6 +93,9 @@ class Studio(App):
         self.override = provider
         self.model, self.destination = model, destination
         self.job = self.result = None
+        self.decision = None
+        self.mode = "summary"
+        self.report = self.outcome = Text()
         self.page = "home"
         self.paths = []
         self.started = 0.0
@@ -87,7 +104,6 @@ class Studio(App):
         with Horizontal(id="top"):
             yield Static("  ◒   MANGO", id="brand")
             yield Static(" /  Workspace", id="crumb")
-            yield Button("", id="provider", compact=True)
         with Vertical(id="frame"):
             with Vertical(id="home"):
                 yield Static(logo(), id="logo")
@@ -95,28 +111,30 @@ class Studio(App):
                 with Horizontal(id="composer"):
                     yield Input(placeholder="A mini rover that draws a square…", id="prompt")
                     yield Button("Design  ↵", id="send", classes="primary")
-                yield Button("▷  Try Doodle  ·  offline demo", id="demo", compact=True)
+                with Horizontal(id="options"):
+                    yield Button("▷  Try Doodle  ·  offline demo", id="demo", compact=True)
+                    # The provider sits beside the request it serves. Ctrl+P still cycles it.
+                    yield Button("", id="provider", compact=True)
                 yield Static("RECENT PROJECTS", classes="caption", id="recent-title")
                 yield OptionList(id="recent", markup=False)
             with Vertical(id="working"):
                 yield Static("Building", id="activity", classes="title", markup=False)
                 yield Static("", id="elapsed")
+                yield Static("", id="stage", markup=False)
                 yield RichLog(id="log", max_lines=200, min_width=20, wrap=True, markup=False)
-                yield Button("Stop  esc", id="stop")
+                with Horizontal(classes="actions"):
+                    yield Button("Stop  esc", id="stop")
+                    yield Button("Details", id="more")
             with Vertical(id="details"):
                 yield Static("", id="name", markup=False, classes="title")
                 yield Static("", id="summary", markup=False)
+                yield Static("", id="outcome", markup=False)
                 with VerticalScroll(id="scroll"):
                     yield Static("", id="report", markup=False)
                 yield Input(id="change", placeholder="Describe a change and press Enter")
                 with Horizontal(classes="actions"):
-                    yield Button("3D view", id="view")
-                    yield Button("Guide", id="guide")
-                    yield Button("Revise", id="revise")
-                    yield Button("Resume", id="resume")
-                    yield Button("Discard", id="discard")
-                    yield Button("Approve", id="approve", classes="primary")
-                    yield Button("Home", id="new")
+                    for key, label in ACTIONS:
+                        yield Button(label, id=key)
         yield Static("", id="keys")
 
     def on_resize(self, event):
@@ -137,6 +155,7 @@ class Studio(App):
     def provider_label(self):
         label = providers.PROVIDERS.get(self.provider, "Offline")
         self.query_one("#provider", Button).label = f"⇄  {label}  ^P"
+        self.query_one("#change", Input).placeholder = f"Describe a change for {label} and press Enter"
 
     def action_provider(self):
         if self.job:
@@ -148,6 +167,7 @@ class Studio(App):
         self.provider = self.override = self.options[(index + 1) % len(self.options)]
         self.model = None
         self.provider_label()
+        self.notify(f"Requests will use {providers.PROVIDERS[self.provider]}.")
 
     def show_page(self, page):
         self.page = page
@@ -160,7 +180,6 @@ class Studio(App):
         }[page]
         self.query_one("#crumb", Static).update(" /  " + label)
         self.query_one("#keys", Static).update(keys)
-        self.query_one("#provider").disabled = page == "working"
 
     def action_home(self):
         if self.job:
@@ -196,7 +215,9 @@ class Studio(App):
             self.job.cancel()
         elif self.page == "details" and self.query_one("#change").display:
             self.query_one("#change").display = False
-            self.query_one("#revise").focus()
+            self.show_actions()
+        elif self.page == "details" and self.mode == "review":
+            self.show_summary()
         elif self.page == "details":
             self.action_home()
         else:
@@ -230,7 +251,10 @@ class Studio(App):
             return
         self.show_page("working")
         self.query_one("#log", RichLog).clear()
+        self.query_one("#log").display = False
+        self.query_one("#more", Button).label = "Details"
         self.query_one("#activity", Static).update(self.project.name)
+        self.query_one("#stage", Static).update("Starting")
         self.started = monotonic()
         self.timer_tick()
         self.query_one("#stop").focus()
@@ -247,6 +271,14 @@ class Studio(App):
     def progress(self, line):
         color = MINT if line.startswith("pass") else RED if line.startswith("fail") else PAPER
         self.query_one("#log", RichLog).write(Text(line, color))
+        # Announce stage changes only. Check rows and blank lines stay in Details.
+        if line.strip() and line.split(maxsplit=1)[0] not in CHECKS:
+            self.query_one("#stage", Static).update(" ".join(line.split()))
+
+    def toggle_log(self):
+        log = self.query_one("#log")
+        log.display = not log.display
+        self.query_one("#more", Button).label = "Hide details" if log.display else "Details"
 
     async def perform(self, action):
         message = ""
@@ -276,10 +308,23 @@ class Studio(App):
         if pending and not self.override and state.get("provider") in providers.PROVIDERS:
             self.provider = state["provider"]
             self.provider_label()
-        status = "unfinished" if pending else result.status
+        # Offer only what this project can do now. The summary picks the order.
+        available = {"review", "rebuild"}
+        if result.run and (result.run / "preview.html").is_file():
+            available.add("open")
+        if (self.project / "plan.json").is_file():
+            available.add("revise")
+        if pending:
+            available.add("resume")
+            if state.get("phase") != "publish":
+                available.add("discard")
+        self.decision = decision = runner.summarize(result, frozenset(available))
         self.query_one("#name", Static).update(Text(result.name, "bold"))
         counts = Counter(c.get("status") for c in result.checks)
-        summary = Text(status.upper(), style=GOLD)
+        words = {"ready": "ready for review", "pending": "unfinished", "stale": "stale",
+                 "missing": "evidence changed", "failed": "failed", "draft": "not built"}
+        label = decision["revision"] + (f" · {words[decision['state']]}" if decision["state"] in words else "")
+        summary = Text(label.upper(), style=GOLD)
         if result.candidate:
             summary.append("  " + result.candidate, PAPER)
         if counts:
@@ -288,8 +333,22 @@ class Studio(App):
                 summary.append(f"   {counts['fail']} failed", RED)
             summary.append(f"   {counts['manual']} manual", MUTED)
         self.query_one("#summary", Static).update(summary)
-        report = Text()
         problem = message or result.error or state.get("issue")
+        outcome = Text()
+        if message:
+            outcome.append(str(message) + "\n\n", RED)
+        outcome.append(decision["headline"] + "\n", "bold " + PAPER)
+        finding = decision["finding"]
+        if finding:
+            mark, color = {"fail": ("×", RED), "state": ("!", GOLD)}.get(finding["status"], ("◇", GOLD))
+            outcome.append(f"\n{mark}  {finding['title']}  ", color)
+            outcome.append(finding["detail"], PAPER)
+            others = len(decision["findings"]) - (finding.get("tier", 0) > 0)
+            if others > 0:
+                outcome.append(f"\n\n{others} more in Review", MUTED)
+        self.outcome = outcome
+        self.query_one("#outcome", Static).update(outcome)
+        report = Text()
         if problem:
             report.append(str(problem) + "\n\n", RED)
         if result.pending:
@@ -297,24 +356,62 @@ class Studio(App):
             report.append("Any candidate below predates it. Resume or discard it.\n\n", MUTED)
         if result.archive:
             report.append(f"Archived  {result.archive}\n\n", MINT)
-        report.append(f"{os.path.relpath(result.run or self.project)}\n\n", MUTED)
-        for item in sorted(result.checks, key=lambda c: c.get("status") == "pass"):
+        report.append(f"{os.path.relpath(result.run or self.project)}\n", MUTED)
+        if result.run and (result.run / "review.md").is_file():
+            report.append(f"{os.path.relpath(result.run / 'review.md')}\n", MUTED)
+        report.append("\n")
+        for item in sorted(result.checks, key=lambda c: {"fail": 0, "manual": 1}.get(c.get("status"), 2)):
             mark, color = {"fail": ("×", RED), "pass": ("✓", MINT)}.get(item.get("status"), ("◇", GOLD))
             report.append(f"{mark}  {item.get('id')}   ", color)
             report.append(str(item.get("detail")) + "\n\n", PAPER)
+        earlier = runner.history(self.project)[1:]
+        if earlier:
+            report.append("Earlier runs\n", MUTED)
+        for row in earlier:
+            label = "approved" if row["archive"] else "superseded" if row["candidate"] else row["status"]
+            report.append(f"  {row['run']}  {label:10}  {row['candidate'] or ''}\n", MUTED)
+        approval = decision["approval"]
+        if not approval["allowed"]:
+            report.append(f"\nApproval  {approval['reason']}\n", MUTED)
         self.report = report
         self.query_one("#report", Static).update(report)
-        self.query_one("#scroll").scroll_home(animate=False)
-        self.query_one("#guide", Button).label = "Guide"
         self.query_one("#change").display = False
         self.query_one("#change", Input).value = ""
-        self.query_one("#view").display = bool(result.run and (result.run / "preview.html").is_file())
-        self.query_one("#guide").display = (self.project / "guide.md").is_file()
-        self.query_one("#revise").display = (self.project / "plan.json").is_file()
-        self.query_one("#approve").display = status == "review"
-        self.query_one("#resume").display = pending
-        self.query_one("#discard").display = pending and state.get("phase") != "publish"
-        self.query_one("#resume" if pending else "#scroll").focus()
+        self.show_summary()
+
+    def show_summary(self):
+        """The default result: outcome, one finding and up to three actions."""
+        self.mode = "summary"
+        self.query_one("#outcome").display = True
+        self.query_one("#scroll").display = False
+        self.query_one("#guide", Button).label = "Guide"
+        self.show_actions()
+
+    def show_review(self):
+        """Every check, the files, history and, only here, approval."""
+        self.mode = "review"
+        self.query_one("#outcome").display = False
+        self.query_one("#scroll").display = True
+        self.query_one("#report", Static).update(self.report)
+        self.query_one("#scroll").scroll_home(animate=False)
+        self.show_actions()
+
+    def show_actions(self):
+        if self.mode == "review":
+            shown = ["approve"] if self.decision["approval"]["allowed"] else []
+            if (self.project / "guide.md").is_file():
+                shown.append("guide")
+            shown.append("back")
+        else:
+            shown = [BUTTONS.get(a["id"], a["id"]) for a in self.decision["actions"]]
+        row = self.query_one("#details .actions")
+        for key, _ in ACTIONS:
+            button = self.query_one("#" + key, Button)
+            button.display = key in shown
+            button.set_class(bool(shown) and key == shown[0], "primary")
+        for index, key in enumerate(shown):
+            row.move_child(self.query_one("#" + key), before=index)
+        self.query_one("#" + shown[0] if shown else "#scroll").focus()
 
     def toggle_guide(self):
         button = self.query_one("#guide", Button)
@@ -334,10 +431,13 @@ class Studio(App):
             "provider": self.action_provider,
             "demo": self.action_demo,
             "stop": self.action_back,
-            "new": self.action_home,
+            "more": self.toggle_log,
+            "review": self.show_review,
+            "back": self.show_summary,
             "guide": self.toggle_guide,
             "view": lambda: open_preview(self.result),
             "resume": self.start,
+            "rebuild": lambda: self.start("build"),
             "send": lambda: self.submit(self.query_one("#prompt", Input)),
         }
         try:

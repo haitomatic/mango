@@ -10,7 +10,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from mango import DOODLE
-from mango.runner import run, snapshot
+from mango.runner import run, snapshot, summarize
 
 
 class RunnerTests(unittest.IsolatedAsyncioTestCase):
@@ -41,13 +41,23 @@ class RunnerTests(unittest.IsolatedAsyncioTestCase):
             await run(self.project, "approve", result.candidate)
         self.assertEqual(approved.archive.read_bytes(), receipt)
 
-        edited = ("guide.md", "components.json", f"runs/{result.run.name}/preview.html")
-        for path in (self.project / name for name in edited):
+        self.assertEqual(summarize(approved)["state"], "approved")
+        # An edited design asks for a rebuild. An edited run names the file that changed.
+        edited = {
+            "guide.md": ("stale", []),
+            "components.json": ("stale", []),
+            f"runs/{result.run.name}/preview.html": ("missing", ["preview.html"]),
+        }
+        for name, (state, missing) in edited.items():
+            path = self.project / name
             original = path.read_bytes()
             path.write_bytes(original + b" ")
             stale = snapshot(self.project)
             self.assertEqual(stale.status, "stale")
             self.assertIsNone(stale.candidate)
+            self.assertEqual(stale.missing, missing)
+            self.assertEqual(summarize(stale)["state"], state)
+            self.assertFalse(summarize(stale)["approval"]["allowed"])
             with self.assertRaises(RuntimeError):
                 await run(self.project, "status")
             path.write_bytes(original)

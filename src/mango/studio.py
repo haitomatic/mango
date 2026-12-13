@@ -4,8 +4,10 @@ import hashlib
 import json
 import secrets
 import webbrowser
+from contextlib import suppress
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from zipfile import BadZipFile, ZipFile
 
 from . import SKILL, runner
 
@@ -42,7 +44,18 @@ def read(run, name, hashes=None):
     return data
 
 
-def artifact(run, name, candidate):
+def optional(run, name, hashes, missing):
+    """Read a recorded study. A changed or absent file is reported, not silently skipped."""
+    if name not in hashes:
+        return None
+    try:
+        return json.loads(read(run, name, hashes))
+    except (ValueError, OSError):
+        missing.append(name)
+        return None
+
+
+def artifact(run, name, candidate, context=None):
     manifest = read(run, "manifest.json")
     if candidate != run.name + "-" + hashlib.sha256(manifest).hexdigest()[:12]:
         raise ValueError("Run changed. Restart Studio.")
@@ -57,22 +70,72 @@ def artifact(run, name, candidate):
         return encode(json.loads(data))
     if name != "summary":
         raise ValueError("Unknown artifact")
+    report = json.loads(read(run, "report.json", hashes))
     summary = {
         "candidate": candidate,
         "intent": read(run, "source/intent.txt", hashes).decode(),
-        "checks": json.loads(read(run, "report.json", hashes))["checks"],
+        "checks": report["checks"],
         "downloads": sorted(DOWNLOADS.intersection(hashes)),
     }
-    for key in ("balance", "energy", "costs"):
-        if key + ".json" in hashes:
-            summary[key] = json.loads(read(run, key + ".json", hashes))
+    missing, studies = [], {}
+    plan = optional(run, "source/plan.json", hashes, missing) or {}
+    for key in runner.STUDIES:
+        found = optional(run, key + ".json", hashes, missing)
+        if found is not None:
+            summary[key] = studies[key] = found
+    records = optional(run, "source/components.json", hashes, missing)
+    if records is not None:
+        studies["components"] = records
+    summary["requirements"] = plan.get("requirements", [])
+    state = {
+        "run": run.name,
+        "candidate": candidate,
+        "status": report.get("status"),
+        "checks": report["checks"],
+        **(context or {}),
+    }
+    state["missing"] = missing + state.get("missing", [])
+    summary["decision"] = runner.decision.decide(state, plan, studies, runner.decision.BROWSER)
     return encode(summary)
+
+
+def approved(project, number, candidate):
+    """True only when the release receipt names this exact candidate."""
+    archive = project / "releases" / f"v{number}.zip"
+    with suppress(OSError, ValueError, KeyError, BadZipFile):
+        if archive.is_file() and not archive.is_symlink():
+            with ZipFile(archive) as z:
+                return json.loads(z.read("approval.json")).get("candidate") == candidate
+    return False
+
+
+def contexts(project, runs):
+    """Pin each run's freshness when the session starts. Only the newest run can be current."""
+    latest = runner.snapshot(project)
+    newest = latest.run.name if latest.run else None
+    found = {}
+    for number, candidate in runs.items():
+        context = {"approved": approved(project, number, candidate)}
+        if number != newest:
+            context.update(freshness="previous", latest=newest, latest_failed=newest not in runs)
+        else:
+            context.update(freshness=latest.freshness, pending=latest.pending)
+            if latest.missing:
+                context["missing"] = latest.missing
+        found[number] = context
+    return found
 
 
 def server(project):
     runs = {row["run"]: row["candidate"] for row in runner.history(project) if row["candidate"]}
     if not runs:
         raise ValueError("Build a reviewable run before opening Studio.")
+    pinned = contexts(project, runs)
+    listing = [
+        {"id": k, "candidate": v, "approved": pinned[k]["approved"],
+         "current": pinned[k].get("freshness") == "current"}
+        for k, v in runs.items()
+    ]
     prefix = "/" + secrets.token_urlsafe(24) + "/"
 
     class Handler(BaseHTTPRequestHandler):
@@ -99,12 +162,12 @@ def server(project):
                     data = (SKILL / "scripts/raster.js").read_bytes()
                     mime = "text/javascript"
                 elif route == "runs":
-                    data = encode([{"id": k, "candidate": v} for k, v in runs.items()])
+                    data = encode(listing)
                 else:
                     number, _, name = route.partition("/")
                     if number not in runs:
                         raise ValueError("Unknown run")
-                    data = artifact(project / "runs" / number, name, runs[number])
+                    data = artifact(project / "runs" / number, name, runs[number], pinned[number])
                     if name in DOWNLOADS or name == "manifest.json":
                         mime = "application/octet-stream"
                         download = name

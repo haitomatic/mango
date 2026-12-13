@@ -41,7 +41,9 @@ function raster(canvas, ctx, meshes, { zoom, yaw, tilt, panX, panY, radius, clip
         nz = dx * ey - dy * ex;
       if (nz === 0 || (nz > 0 && clip == null)) continue; // Back face or edge-on
       const light = Math.max(0, (-0.45 * nx - 0.75 * ny - 0.48 * nz) / Math.hypot(nx, ny, nz));
-      const color = selected === mesh.id ? [255, 147, 24] : rgb;
+      // Selection is blue so it never reads as a warning. Studio may pass a set of part IDs.
+      const chosen = selected instanceof Set ? selected.has(mesh.id) : selected === mesh.id;
+      const color = chosen ? [48, 116, 226] : rgb;
       const [r, g, bg] = color.map((ch) => ch * (0.53 + 0.55 * light) + 10 * light);
       const x0 = Math.max(0, Math.ceil(Math.min(x, bx, tx))),
         x1 = Math.min(w - 1, Math.max(x, bx, tx));

@@ -6,68 +6,54 @@
   <title>Mango Studio</title>
   <link rel="stylesheet" href="studio.css" />
   <header>
-    <strong><i></i>Mango</strong><span class="brand">Studio</span>
-    <select id="runs" aria-label="Review run"></select>
-    <span class="spacer"></span><span id="status">Loading…</span>
-    <details>
-      <summary>Export <span>↓</span></summary>
-      <div id="files"></div>
-    </details>
+    <strong><i></i>Mango</strong>
+    <span id="title"><b id="name">Assembly</b><span id="revision"></span></span>
+    <span id="context" role="status"></span>
   </header>
   <main>
-    <aside id="explorer">
-      <section>
-        <h2>Design brief</h2>
-        <p id="intent"></p>
-      </section>
-      <div class="title">
-        <h2>Parts <span id="count"></span></h2>
-        <button id="all">Show all</button>
-      </div>
-      <div id="parts"></div>
-    </aside>
     <article>
-      <div class="heading">
-        <h1 id="name">Assembly</h1>
-        <small id="size"></small>
-      </div>
       <canvas
         tabindex="0"
-        aria-label="Assembly. Drag to orbit, Shift-drag to pan, scroll to zoom, or use arrow keys and plus or minus."
+        aria-label="Assembly. Drag to orbit, Shift-drag to pan, scroll to zoom. With the view focused use the arrow keys to orbit, Shift and the arrow keys to pan, plus or minus to zoom, F to fit, R to reset and Escape to clear the selection."
       ></canvas>
       <div id="message" role="status">Reading assembly…</div>
-      <div id="viewbar">
-        <button id="reset" title="Reset view" aria-label="Reset view">↺</button>
-        <button id="minus" title="Zoom out" aria-label="Zoom out">−</button>
-        <button id="fit">Fit</button><button id="plus" title="Zoom in" aria-label="Zoom in">+</button>
-        <button id="top">Top</button>
-        <button id="explode" aria-pressed="false">Explode</button>
-        <button id="cut" aria-pressed="false">Section</button>
+      <section id="result" aria-label="Result" hidden>
+        <p id="headline"></p>
+        <p id="finding"><span id="mark"></span><b id="finding-title"></b> <span id="finding-detail"></span></p>
+        <div id="actions"></div>
+      </section>
+      <div id="viewbar" hidden aria-label="Inspection">
+        <button id="fit">Fit</button
+        ><button id="tools" aria-expanded="false" aria-controls="menu">View tools</button
+        ><button id="partlist">Parts</button
+        ><button id="leave">Back</button>
       </div>
-      <input
-        hidden
-        id="slice"
-        type="range"
-        min="-50"
-        max="50"
-        value="0"
-        aria-label="Section position along X"
-      />
+      <div id="menu" hidden role="group" aria-label="View tools">
+        <button data-tool="reset">Reset view</button
+        ><button data-tool="top">Top view</button
+        ><button data-tool="in" aria-label="Zoom in">Zoom +</button
+        ><button data-tool="out" aria-label="Zoom out">Zoom −</button
+        ><button data-tool="explode">Explode</button
+        ><button data-tool="section">Section</button>
+      </div>
+      <div id="setting" hidden role="group">
+        <label for="amount" id="amount-label"></label>
+        <input id="amount" type="range" min="-50" max="50" value="0" />
+        <output id="amount-value" for="amount"></output>
+        <button id="done">Done</button>
+      </div>
       <small class="hint">Drag to orbit · Shift-drag to pan · Scroll to zoom</small>
+      <p id="announce" class="sr" aria-live="polite"></p>
     </article>
-    <aside id="inspector">
-      <nav>
-        <button id="assembly" aria-pressed="true">Inspect</button><button id="checks">Checks</button
-        ><button id="costs">Costs</button>
-      </nav>
-      <div id="panel"></div>
+    <aside id="panel" hidden aria-labelledby="panel-title">
+      <div class="bar">
+        <button id="back" aria-label="Back" hidden>←</button>
+        <h2 id="panel-title" tabindex="-1"></h2>
+        <button id="close" aria-label="Close">×</button>
+      </div>
+      <div id="body"></div>
     </aside>
   </main>
-  <footer>
-    <button data-pane="explorer">Parts</button
-    ><button data-pane="model" aria-pressed="true">3D view</button
-    ><button data-pane="inspector">Inspect</button>
-  </footer>
   <script src="raster.js"></script>
   <script type="module" src="studio.js"></script>
 </html>
