@@ -63,6 +63,13 @@ export async function design({ openRun, current, setBusy, highlight, compare }) 
       if (current()?.decision.state === "previous" && !correction) {
         return display("Editing requires the latest design", "Open latest", reconnect);
       }
+      if (current()?.attempt && !correction) {
+        // A failed run is evidence only. Changes start from the run that reached review.
+        const back = current().decision.actions.find(item => item.id === "reviewable")?.run;
+        return back
+          ? display("Changes start from run " + back, "Open run " + back, () => openRun(back).then(edit))
+          : display("This run failed before review", "Refresh", reconnect);
+      }
       const base = current()?.candidate;
       if (correction) return send("jobs", { prompt, correct: correction });
       if (focus) {
