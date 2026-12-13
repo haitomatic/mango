@@ -62,6 +62,12 @@ mango --plain demo
 echo "Design a line-following rover under 100 mm wide" | mango --provider claude
 ```
 
+## Compare standard components in software
+
+Run `mango drive doodle` after the demo. It compares the exported design with a Pololu 5133 pair and a 2130 driver. **Expect a mismatch** on the original design. The motor exceeds the reserved space and has a different encoder scale. See the [reference study](docs/milestones/M3.2.md) for vendor sources, local STEP reimport and report interpretation. No hardware is needed.
+
+Builds with component records now produce `quantities.csv` for grouped parts, consumables and tools alongside the per-instance `BOM.csv`. Both belong to the candidate. Proposed components stay visibly unverified.
+
 ## What Mango checks
 
 1. The provider returns a plan, a [geometry description](src/mango/geometry.md) and a guide. Mango validates the response and uses a bundled Python model to build the geometry locally. Edit `plan.json` and `extras/geometry.json` to adjust parameters, component placement or features.
@@ -81,7 +87,7 @@ For a sketch, existing CAD, custom build123d features or executable control simu
 
 The skill and CLI share the [project format](.agents/skills/mango/references/project.md) and verification helper. Review unfamiliar `model.py` files before using `mango build`. They execute as ordinary Python. Revising a custom Python design, including Doodle, creates a separate project based on its brief and plan and preserves the original.
 
-Doodle's demo replays its square in every build. The largest corner error is 0.12 mm in the ideal model, shown in `motion_corners` and `trajectory.svg`. [Doodle’s guide](examples/doodle/guide.md) explains the counts, and `extras/square.py` checks that the plan sends the counts its controller derives. Test traction, balance and marker pressure on hardware. Doodle's `components.json` proposes its parts from the space the model reserves. Nothing is verified yet, so its purchased parts and the marker stay open in the review until real parts are chosen.
+Doodle's demo replays its square in every build. The largest corner error is 0.12 mm in the ideal model, shown in `motion_corners` and `trajectory.svg`. [Doodle’s guide](examples/doodle/guide.md) explains the counts, and `extras/square.py` checks that the plan sends the counts its controller derives. Traction, balance and marker pressure remain outside this ideal simulation. Doodle's `components.json` proposes its parts from the space the model reserves. Nothing is verified yet, so its purchased parts and the marker stay open in the review until real parts are chosen.
 
 ## Development
 
@@ -95,4 +101,4 @@ uv run --no-project --python 3.12 tools/smoke.py
 
 Tests use disposable workspaces, mock provider responses and real CAD exports. The suite includes terminal controls, cancellation, repair limits, approval integrity and the contents of the built distributions.
 
-`tools/smoke.py` builds the sdist and wheel and rejects missing resources or private files. It installs the wheel outside the checkout with no provider CLI on PATH, then runs the Doodle demo, a deliberate failure, a rebuild and an approval. Every log and a `smoke-report.json` stay in its work folder. CI runs the suite and the smoke test side by side on macOS and Linux. The [development plan](docs/PLAN.md) describes the milestones. Future work includes load and dynamics simulation, measured component libraries and hardware test feedback.
+`tools/smoke.py` builds the sdist and wheel and rejects missing resources or private files. It installs the wheel outside the checkout with no provider CLI on PATH, then runs the Doodle demo, a deliberate failure, a rebuild and an approval. Every log and a `smoke-report.json` stay in its work folder. CI runs the suite and the smoke test side by side on macOS and Linux. The [development plan](docs/PLAN.md) describes the milestones. Next come electronics analysis, a browser workspace with interactive 3D review, and firmware tested in simulation. A cross-platform desktop client follows. Physical development is deferred.

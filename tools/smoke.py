@@ -39,6 +39,8 @@ REPO = Path(__file__).resolve().parents[1]
 WHEEL_REQUIRED = (
     "mango/__init__.py",
     "mango/cli.py",
+    "mango/drive.py",
+    "mango/drive.json",
     "mango/contract.md",
     "mango/geometry.md",
     "mango/geometry.py",
