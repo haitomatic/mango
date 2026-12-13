@@ -1,21 +1,11 @@
 # Mango development plan and engineering handoff
 
-**Baseline** — 0.1.0, reviewed 12 December 2026. Now 0.3.0: 0.2.0 versioned the project formats and compiler (M1.2), and 0.3.0 adds plan format 2 with motion data (M2.1). M2.2 moves plans to format 3 and should be released as 0.4.0.  
-**Milestones** — M1.1 (reproducible baseline) and M1.2 (project integrity) passed their exit tests locally and in CI on Linux and macOS, and are merged ([pull request #1](https://github.com/keivalya/mango/pull/1)). M2.1 (motion contract) is merged and released in 0.3.0. M2.2 (run and review) is merged ([pull request #7](https://github.com/keivalya/mango/pull/7)) and passes in CI on Linux and macOS. M3.1 (component records) passes locally on a branch. See the [M1.1](milestones/M1.1.md), [M1.2](milestones/M1.2.md), [M2.1](milestones/M2.1.md) and [M2.2](milestones/M2.2.md) records.  
-**First new capability** — M2.1 and M2.2: a motion specification checked against the exported assembly, and a replay of its commands that blocks a design that misses its path or hits an obstacle
-
-Mango should let a hobbyist describe a robot, see what it will do, discover problems before buying parts and build a working prototype with understandable instructions. Use one robot to prove that sequence end to end before expanding the range of machines. Start with **Doodle**, the two-wheel marker robot already in the repository.
-
-Phases 0 and 1 describe the implementation at handoff. Later milestones, targets and ownership roles are proposals. Advance by passing the stated tests. No release dates, hardware purchases or staffing commitments are assumed.
+**Handoff · 13 December 2026.** The checkout declares 0.3.0 and supports plan format 3. Distinguish it from older installed distributions. M1 through M3.1 are implemented. M3.2 is underway. The next visible product milestone is a local browser studio, followed later by cross-platform desktop.
 
 ## 1. Start here
 
-**Transfer risk.** At the time of writing, the only tracked file at local HEAD `5d2f1da` was the original README. The implementation, tests, skill and lockfile were in the working tree. A clone of that commit alone cannot reproduce this work. The maintainer should review the file inventory, preserve the implementation in a reviewed revision or source bundle, then repeat the clean-install procedure from that exact transfer. Record the resulting revision or bundle digest here.
-
-1. Run `git status --short --untracked-files=all` and `git ls-files`. Preserve the hidden skill directory and relative link at `.claude/skills/mango`. Check that the link resolves after transfer.
-2. Include `src/`, `.agents/skills/mango/`, `.claude/skills/mango`, `examples/doodle/` source, `tests/`, `docs/`, `README.md`, `pyproject.toml`, `uv.lock` and `.gitignore`. Exclude local environments, provider credentials, caches, generated runs, private briefs and user archives.
-3. Personal projects under `robots/` are ignored in this checkout. Back up any desired project separately, with permission. The local `desk-timer` smoke test is optional evidence. No test should depend on it.
-4. Follow [the contributor setup](#3-reproduce-the-baseline), run the offline demo and inspect a failed build. Start M1.1 before changing project formats.
+1. Read the [reference drive study](milestones/M3.2.md) and the [software sequence](#4-software-development-sequence).
+2. Follow [the contributor setup](#3-reproduce-the-baseline), run the offline demo and inspect a failed build. Keep generated projects and private provider state out of distributions.
 
 ### What works today
 
@@ -24,7 +14,7 @@ Phases 0 and 1 describe the implementation at handoff. Later milestones, targets
 | Phase 0 skill | A host agent can interpret a brief, sketches or CAD, author a plan and custom model, run checks and revise it | Host capabilities determine what inputs can be read. Custom Python executes locally with the user's permissions. |
 | Phase 1 terminal | `mango` opens Textual. A quoted prompt starts a design. Plain mode, project history, cancellation, resume, revision, preview and explicit approval are available. | The standalone CLI accepts text. Recent projects are scoped to the working directory. |
 | Provider integration | Codex, Claude Code and Gemini CLI adapters use native sign-in and subprocesses. A live Codex timer design reached review. | Claude and Gemini were tested with simulated responses and installed command options. Live generation is still unverified for those two. PATH discovery does not prove authentication. |
-| Engineering | Validated JSON becomes local build123d geometry. The verifier reimports STEP, checks solids, interference and designated measurements, and produces a report. | Checks cover the modeled pose. Component envelopes and mass assumptions can be estimates. Doodle's ideal motion script is separate from the automatic checks. |
+| Engineering | Validated JSON becomes local build123d geometry. The verifier reimports STEP, checks solids, interference and designated measurements, and produces a report. | Motion replay checks the ideal trajectory during builds. Component estimates, electrical interfaces and loaded behavior still require independent evidence. |
 | Release | A reviewed ID and matching file hashes allow a versioned ZIP. | A design approval leaves physical checks open. No automatic purchasing, fabrication, firmware upload or hardware operation exists. |
 
 ### Product decisions to preserve
@@ -100,10 +90,10 @@ tail -5 build.log
 
 | Baseline observation | Expected result on the original Doodle fixture |
 | --- | --- |
-| Test discovery | 36 passing tests at handoff, 45 after M1.1, on the reference Mac. Report skips separately on other platforms. |
+| Test discovery | Run the current suite and record the exact revision and count. Report skips separately on other platforms. |
 | Assembly | Nine valid solids, 100 × 84 × 92 mm, no detected overlap above 0.000001 mm³ |
 | Fit and print | Both wheel gaps 3 mm, marker gap 0.25 mm. Only `print/deck.stl` is generated, oriented at Z = 0, 78 × 84 × 17.5 mm. |
-| Review | Fifteen automatic passes (six of them motion checks), three manual checks, a candidate ID and no release ZIP |
+| Review | Nineteen automatic passes and nine manual checks including six open component records, a candidate ID and no release ZIP |
 | Ideal square | Four 50 mm strokes, worst corner error 0.12 mm and closure 0.00 mm to two decimal places. No bench result is implied. |
 
 Check measurements within defined tolerances. STEP metadata can vary between builds, so compare geometry and report semantics across builds. For a single reviewed run, hashes must match exactly.
@@ -114,94 +104,68 @@ In the same scratch directory, keep the first candidate ID. Save a copy of `robo
 
 Restore the saved plan and rebuild. Confirm that the failed run remains readable, the new run has a different ID and the old ID cannot approve it. On this disposable fixture only, inspect the new preview and report, then exercise `"$m" approve doodle REVIEWED_ID` with the actual new ID. Verify each archived file against the manifest and compare the receipt ID. A second approval must leave the first archive unchanged. Automated equivalents live in `test_mango.py` and `test_runner.py`.
 
-## 4. Milestone sequence
+## 4. Software development sequence
 
-The critical path is a reproducible package, a versioned project format, motion and electronics evidence, a compiled controller, then a measured build. M2 and M3 can proceed in parallel after M1.2. M4 requires both. M5 requires a named hardware configuration and a human test lead. M6 input work can start earlier if it keeps the Doodle path stable.
+**Definition of success.** From one brief a hobbyist can inspect a coherent virtual robot, replay its behavior, inspect the electronics, run its control code, understand the cost and see why a requirement failed. A revision must update every affected artifact and preserve the original evidence. The pilot ends with a reproducible digital project. Manufacturing, hardware procurement, bench trials and device control are deferred to a separate future decision.
 
-| Milestone | Accountable role | Deliverable that closes it |
+### Completed foundations
+
+| Milestone | Evidence | Maintain |
 | --- | --- | --- |
-| M1.1 | Maintainer | A second machine builds and runs the transferred source without private state |
-| M1.2 | Workflow owner | Versioned inputs and recoverable sessions, with backward-compatibility tests |
-| M2.1–2.2 | Robotics engineer | A deterministic movement trace with a reproducible failure and repair |
-| M3.1–3.2 | Electrical and mechanical leads | One sourced Doodle configuration with interface and budget checks |
-| M4.1–4.2 | Embedded engineer | Reproducible firmware build and a host-side behavioral test report |
-| M5.1–5.2 | Hardware test lead | A documented prototype, physical measurements and an independent rebuild |
-| M6.1–6.2 | Product and release leads | Broader input support, usability evidence and a release candidate |
+| [M1.1](milestones/M1.1.md) and [M1.2](milestones/M1.2.md) | Install smoke, versioned inputs, locking, recoverable requests | Old projects readable, no duplicate model call after a saved reply |
+| [M2.1](milestones/M2.1.md) and [M2.2](milestones/M2.2.md) | Motion schema, STEP agreement, trace, target and obstacle checks | Target independent of command generation, failed replay blocks review |
+| [M3.1](milestones/M3.1.md) | Component records merged in #9 | Human provenance, explicit unknowns and private reviewer data |
+| [M3.2 study](milestones/M3.2.md) | Reference motor and driver comparison, quantity export | Partial. Full electrical analysis and compatible CAD placement still open |
 
-Assign each role to a named person in the milestone tracker. One contributor can cover multiple roles. Use a second reviewer for the engineering claims and release evidence. Record unresolved choices and the person who can decide them.
+### M3.2 · Complete the digital component pipeline
 
-### Phase 1 follow-up · Make the current workflow dependable
+**Owner:** engineering core. **First fixture:** keep original Doodle as a known mismatch and create a passing sibling variant. Evaluate the real drive STEP against the marker bore, wheel engagement, mounting points, cable clearance and full motion. Resolve the 358.32 versus 360 encoder scale in the new variant without changing the path target.
 
-**M1.1 — Reproducible baseline.** Add CI jobs for locked dependency installation, test discovery, wheel creation, an isolated offline demo and archive inspection. Start with macOS and Linux on 3.12. Check 3.11 and 3.13 separately. Exercise Windows process cancellation and path handling before advertising Windows support. Inspect the built wheel for the skill, geometry instructions, TUI stylesheet and Doodle inputs. Reject private projects, releases, caches or credentials in packages.
+1. Split the catalog from project selection. Store manufacturer, exact orderable number, variant, revision, source date, units, tolerances, model fingerprint and redistribution terms. Record supplier region, price, currency and quotation date independently. Missing prices stay unpriced. Prefer documented parts with accessible drawings and alternatives. Verify actual availability before claiming it.
+2. Add a versioned netlist using stable instance and pin IDs. Separate motor power, logic and signals. Resolve direction, shared buses, return paths, voltage ranges and channel allocation. Produce a connection table and schematic view from the same data. Check an overvoltage, duplicate exclusive pin, incompatible logic level and missing source separately.
+3. Compute load cases for idle, nominal motion and short peaks. Keep per-channel and aggregate current separate. Add efficiency assumptions, torque at operating speed, mass distribution, center of mass and uncertainty ranges. Record formula, unit, inputs and source for each result. No unsupported assumption may yield a pass.
+4. Reconcile instance list, quantities, supply lines and tooling. Include known subtotal and unpriced lines. Show replacement impact before applying a change. A motor edit invalidates mounting, netlist, loads, encoder conversion, firmware, simulation, renders and BOM.
+5. Move comparison logic into pure functions returning typed results. Keep CLI parsing, provider I/O, STEP loading and report rendering at boundaries. Add a versioned analysis artifact to the candidate manifest. Hold user constraints fixed across repairs.
 
-**Exit test.** A contributor with a clean checkout and no provider login follows section 3. Capture the jobs, versions, run report and any skipped tests. Break one packaged resource deliberately in a test fixture and verify that the smoke test detects it.
+**Exit test.** Rebuild both fixtures from a clean wheel without network access. Verify the original mismatch, then independently reproduce one current calculation, one dimensional check and one trajectory on the variant. Break a pin assignment and require a diagnostic that links the exact component, net and requirement. Replacing a part must leave the earlier candidate intact.
 
-**Status.** `tools/smoke.py`, `tests/test_smoke.py` and `.github/workflows/ci.yml` implement this milestone. The exit test passed on macOS with Python 3.11, 3.12 and 3.13. CI passed on Linux and macOS. The first experimental Windows run found three defects. With them fixed, Windows passes the suite and the smoke test but stays experimental until cancellation is tested. Details and fixed defects are in [the M1.1 record](milestones/M1.1.md).
+### M3.3 · Browser workspace, next user-facing milestone
 
-**M1.2 — Project integrity.** Give plans, geometry, reports and session state explicit format versions. Read today's unversioned fixtures as legacy data. Migrate a copy, retain the original and refuse unknown future versions with a recovery message. Extract the provider contract into a maintained resource so changing a documentation heading cannot break generation. Record compiler version and digest separately from hand-edited source.
+**Owner:** product and application engineering. Begin the read-only viewer alongside M3.2. The first interactive release depends on stable project, job and evidence interfaces. Use a thin local Python service and a typed browser client. Keep the terminal and browser on the same build and review functions.
 
-Persist the original acceptance criteria, remaining repair count and current stage across restarts. Make the transition from validated response to saved project recoverable across all files. Serialize competing writers per project and recheck the input digest before publishing a result. Make pending revisions visible in list, status, review and approval. Keep previous candidates viewable and prevent a pending request from being mistaken for an approved revision.
+- **W1 — Open a project.** Define read-only project, run, manifest and artifact endpoints. Load a saved run with no provider call. Present one large 3D viewport, a compact prompt and revision history panel, and a contextual inspector. Use warm neutral surfaces, mango accents, crisp type and consistent selection states. Render actual exported meshes. Keep STEP for measurements and export. Provide orbit, fit, section, explode, hide, isolate, keyboard focus and a reset camera.
+- **W2 — Design from a prompt.** Stream ordered job events for requirements, CAD, electronics, verification and repair. Support cancellation, reconnection from the last event, retry and resume. Show the last valid assembly while a revision builds and clearly mark it as previous. No optimistic pass badges. Use a mobile inspector sheet and a reduced-motion mode.
+- **W3 — Investigate failures.** Link mesh, feature, BOM line, pin, check and trace by stable ID. Scrub simulation time and highlight the first failure at its pose. Compare revisions using geometry overlays, dimension deltas, signal changes, price and code diffs. Let the user request a targeted revision with the selected part as context.
+- **W4 — Review.** Show assumptions and open evidence before approval. Submit the exact displayed candidate ID, revalidate on the server and reject a stale tab. Export the same archive as the CLI. Never expose provider credentials, arbitrary filesystem paths or generic command execution to browser requests. Bind locally by default, authenticate the session and restrict origins and artifact access.
 
-**Exit test.** Interrupt before and after each file write, during verification and during archive creation. Resume twice. Prove no mixed-generation files, silent overwrites, extra repair allowance or second model call for a saved build. Race two writers. One must receive a clear conflict. Run legacy fixtures and compare their measurements.
+**Exit test.** With a scripted provider, create a project, disconnect during generation, reconnect, select a collision, request a fix, replay and export. Compare the candidate and measurements with CLI status. Cover simultaneous tabs, hostile filenames, inaccessible resources, missing WebGL and offline viewing. Inspect 1440, 1024, 768 and 390 px layouts. Ask five new users to find a failed requirement and repair it. Target four independent completions and zero unnoticed stale approvals.
 
-**Status.** Merged, and passing on Python 3.11 to 3.13 locally and in CI. `tests/test_integrity.py` holds the exit tests, and a project made by the 0.1.0 code is the legacy fixture. Details, decisions and open items are in [the M1.2 record](milestones/M1.2.md).
+### M4 · Firmware and software-in-the-loop
 
-### Phase 2 · Simulate behavior before fabrication
+**Owner:** control software. Begin host behavior tests with M3.2. Bind a specific supported board model only when its real pin and peripheral definitions are recorded.
 
-**M2.1 — Motion contract.** Define optional link and joint data keyed by stable part IDs. Specify coordinate frames, zero pose, axis, limits, units, actuator mapping, wheel diameter, track and contact points. Start with fixed and revolute joints. Add a time-stamped command sequence and independent target path. Keep mechanical dimensions in one place. Compare wheel locations and diameter against exported solids to catch inconsistent geometry.
+1. Compile a constrained behavior graph into a deterministic controller with a virtual clock, sensor inputs and actuator outputs. Include startup, idle, execution, cancellation, restart and fault handling. Generate editable source, pin mappings, dependency lock and build instructions from reviewed templates.
+2. Run a host build and an isolated cross-compile using pinned tools. Store compiler identity, source digest, binary size and diagnostics. Never flash a device. Test replay with quantized encoders, jitter, lost events, timeouts and reversed polarity.
+3. Feed controller outputs into the simulated plant and simulated sensors back into the controller. Compare against independent target traces. Retain the simple kinematic model as an oracle. Add slip, friction, actuator limits and load sensitivity with recorded seeds and a timestep convergence study.
+4. Expose the source, compile results, plots and first divergence in the browser. Tie every plot to a run digest. Add an articulated flag mechanism as a second fixture to prevent rover-specific assumptions.
 
-**Status.** Merged and released in 0.3.0, passing in CI. Plan format 2 adds the optional `motion` section. Doodle declares its axles, encoders, drive, glide, pen and square, and six `motion_*` checks compare that data with the exported solids. Details and decisions are in [the M2.1 record](milestones/M2.1.md).
+**Exit test.** A clean host reproduces a nominal trace and a fault trace per fixture. A 60 mm stroke must fail a 50 mm target. A mid-sweep obstacle must fail even with clear endpoints. The compiled controller enters its specified fault state on sensor loss. Neither provider nor device access is needed to replay the evidence.
 
-**M2.2 — Run and review.** Move the logic demonstrated in [square.py](../examples/doodle/extras/square.py) behind a deterministic differential-drive simulator. Record tool version, timestep, initial pose, input digest, assumptions and seed when randomized. Produce a trace, trajectory preview and requirement-linked metrics for corner error, final pose, clearance and limit violations. Show the first failing time, parts and measured margin in the TUI and plain output. Add the results to the manifest before issuing the review ID.
+### M5 · Digital release quality
 
-**Exit tests**
+**Owner:** verification and product. Add scaled image and CAD intake with provenance and explicit data-sharing choices. Produce reproducible orthographic views, dimension overlays, motion playback and an offline review bundle. Distinguish visual meshes from exact measurement geometry. Keep a benchmark set spanning Doodle, an articulated mechanism and a third unfamiliar brief.
 
-- Simulate straight travel, a stationary turn, reversed travel and the Doodle square. Compare against independent analytical targets. Doodle's ideal worst corner error must remain at most 1 mm. Preserve the baseline of approximately 0.12 mm for its original parameters.
-- Change the command to 60 mm while keeping the target at 50 mm. Reverse one encoder sign and introduce an obstacle intersecting the swept path in separate fixtures. Each must fail a named check.
-- Repeat with half the timestep. Document the convergence tolerance and any risk of missed collisions between samples. Mark unsupported dynamics, surface friction and motor loads as unknown. A motion requirement with no supported simulation must remain visible for review.
-- Add a second fixture with a hinged flag and an obstacle clear at both endpoints but intersecting mid-sweep. Use it to decide whether a general physics engine is warranted. Retain the lightweight path for the offline demo.
+Measure first-pass success, bounded repair success, elapsed time, calls, unsupported requirements, false passes, missing BOM evidence and controller divergence. Publish sample sizes and failures. Gate on zero known false passes in required fixtures, no silent loss of user constraints and repeatable offline replay. Require all applicable stages to pass or state exactly what remains unknown. A generic successful CAD build alone cannot claim complete digital validation.
 
-**Status.** Merged through [pull request #7](https://github.com/keivalya/mango/pull/7), passing in CI on Linux and macOS. Every build replays the commands in an exact kinematic model and checks the path, corners, joint limits and obstacle clearance on the exact solids. It refines between samples, so the timestep cannot hide a failure. A failure blocks the candidate, and the repair loop receives its time and margin and can correct the design. Plan format 3 adds obstacles. The hinged flag is caught mid-swing at any timestep, and the record recommends no physics engine yet. Details and decisions are in [the M2.2 record](milestones/M2.2.md).
+### M6 · Cross-platform desktop application
 
-### Phase 3 · Choose real components and validate interfaces
+**Owner:** desktop and provider integration. Reuse the browser client and local service. Evaluate a packaged webview against a bundled browser using rendering parity, startup, package size and update recovery. Keep provider adapters on the device. Discover installed subscription-backed CLIs, show availability separately from sign-in, launch their supported login flows and honor explicit model selection. Never extract session tokens, copy credential stores or silently switch accounts.
 
-**M3.1 — Component records.** Select one controller, motor pair, encoders, driver, power source, wheels and mounting method for Doodle. Keep the choices open until the electrical lead verifies part numbers and revisions. Each record should carry dimensions, mounting data, mass, operating limits, pin functions, evidence URL or measurement record, date, uncertainty and redistribution rights. Distinguish purchased, printed and consumable items. Capture wire, fasteners, adhesive, shims and tooling even when absent from CAD.
+Test macOS, Windows and Linux for missing executables, changed PATH, expired sessions, cancellation, process cleanup, large project paths, offline use and signed update rollback. A desktop-created project must reopen in the terminal with identical evidence, and vice versa. Release per platform only after its install, upgrade, uninstall and project-preservation tests pass.
 
-**Status.** Implemented on branch `m3.1-components` and passing locally. An optional `components.json`, kept by people, records each part's kind, part number, revision, values with units, tolerance and dated sources, pins, mounting and verification. It also lists what the CAD leaves out. Every build checks it against the plan and the solids: an oversized part, a wheel that differs from the drive or an encoder that differs from the commands fails, and estimates and unknown values stay open. Doodle's 14 records are proposals until the owner chooses a kit and budget. Details and decisions are in [the M3.1 record](milestones/M3.1.md).
+### Deferred decision
 
-**M3.2 — Engineering checks.** Generate a connection table, power budget, load and torque estimates, center-of-mass estimate and a quantity-based BOM from the same component IDs. Include operating cases, unit conversions and input provenance. Keep supplier prices dated and separate from geometry. Flag missing ratings, incompatible interfaces, occupied pins, insufficient clearance and unverified availability. Offer alternatives with the affected requirements and required redesign.
-
-**Exit tests.** A reviewer independently reproduces one power calculation and one mechanical calculation from the recorded sources. Tests inject incompatible supply ranges, duplicate pins, reversed units, a missing rating, an oversized module and a replacement wheel. A contradiction fails. Missing evidence stays unknown. Changing a wheel invalidates geometry, movement and control results. No test orders components.
-
-### Phase 4 · Generate and test control software
-
-**M4.1 — One supported board.** Select a board and toolchain only after M3. Publish the board revision, pin map, toolchain version, dependency lock and build command. Generate firmware from reviewed templates and validated behavior data. Keep platform-independent control logic separate from the board adapter. Store source, build log, binary digest and toolchain metadata with the candidate. Compilation must be a distinct operation from device upload.
-
-**M4.2 — Behavioral parity.** Replay the same commands and timestamped sensor traces through the simulator and a host build of the controller. Cover initialization, idle, action, completion, cancellation, stale inputs and faults. Report the first mismatch by time and expected versus observed state. Require explicit operator authorization for any later device interaction.
-
-**Exit tests.** Build from a clean toolchain twice, compare outputs and explain any nondeterministic metadata. Inject an encoder stall, disconnected input, timeout, restart midway and an invalid pin map. Verify the controller reaches the documented idle or fault state. No default build, CI job or approval command may open a device, upload a binary or command motion.
-
-### Phase 5 · Validate the physical prototype
-
-**M5.1 — Bench readiness.** The hardware lead reviews the candidate, actual component revisions, fabrication drawings, assembly access, wiring, operating limits and applicable manufacturer guidance. Define acceptance limits and stop conditions before testing. Keep prototype authorization separate from design approval. If the required equipment, evidence or supervision is missing, record the blocker and continue with software tests.
-
-**M5.2 — Measure and revise.** Record a build ID linked to the candidate digest, deviations from the BOM, printer settings, dimensions of the fit coupon and finished deck, assembly photos, calibration values and observed failures. Keep raw measurements separate from derived summaries. Feed measured corrections into a new revision, then rerun dependent checks.
-
-**Proposed Doodle acceptance protocol**
-
-1. Confirm the assembled footprint stays below 120 × 120 mm and the 10 mm marker can be retained without lifting a wheel. Record wheel spacing, shaft fit, wheel freedom and actual radial clearance.
-2. After the hardware lead authorizes the test, verify the approved controller and record a supervised calibration run. Stop on unexpected movement, binding, loss of control or any predeclared limit violation.
-3. On a documented surface, draw five 50 mm squares under the same conditions. Record all four side lengths, closure gap, marking continuity and interventions for each trial. Proposed pilot targets are every side within 2 mm and closure within 3 mm on at least four of five trials. Confirm or revise those targets **before** collecting data.
-4. Retain failed trials. Compare results with the ideal prediction and isolate wheel slip, effective track, marker drag and control error through one change at a time. Repeat the complete protocol after any change.
-5. A second builder uses only the archived instructions and records missing steps. Close this milestone when they can reproduce the build and accepted behavior without undocumented assistance.
-
-### Phase 6 · Expand inputs and prepare a public beta
-
-**M6.1 — Richer intent and revisions.** Add explicit attachment selection for sketches, reference images and CAD. Show what will leave the machine. Ask for a scale reference where needed. Keep original files immutable, validate units and imported geometry, and treat embedded instructions as untrusted data. Add a revision comparison for requirements, geometry, costs, check outcomes and unresolved risks. Defer broad CAD feature expansion until specific reference projects demonstrate a need.
-
-**M6.2 — Usability and reliability.** Test the onboarding flow with at least five first-time hobbyists. Ask them to launch the demo, find a manual check, change a requirement, recover from an interrupted build and locate the correct artifact. Record time, mistakes and points requiring help. Proposed target is four of five completing the sequence independently and all five recognizing that approval does not operate hardware. Address repeated failures and repeat with new participants.
-
-**Exit test.** Run the release procedure below on the declared platforms. Publish a compatibility table with actual provider versions tested, known limitations, privacy behavior and recovery instructions. Keep unsupported providers or devices labeled experimental until their acceptance evidence exists.
+Revisit manufacturing only after the software release gates above, separate user direction and an explicit review of remaining physical risks. Do not schedule purchasing, printing, wiring, flashing or motion tests in these milestones.
 
 ## 5. Verification and release procedure
 
@@ -272,15 +236,8 @@ Rollback distribution and backup location
 First task for the next contributor
 ```
 
-### Decisions still open
+### First assignments
 
-| Decision | Needed by | Evidence to collect |
-| --- | --- | --- |
-| Which systems can be advertised as supported? | M1.1 | Clean-install and cancellation results per platform |
-| Which simulation backend is justified? | M2.2 | Collected in the [M2.2 record](milestones/M2.2.md): the kinematic replay is recommended until hardware traces or a dynamics requirement call for more |
-| What is the first hardware kit and budget? | M3.1 | Actual availability, interface compatibility, measured dimensions, total cost and owner approval |
-| Which board and toolchain should ship first? | M4.1 | M3 pin and power requirements, deterministic build and host test support |
-| What physical tolerances and stop conditions are acceptable? | Before M5 trials | User intent, available measurement equipment and engineering review |
-| What distribution and support model should the beta use? | M6.2 | Licensing review, packaging evidence, usability results and maintainer capacity |
-
-**Next contributor's first change.** Release M2.2 as 0.4.0. Review M3.1, and choose Doodle's kit and budget so its records can name real parts. Then start M3.2.
+- Engineering core — preserve the two failing motor envelopes as regression fixtures and create the separate digital variant. Document candidate and source digests.
+- Browser lead — define W1 project and artifact responses using the existing Doodle run. Show the assembly and linked checks without invoking a provider.
+- Verification lead — prepare the missing-rating, incompatible-pin and stale-revision cases before enabling edits. Choose the first firmware target only after reviewing its interface data.

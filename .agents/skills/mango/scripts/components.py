@@ -449,3 +449,19 @@ def summary(records):
             rights = f" Rights: {source['rights']}." if source.get("rights") else ""
             lines.append(f"- {key} · {source['kind']}, {source['date']}: {where}{rights}")
     return lines
+
+
+def quantity_rows(records):
+    """One row per component record, including supplies with no geometric instance."""
+    yield ("id", "name", "kind", "quantity", "unit", "part_number", "revision", "status", "instances")
+    for record in records["components"]:
+        quantity = record["quantity"]
+        if isinstance(quantity, dict):
+            value, unit = quantity["value"], quantity["unit"]
+        else:
+            value, unit = (quantity, "each") if quantity is not None else ("", "as needed")
+        yield (
+            record["id"], record["name"], record["kind"], value, unit,
+            record.get("part_number"), record.get("revision"), record["status"],
+            " ".join(record["parts"]),
+        )

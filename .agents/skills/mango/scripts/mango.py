@@ -96,13 +96,25 @@ def latest(project):
     return max((int(p.name) for p in runs.iterdir() if p.name.isdecimal()), default=0)
 
 
+def write_csv(path, rows):
+    """Keep externally supplied cells as literal text in spreadsheet applications."""
+    def literal(value):
+        if isinstance(value, str) and value.lstrip().startswith(("=", "+", "-", "@")):
+            return "'" + value
+        return value
+
+    with path.open("w", encoding="utf-8", newline="") as out:
+        csv.writer(out).writerows([literal(cell) for cell in row] for row in rows)
+
+
 def review(run, plan, report, simulation=None, records=None):
-    with (run / "BOM.csv").open("w", encoding="utf-8", newline="") as out:
-        writer = csv.writer(out)
-        fields = ("id", "name", "material", "process")
-        writer.writerow(fields)
-        for part in plan["parts"]:
-            writer.writerow([part[k] for k in fields])
+    fields = ("id", "name", "material", "process")
+    rows = [fields, *([part[k] for k in fields] for part in plan["parts"])]
+    write_csv(run / "BOM.csv", rows)
+    if records:
+        from components import quantity_rows
+
+        write_csv(run / "quantities.csv", quantity_rows(records))
 
     lines = [
         f"# {plan['name']} · Run {run.name}",
@@ -114,7 +126,8 @@ def review(run, plan, report, simulation=None, records=None):
             "[Explore in 3D](preview.html) · "
             + ("[Trajectory](trajectory.svg) · " if simulation else "")
             + "[STEP](assembly.step) · [Parts](BOM.csv) · "
-            "[Build guide](source/guide.md) · [Original prompt](source/intent.txt)"
+            + ("[Quantities](quantities.csv) · " if records else "")
+            + "[Build guide](source/guide.md) · [Original prompt](source/intent.txt)"
         ),
         "",
         (

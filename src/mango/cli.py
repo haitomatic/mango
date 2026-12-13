@@ -2,11 +2,13 @@
 
 import argparse
 import asyncio
+import json
 import subprocess
 import sys
 import webbrowser
 from importlib.metadata import version
 from pathlib import Path
+from zipfile import BadZipFile
 
 from rich.console import Console
 from rich.text import Text
@@ -20,6 +22,7 @@ HELP = """Design
   mango login PROVIDER            Open the provider's own sign-in
 
 Projects
+  mango drive PROJECT             Compare a reference drive with the export
   mango list                      List projects under ./robots
   mango review PROJECT            Inspect checks and review files
   mango open PROJECT              Open the interactive 3D view
@@ -34,6 +37,7 @@ Launch mango with no arguments for the terminal workspace.
 PROJECT can be a folder path or a name under ./robots.
 """
 COMMANDS = {
+    "drive": 1,
     "demo": 0,
     "providers": 0,
     "login": 1,
@@ -63,6 +67,7 @@ def arguments(argv):
     )
     parser.add_argument("--model", "-m", help="model name passed to that provider")
     parser.add_argument("--project", "-o", type=Path, help="new output directory for a prompt or demo")
+    parser.add_argument("--cad-dir", type=Path, help="vendor models for drive (motors.zip and driver.step)")
     parser.add_argument("--plain", action="store_true", help="stream text and exit without the TUI")
     parser.add_argument("args", nargs="*", help=argparse.SUPPRESS)
     opts = parser.parse_intermixed_args(argv)
@@ -76,6 +81,8 @@ def arguments(argv):
             opts.action = "design"
     if opts.project and opts.action not in ("design", "demo", "home"):
         parser.error("--project sets the destination for a new design or demo")
+    if opts.cad_dir and opts.action != "drive":
+        parser.error("--cad-dir is only used with drive")
     return opts
 
 
@@ -121,6 +128,12 @@ def main(argv=None):
     action, args = opts.action, opts.args
     interactive = not opts.plain and sys.stdin.isatty() and sys.stdout.isatty()
     try:
+        if action == "drive":
+            from .drive import study
+
+            result = study(locate(args[0]), opts.cad_dir)
+            print(json.dumps(result, indent=2))
+            return int(not all(result["checks"].values()))
         if action == "providers":
             found = providers.installed()
             for key, name in providers.PROVIDERS.items():
@@ -199,6 +212,6 @@ def main(argv=None):
     except KeyboardInterrupt:
         say("Stopped. Use mango resume PROJECT to continue.")
         return 130
-    except (OSError, ValueError, TypeError, RuntimeError) as exc:
+    except (BadZipFile, KeyError, OSError, ValueError, TypeError, RuntimeError) as exc:
         Console(stderr=True).print(Text(f"Mango  ·  {exc}", style="bold red"))
         return 1
