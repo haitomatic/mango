@@ -1,5 +1,6 @@
 """Prove the parallel runner fails whenever unittest would, and keeps shared fixtures together."""
 
+import os
 import subprocess
 import sys
 import tempfile
@@ -72,6 +73,17 @@ BROKEN = {
     """,
 }
 
+SYMBOL = {
+    "test_symbol.py": """
+        import unittest
+
+        class Symbol(unittest.TestCase):
+            def test_open_check(self):
+                print("\u25c7  open check")
+                self.fail("\u25c7 still open")
+    """,
+}
+
 CRASH = {
     "test_crash.py": """
         import os, unittest
@@ -87,13 +99,15 @@ class ParallelRunnerTests(unittest.TestCase):
     def setUp(self):
         self.folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
 
-    def run_on(self, files, *args):
+    def run_on(self, files, *args, env=None):
         for name, text in files.items():
-            (self.folder / name).write_text(textwrap.dedent(text))
+            (self.folder / name).write_text(textwrap.dedent(text), encoding="utf-8")
         return subprocess.run(
             [sys.executable, RUNNER, "-s", self.folder, "-j", "2", *args],
             capture_output=True,
             text=True,
+            errors="replace",
+            env=env,
             timeout=120,
             check=False,
         )
@@ -117,6 +131,14 @@ class ParallelRunnerTests(unittest.TestCase):
         self.assertIn("UNEXPECTED SUCCESS: test_bad.Bad.test_unexpected_success", out)
         self.assertIn("module_that_does_not_exist", out)
         self.assertIn("FAILED (failures=2, errors=2, skipped=1, unexpected successes=1)", out)
+
+    def test_a_console_without_the_character_still_gets_the_report(self):
+        # Windows runners print to cp1252, which has no "◇", the studio's mark for an open check.
+        result = self.run_on(SYMBOL, env={**os.environ, "PYTHONIOENCODING": "cp1252"})
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("FAIL: test_symbol.Symbol.test_open_check", result.stdout)
+        self.assertIn("AssertionError: ? still open", result.stdout)
+        self.assertIn("FAILED (failures=1)", result.stdout)
 
     def test_crashed_worker_fails_the_run(self):
         result = self.run_on({**PASSING, **CRASH})

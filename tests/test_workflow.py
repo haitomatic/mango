@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -183,6 +184,9 @@ class WorkflowTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("1 command over 1 s", "\n".join(self.log))
 
     async def test_component_records_reach_the_provider_without_names_or_paths(self):
+        # JSON escapes a backslash, as in every Windows path. Use one on any system.
+        folder = "windows robot" if os.name == "nt" else "back\\slash robot"
+        self.project = workflow.begin(BRIEF, "codex", model="test-model", destination=self.root / folder)
         records = {
             "format_version": 1,
             "sources": [
@@ -211,11 +215,11 @@ class WorkflowTests(unittest.IsolatedAsyncioTestCase):
         self.generate.side_effect = [response()]
         await self.resume()
         prompt = self.generate.await_args.args[1]
-        kept = prompt.split("COMPONENT RECORDS")[1].split("REPAIR DIAGNOSTIC")[0]
-        self.assertIn('"part_number": "M3-8"', kept)
-        self.assertIn('"verified": {"date": "2026-12-13"}', kept)
-        self.assertIn("Calipers, log in PROJECT", kept)
-        for private in ("A. Reviewer", str(self.project)):
+        kept = json.loads(prompt.split("COMPONENT RECORDS")[1].split("\n")[1])
+        screw = kept["components"][1]
+        self.assertEqual((screw["part_number"], screw["verified"]), ("M3-8", {"date": "2026-12-13"}))
+        self.assertEqual(kept["sources"][0]["method"], "Calipers, log in PROJECT")
+        for private in ("A. Reviewer", str(self.project), json.dumps(str(self.project))[1:-1]):
             self.assertNotIn(private, prompt)
         report = json.loads((self.project / "runs/001/report.json").read_text())
         self.assertEqual(report["status"], "review")
