@@ -84,12 +84,25 @@ export function viewport(canvas, hooks) {
     camera.panY += y;
     redraw();
   }
+  const pointers = new Map();
+  function distance() {
+    const [a, b] = pointers.values();
+    return Math.hypot(a.x - b.x, a.y - b.y);
+  }
   canvas.onpointerdown = (e) => {
+    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     canvas.setPointerCapture(e.pointerId);
-    drag = { x: e.clientX, y: e.clientY, moved: 0 };
+    drag = { x: e.clientX, y: e.clientY, moved: pointers.size > 1 ? Infinity : 0 };
   };
   canvas.onpointermove = (e) => {
-    if (!drag) return;
+    if (!drag || !pointers.has(e.pointerId)) return;
+    const before = pointers.size === 2 ? distance() : 0;
+    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pointers.size > 1) {
+      drag.moved = Infinity;
+      if (before) zoom(distance() / before);
+      return;
+    }
     const dx = e.clientX - drag.x,
       dy = e.clientY - drag.y;
     drag = { x: e.clientX, y: e.clientY, moved: drag.moved + Math.hypot(dx, dy) };
@@ -103,8 +116,10 @@ export function viewport(canvas, hooks) {
       hooks.select(meshes[camera.pick[y * canvas.width + x] - 1]?.id ?? null);
     }
   };
-  canvas.onlostpointercapture = () => {
-    drag = null;
+  canvas.onlostpointercapture = (e) => {
+    pointers.delete(e.pointerId);
+    const remaining = pointers.values().next().value;
+    drag = remaining ? { ...remaining, moved: Infinity } : null;
     redraw();
   };
   canvas.onwheel = (e) => {
@@ -136,6 +151,7 @@ export function viewport(canvas, hooks) {
     redraw,
     reset,
     zoom,
+    orbit,
     top() {
       camera.yaw = 0;
       camera.tilt = Math.PI / 2;

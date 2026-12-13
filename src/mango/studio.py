@@ -1,5 +1,6 @@
 """Read-only project review with a separate opt-in managed Doodle trial."""
 
+import gzip
 import hashlib
 import json
 import secrets
@@ -189,6 +190,8 @@ def server(project, *, trial=None):
                     if "/events" in route:
                         return trial.stream(self, route)
                     data = encode(trial.call(trial.read, route))
+                elif trial and route == "doodle.json":
+                    data = gzip.decompress((ASSETS / "doodle.json.gz").read_bytes())
                 elif route in STATIC:
                     filename, mime = STATIC[route]
                     data = (ASSETS / filename).read_bytes()

@@ -15,7 +15,7 @@ uv tool install --python 3.12 .
 mango studio --doodle-jobs
 ```
 
-Open the link in your terminal and select **Try Doodle**. When the model appears, drag to turn it or select a wheel to see how it works. **Review** shows what the simulation checked. Press Ctrl+C in the terminal to stop Studio.
+Open the link in your terminal. Drag to turn Doodle, scroll or pinch to zoom, and select a part to highlight it. Choose **Try Doodle** to build and test the model. **Review** shows what the simulation checked. Press Ctrl+C in the terminal to stop Studio.
 
 ![Meet Doodle in Mango Studio](docs/doodle-welcome.png)
 

@@ -278,18 +278,6 @@ canvas:active {
   font-variant-numeric: tabular-nums;
   color: var(--soft);
 }
-.hint {
-  position: absolute;
-  bottom: 12px;
-  left: 50%;
-  transform: translateX(-50%);
-  color: var(--soft);
-  font-size: 12px;
-  white-space: nowrap;
-}
-body[data-mode="inspect"] .hint {
-  display: none;
-}
 .sr {
   position: absolute;
   width: 1px;
@@ -484,8 +472,7 @@ section svg {
     font-size: 0;
     gap: 0;
   }
-  #context,
-  .hint {
+  #context {
     display: none;
   }
   main,
@@ -550,7 +537,7 @@ section svg {
 }
 
 /* Doodle starts on a sheet of paper. Keep the drawing in place as the job changes. */
-body[data-trial] :is(.hint, #title) { display: none; }
+body[data-trial] #title { display: none; }
 body[data-trial] article {
   display: grid;
   grid-template-columns: minmax(0, 4fr) minmax(0, 5fr);
@@ -563,12 +550,39 @@ body[data-trial] article {
     radial-gradient(#dedbcf .7px, transparent .9px) center/24px 24px,
     #fcfbf6;
 }
-#intro {
+body[data-trial] article > canvas, #intro {
   grid-area: 1 / 2;
+  position: relative;
   width: 100%;
-  animation: arrive .55s ease-out;
+  height: min(76dvh, 52vw);
 }
-#intro svg { display: block; width: 100%; max-height: 78dvh; }
+body[data-trial] article > canvas {
+  filter: drop-shadow(0 20px 14px #412c1318);
+}
+#intro {
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  align-items: center;
+}
+#orbit {
+  pointer-events: auto;
+  display: flex;
+  background: var(--paper);
+  box-shadow: 0 4px 22px #3123120a;
+  border: 1px solid var(--line);
+  border-radius: 40px;
+  padding: 3px;
+}
+#orbit button { border-radius: 32px; }
+#orbit button:not(#reset-preview) { font-size: 21px; }
+#part-name:not(:empty) {
+  padding: 6px 16px;
+  background: var(--ink);
+  color: white;
+  border-radius: 24px;
+}
 body[data-trial] #message {
   grid-area: 1 / 1;
   position: static;
@@ -587,15 +601,9 @@ body[data-trial] #message {
   text-wrap: balance;
   margin: 0;
 }
-#message p {
-  font-size: clamp(17px, 1.5vw, 21px);
-  line-height: 1.5;
-  max-width: 34ch;
-  text-wrap: pretty;
-  margin: 22px 0 30px;
-}
 #message button {
   border-radius: 99px;
+  margin-top: 28px;
   min-height: 52px;
   padding: 0 26px;
   font-size: 16px;
@@ -610,16 +618,22 @@ body[data-trial] #message {
 button { transition: transform .18s, background .18s; }
 button:hover { transform: translateY(-1px); }
 button:active { transform: translateY(1px); }
-.trail { stroke-dasharray: 1; animation: draw 1.4s ease-out; }
-body[data-trial="working"] .trail { animation: draw 2s ease-in-out infinite; }
-body[data-trial="working"] .bot { animation: lift 2s ease-in-out infinite alternate; }
-@keyframes draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
-@keyframes lift { to { transform: translateY(-7px); } }
+body[data-trial="working"] #message h1::after {
+  content: "";
+  display: block;
+  height: 4px;
+  width: min(100%, 260px);
+  margin-top: 22px;
+  border-radius: 4px;
+  background: linear-gradient(90deg, #ffdb84, #e98809, #ffdb84) 0 0 / 200% 100%;
+  animation: shine 1.8s linear infinite;
+}
+@keyframes shine { to { background-position: 200% 0; } }
 @keyframes arrive { from { opacity: 0; transform: translateY(8px); } }
 #result, #panel:not([hidden]) { animation: arrive .25s ease-out; }
 #body ul { padding-left: 19px; line-height: 1.6; }
 #body li + li { margin-top: 8px; }
-#body .lead p + h3 { margin-top: 24px; }
+#body .lead h3 + h3 { margin-top: 24px; }
 #body details > summary { line-height: 44px; }
 #body a.file small { margin-left: auto; color: var(--soft); }
 #body > .rows button::after { content: "›"; margin-left: auto; color: var(--soft); }
@@ -640,7 +654,6 @@ body[data-trial="working"] .bot { animation: lift 2s ease-in-out infinite altern
   }
   #finding { grid-column: 1; margin-top: 3px; }
   #actions { grid-area: 1 / 2 / 3; margin: 0; }
-  .hint { bottom: auto; top: 18px; }
   body:not([data-panel="open"]):not([data-mode="inspect"]) canvas {
     height: calc(100% - var(--result, 0px));
   }
@@ -651,14 +664,17 @@ body[data-trial="working"] .bot { animation: lift 2s ease-in-out infinite altern
     grid-template-rows: auto auto;
     align-content: safe center;
     padding: 20px 24px;
-    gap: 10px;
+    gap: 24px;
     text-align: center;
   }
-  #intro { grid-area: 1 / 1; }
-  #intro svg { max-height: 41dvh; }
+  body[data-trial] article > canvas, #intro {
+    grid-area: 1 / 1;
+    height: min(53dvh, 100vw);
+    min-height: 220px;
+  }
+  body[data-trial="working"] #message h1::after { margin-inline: auto; }
   body[data-trial] #message { grid-area: 2 / 1; padding: 0; }
-  #message p { margin: 16px auto 22px; }
-  #message button { width: min(100%, 340px); margin: auto; }
+  #message button { width: min(100%, 340px); margin: 20px auto 0; }
   #actions button { padding: 0 9px; }
 }
 @media (prefers-reduced-motion: reduce) {

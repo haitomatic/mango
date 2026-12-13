@@ -54,6 +54,7 @@ class TransportTests(unittest.TestCase):
         with api(self.root) as call:
             self.assertIn(b'data-workspace="review"', call("")[1])
             self.assertEqual(call("jobs/session")[0], 404)
+            self.assertEqual(call("doodle.json")[0], 404)
             self.assertEqual(call("jobs", {"request": "a"})[0], 404)
         for value in ("../project", "f" * 32):
             with self.assertRaises(ValueError), managed(value, self.root):
@@ -66,6 +67,11 @@ class TransportTests(unittest.TestCase):
             self.assertEqual(call("jobs/session")[1]["token"], trial.token)
             self.assertIn(b'data-workspace="doodle"', call("")[1])
             self.assertIsNone(call("jobs/session")[1]["job"])
+            status, preview = call("doodle.json")
+            self.assertEqual(status, 200)
+            self.assertEqual(preview["name"], "Doodle")
+            self.assertTrue(all(part["points"] and part["faces"] for part in preview["meshes"]))
+            self.assertIn("marker", {part["id"] for part in preview["meshes"]})
             self.assertEqual(call("latest/summary")[0], 404)
             for headers, expected in [
                 ({"Origin": "null"}, 404), ({"Host": "other"}, 404),

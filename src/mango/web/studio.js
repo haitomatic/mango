@@ -60,18 +60,18 @@ function pair(parent, title, value, note = "") {
 const usd = (cents) => (cents == null ? "Unpriced" : "$" + (cents / 100).toFixed(2));
 const human = (key) => key.charAt(0).toUpperCase() + key.slice(1).replaceAll("_", " ");
 const doodleParts = {
-  deck: ["Body", "Holds the pen upright and keeps the other parts together."],
-  controller: ["Controller", "Tells each wheel when to turn and how fast to go."],
-  battery: ["Battery", "Powers the controller and both motors."],
-  marker: ["Pen", "Leaves a line as Doodle moves across the paper."],
-  skid: ["Glide", "Supports the back of Doodle as it slides over the paper."],
-  left_motor: ["Left motor", "Turns the left wheel. The two motors steer by changing speed."],
-  right_motor: ["Right motor", "Turns the right wheel. The two motors steer by changing speed."],
-  left_wheel: ["Left wheel", "Rolls together with the right wheel to draw a straight line."],
-  right_wheel: ["Right wheel", "Rolls together with the left wheel to draw a straight line."],
+  deck: "Body",
+  controller: "Controller",
+  battery: "Battery",
+  marker: "Pen",
+  skid: "Glide",
+  left_motor: "Left motor",
+  right_motor: "Right motor",
+  left_wheel: "Left wheel",
+  right_wheel: "Right wheel",
 };
 function named(id) {
-  if (demo && doodleParts[id]) return doodleParts[id][0];
+  if (demo && doodleParts[id]) return doodleParts[id];
   return parts.find((m) => m.id === id)?.name ?? id;
 }
 const MARKS = { fail: ["×", "Failed"], manual: ["◇", "Open"], pass: ["✓", "Passed"], state: ["!", "Attention"] };
@@ -140,6 +140,7 @@ get("close").onclick = close;
 
 /** @returns {boolean} true when Escape did something */
 function escape() {
+  if (trialActive) return choose(null), true;
   if (tool) return done(), true;
   if (!get("menu").hidden) return menu(false), true;
   if (stack.length > 1) return back(), true;
@@ -173,12 +174,9 @@ function result() {
   const simple = simpleReview();
   get("headline").textContent = simple ? "Your 3D model is ready" : d.headline;
   const finding = d.finding;
-  get("finding").hidden = !simple && !finding;
+  get("finding").hidden = simple || !finding;
   get("mark").replaceChildren();
-  if (simple) {
-    get("finding-title").textContent = "";
-    get("finding-detail").textContent = overview();
-  } else if (finding) {
+  if (!simple && finding) {
     mark(finding.status, get("mark"));
     get("finding-title").textContent = finding.title + ".";
     get("finding-detail").textContent = finding.detail.split(/(?<=\.) /)[0];
@@ -281,6 +279,11 @@ function done() {
 get("done").onclick = done;
 
 function choose(id, announce = true) {
+  if (trialActive) {
+    view.highlight(id ? [id] : []);
+    get("part-name").textContent = id ? named(id) : "";
+    return;
+  }
   selected = id;
   view.highlight(id ? [id] : []);
   if (announce) say(id ? "Selected " + named(id) : "Selection cleared");
@@ -327,7 +330,6 @@ function partView(id) {
   return {
     title: named(id),
     render(body) {
-      if (demo && doodleParts[id]) node("p", doodleParts[id][1], body);
       const actions = node("div", "", body, "inline");
       if (isolated) button("Show all", actions, () => (showAll(), view.highlight([id]), render()), "primary");
       else
@@ -435,8 +437,7 @@ function reviewView() {
     title: "Review",
     render(body) {
       const block = node("section", "", body, "lead");
-      node("h3", "What we checked", block);
-      node("p", overview(), block);
+      node("h3", overview(), block);
       if (demo) {
         const notes = {
           running_fit: "Can both wheels spin freely?",
@@ -452,7 +453,7 @@ function reviewView() {
           for (const question of questions) node("li", question, list);
         }
       } else if (info.decision.finding) {
-        node("p", info.decision.finding.title, block);
+        node("h3", info.decision.finding.title, block);
       }
       const links = node("div", "", body, "rows");
       if (info.costs) button("Estimated cost", links, () => push(costsView()));
@@ -596,7 +597,6 @@ function historyView() {
         node("small", notes.filter(Boolean).join(" · "), item);
         if (row.id === run) item.setAttribute("aria-current", "true");
       }
-      node("p", "Return to this tab to check for new runs.", body, "quiet");
     },
   };
 }
@@ -727,6 +727,10 @@ async function load() {
     info = summary;
     runs = summary.history;
     parts = view.load(model);
+    if (previewCamera) {
+      view.restore(previewCamera);
+      previewCamera = null;
+    }
     get("name").textContent = model.name;
     document.title = model.name + " · Mango Studio";
     result();
@@ -797,12 +801,43 @@ let token = "";
 let stream;
 const message = get("message");
 
-function card(title, detail, label = "", action = null) {
+let previewReady = false;
+let previewPending = false;
+let previewCamera = null;
+get("left").onclick = () => view.orbit(-Math.PI / 6, 0);
+get("right").onclick = () => view.orbit(Math.PI / 6, 0);
+get("reset-preview").onclick = () => {
+  view.reset();
+  choose(null);
+};
+
+async function preview() {
+  if (previewReady) {
+    canvas.style.visibility = "visible";
+    return;
+  }
+  if (previewPending) return;
+  previewPending = true;
+  try {
+    const model = await read("doodle.json");
+    if (!trialActive) return;
+    view.load(model);
+    previewReady = true;
+    get("intro").hidden = false;
+    canvas.style.visibility = "visible";
+  } catch {
+    // An older server may still be serving the new client. Keep the build available.
+    say("Reopen Studio to enable the 3D preview.");
+  } finally {
+    previewPending = false;
+  }
+}
+
+function card(title, label = "", action = null) {
   const restore = message.contains(document.activeElement);
   document.body.dataset.trial = label === "Stop" ? "working" : "idle";
   message.replaceChildren();
   const heading = node("h1", title, message);
-  node("p", detail, message);
   if (label) {
     const next = button(label, message, action, label === "Stop" ? "stop" : "primary");
     if (restore) next.focus({ preventScroll: true });
@@ -814,7 +849,7 @@ function card(title, detail, label = "", action = null) {
 
 function disconnected() {
   stream?.close();
-  card("Studio disconnected", "Check that Mango is still running in your terminal.", "Reconnect", connect);
+  card("Studio disconnected", "Reconnect", connect);
 }
 
 async function submitJob(route, id = crypto.randomUUID()) {
@@ -829,7 +864,7 @@ async function submitJob(route, id = crypto.randomUUID()) {
       body: JSON.stringify({ request: id }),
     });
     if (response.status === 409 && route.endsWith("/resume")) {
-      card("No saved step available", "Start a fresh demo with mango studio --doodle-jobs in your terminal.");
+      card("No saved step available");
       return;
     }
     if (response.status === 409) return connect();
@@ -837,7 +872,7 @@ async function submitJob(route, id = crypto.randomUUID()) {
     const { job } = await response.json();
     watch(job);
   } catch {
-    card("Connection interrupted", "Check your terminal and retry this request.", "Retry", () => submitJob(route, id));
+    card("Connection interrupted", "Retry", () => submitJob(route, id));
   }
 }
 
@@ -848,27 +883,27 @@ async function watch(job) {
     if (update.state === "completed") {
       stream?.close();
       trialActive = false;
+      if (previewReady) previewCamera = view.save();
       get("intro").hidden = true;
       delete document.body.dataset.trial;
       switchRun(update.run);
     } else if (update.state === "interrupted") {
       stream?.close();
-      card("Build stopped", "Your work is saved. Pick up where you left off.", "Resume", () => submitJob(route + "/resume"));
+      card("Build stopped", "Resume", () => submitJob(route + "/resume"));
     } else if (update.state === "failed") {
       stream?.close();
-      card("Doodle couldn’t finish", "Start a fresh demo with mango studio --doodle-jobs in your terminal.");
+      card("Doodle couldn’t finish");
     } else if (update.state === "stopping") {
-      card("Stopping Doodle…", "Waiting for the current step to close.");
+      card("Stopping Doodle…");
     } else {
-      card("Building Doodle", update.stage === "cad"
-        ? "Putting the parts together and testing the drawing in simulation."
-        : "Getting the parts ready.", "Stop", () => submitJob(route + "/stop"));
+      card(update.stage === "cad" ? "Building Doodle" : "Getting ready", "Stop", () => submitJob(route + "/stop"));
     }
   }
   try {
     const response = await fetch(route);
     if (!response.ok) return disconnected();
     const current = await response.json();
+    if (current.state !== "completed") preview();
     show(current);
     if (["completed", "interrupted", "failed"].includes(current.state)) return;
     const source = new EventSource(route + "/events?after=" + current.sequence);
@@ -887,7 +922,6 @@ async function watch(job) {
 async function connect() {
   demo = true;
   trialActive = true;
-  get("intro").hidden = false;
   document.body.dataset.trial = "true";
   canvas.style.visibility = "hidden";
   get("name").textContent = "Doodle";
@@ -897,7 +931,8 @@ async function connect() {
     const session = await response.json();
     token = session.token;
     if (session.job) return watch(session.job);
-    card("Meet Doodle", "Two wheels, one pen. Make a 3D model of a little robot that draws a square.",
+    preview();
+    card("Meet Doodle",
       "Try Doodle", () => submitJob("jobs"));
   } catch {
     disconnected();
