@@ -21,6 +21,8 @@ To try it directly from the repo without adding a command to your PATH, run `uv 
 4. **Stop** pauses work. Use **Resume** to continue, or refresh the page to reconnect. If Mango cannot complete the design, select **Edit** to add a correction. Only the latest version accepts changes.
 5. Copy the printed `mango studio --design ID` command to return later. Browser projects live in `~/.mango/studio/designs/ID/project`. The adjacent journal tracks jobs. Existing folders opened with `mango studio PROJECT` remain read-only.
 
+When the newest build fails its checks, Studio keeps the last reviewable version open and offers **See what failed**. The failed run is labelled "failed". Review its checks, explore its parts and play its motion to the failure marks. It cannot be approved. **Back to run NNN** returns to the reviewable version, Changes always start from that version, so Studio offers to open it before taking a request. **Review → History** lists failed runs as "Failed · not reviewable". A build that stopped before it made a model shows its error and checks only.
+
 ## Change one part
 
 Select a part on the model or choose it from **Explore parts**. On the latest version, select **Change this part**. Check the name above the prompt, then type a change like “Make it 70 mm wide.” Clear the name with × to return to a whole-design request. Mango asks the designer to preserve unrelated parts. Review the assembly for other changes.

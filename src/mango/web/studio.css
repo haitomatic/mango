@@ -182,6 +182,14 @@ canvas:active {
   border-radius: 8px;
   max-width: 90%;
 }
+#empty {
+  position: absolute;
+  top: 40%;
+  width: 100%;
+  margin: 0;
+  text-align: center;
+  color: var(--soft);
+}
 #result {
   position: absolute;
   top: 24px;

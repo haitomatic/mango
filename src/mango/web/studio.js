@@ -11,13 +11,13 @@ import { viewport } from "./viewport.js";
 /** @typedef {{title:string,detail:string,status:string,tier:number,requirement?:string|null,
  * requirement_text?:string|null,checks:string[],parts:string[],evidence?:string,sources:string[],action:string}} Finding */
 /** @typedef {{state:string,revision:string,headline:string,finding:Finding|null,facts:Row[],
- * actions:{id:string,label:string}[],approval:{allowed:boolean,reason:string},counts:Record<string,number>,
+ * actions:{id:string,label:string,run?:string}[],approval:{allowed:boolean,reason:string},counts:Record<string,number>,
  * findings:Finding[],checks:Row[],candidate:string,run:string}} Decision */
 /** @typedef {{id:string,candidate:string,approved:boolean,current:boolean}} Run */
 /** @typedef {{candidate:string,history:Run[],intent:string,downloads:string[],requirements:{id:string,text:string}[],
  * decision:Decision,balance?:Balance,costs?:{lines:Cost[],known_subtotal_cents:number|null,basis:string,unpriced:string[]},
  * energy?:{duration_s:number,peak_rpm:number,energy_wh:number[]|null,repeat_runtime_h:number[]|null,auxiliary_a:number|null},
- * motion?:boolean}} Summary */
+ * motion?:boolean,attempt?:string|null,attempts?:{id:string,attempt:string}[],geometry?:boolean,name?:string|null}} Summary */
 /** @typedef {{at_s:number,label:string,kind:string,check?:string}} Moment */
 /** @typedef {{available:boolean,reason?:string,duration_s:number,timestep_s:number,samples:number,
  * trace:Record<string,number[]>,tool:{part:string,at:number[]}|null,
@@ -200,6 +200,9 @@ function result() {
       inspect: (e) => inspect(e.currentTarget),
       export: (e) => start(exportView(), e.currentTarget),
       latest: () => switchRun(runs[0].id),
+      // A failed run and the reviewable run name each other. Both open read-only.
+      attempt: () => switchRun(action.run),
+      reviewable: () => switchRun(action.run),
     }[action.id];
     const label = {inspect: "Explore parts", export: "Files"}[action.id] || action.label;
     if (handler) button(label, row, handler, index || document.body.dataset.design ? "" : "primary").dataset.action = action.id;
@@ -367,7 +370,7 @@ function partView(id) {
           composer.selectPart({ id, name: named(id), base: info.candidate });
         }, "primary");
       }
-      if (runs.some(row => Number(row.id) < Number(run))) {
+      if (!info.attempt && runs.some(row => Number(row.id) < Number(run))) {
         button("Compare", changes, () => comparePart(id, run));
       }
       const details = node("details", "", block);
@@ -482,7 +485,7 @@ function reviewView() {
       }
       const links = node("div", "", body, "rows");
       if (info.costs) button("Estimated cost", links, () => push(costsView()));
-      if (runs.length > 1) button("History", links, () => push(historyView()));
+      if (runs.length + (info.attempts?.length ?? 0) > 1) button("History", links, () => push(historyView()));
       button("Technical details", links, () => push(technicalView())).dataset.action = "details";
     },
   };
@@ -521,7 +524,8 @@ function technicalView() {
       const tasks = [
         ["Checks", `${counts.fail} failed · ${counts.manual} open · ${counts.pass} passed`, checksView],
         ["Costs", info.costs ? costLine() : "No saved estimate", costsView],
-        ["History", `${runs.length} reviewable run${runs.length === 1 ? "" : "s"}`, historyView],
+        ["History", `${runs.length} reviewable run${runs.length === 1 ? "" : "s"}` +
+          (info.attempts?.length ? ` · ${info.attempts.length} failed` : ""), historyView],
       ];
       for (const [title, note, make] of tasks) {
         const item = button("", list, () => push(make()));
@@ -621,10 +625,15 @@ function historyView() {
     render(body) {
       const list = node("div", "", body, "rows");
       list.dataset.rows = "runs";
-      for (const row of runs) {
+      // Failed runs that kept their evidence sit among the reviewable ones, newest first.
+      const failed = (info.attempts ?? []).map((row) => ({ id: row.id, failed: true }));
+      const rows = [...runs, ...failed].sort((a, b) => Number(b.id) - Number(a.id));
+      for (const row of rows) {
         const item = button("", list, () => switchRun(row.id));
         node("span", "Run " + row.id, item);
-        const notes = [row.current ? "Latest" : "Previous revision", row.approved ? "Approved" : ""];
+        const notes = "failed" in row
+          ? ["Failed · not reviewable"]
+          : [row.current ? "Latest" : "Previous revision", row.approved ? "Approved" : ""];
         node("small", notes.filter(Boolean).join(" · "), item);
         if (row.id === run) item.setAttribute("aria-current", "true");
       }
@@ -1059,10 +1068,12 @@ function switchRun(id) {
 async function load() {
   const n = ++request;
   const message = get("message");
-  const fromDemo = message.contains(document.activeElement);
+  // A run opened from the result card or the demo keeps keyboard focus on the new result's actions.
+  const fromDemo = message.contains(document.activeElement) || get("actions").contains(document.activeElement);
   message.hidden = false;
   message.textContent = "Reading assembly…";
   canvas.style.visibility = "hidden";
+  get("empty").hidden = true;
   stopMotion(false);
   const keep = stack.at(-1)?.title ?? "";
   const keepOpener = opener;
@@ -1076,22 +1087,25 @@ async function load() {
   try {
     const summary = await read((run || "latest") + "/summary");
     if (n !== request) return;
-    const id = run || summary.history[0].id;
-    const model = await read(id + "/model");
+    const id = run || summary.decision.run;
+    // A build that stopped before CAD has no model. Its summary is the whole diagnosis.
+    const model = summary.geometry === false ? null : await read(id + "/model");
     if (n !== request) return;
     run = id;
     info = summary;
     runs = summary.history;
-    parts = view.load(model);
-    frameOrigin = Array.isArray(model.origin_mm) ? model.origin_mm : null;
+    parts = view.load(model ?? { size: [1, 1, 1], meshes: [] });
+    frameOrigin = Array.isArray(model?.origin_mm) ? model.origin_mm : null;
     if (previewCamera) {
       view.restore(previewCamera);
       previewCamera = null;
     }
-    get("name").textContent = model.name;
-    document.title = model.name + " · Mango Studio";
+    const name = model?.name ?? summary.name ?? "Assembly";
+    get("name").textContent = name;
+    document.title = name + " · Mango Studio";
     result();
-    canvas.style.visibility = "visible";
+    canvas.style.visibility = model ? "visible" : "hidden";
+    get("empty").hidden = Boolean(model);
     message.hidden = true;
     if (fromDemo) get("actions").querySelector("button")?.focus({ preventScroll: true });
     say(simpleReview() ? overview() : info.decision.headline);
@@ -1141,6 +1155,7 @@ async function refresh() {
     else if (stack.length) close();
     info = null;
     canvas.style.visibility = "hidden";
+    get("empty").hidden = true;
     get("result").hidden = true;
     get("message").hidden = false;
     get("message").textContent = error.message;

@@ -36,11 +36,13 @@ ACTIONS = {
     "pending": ("resume", "discard", "review"),
     "missing": ("rebuild", "review", "latest"),
     "stale": ("rebuild", "review", "revise", "inspect", "export"),
-    "previous": ("latest", "review", "inspect", "export"),
+    "previous": ("latest", "attempt", "review", "inspect", "export"),
     "failed": ("revise", "review", "inspect", "open", "export"),
     "ready": ("review", "revise", "inspect", "open", "export"),
     "approved": ("review", "revise", "inspect", "open", "export"),
 }
+# A failed run opened for its recorded evidence. It is never revised, exported or approved there.
+ATTEMPT_ACTIONS = ("review", "inspect", "reviewable")
 LABELS = {
     "rebuild": "Rebuild",
     "revise": "Revise",
@@ -48,12 +50,14 @@ LABELS = {
     "resume": "Resume",
     "discard": "Discard",
     "latest": "Return to latest",
+    "attempt": "See what failed",
+    "reviewable": "Back to the reviewable run",
     "inspect": "Inspect",
     "open": "Open 3D",
     "export": "Export draft",
 }
 TERMINAL = frozenset({"review", "revise", "open", "resume", "discard", "rebuild"})
-BROWSER = frozenset({"review", "inspect", "export", "latest"})
+BROWSER = frozenset({"review", "inspect", "export", "latest", "attempt", "reviewable"})
 
 
 def humanize(key):
@@ -333,6 +337,9 @@ def decide(snapshot, plan=None, studies=None, surface=TERMINAL):
     snapshot: run, candidate, status (the report's), checks, error, pending, approved,
     freshness ("current", "changed" or "previous"), latest and missing artifact names. building is
     true while a build writes review.md and preview.html, before its candidate ID exists.
+    latest_attempt names a newer failed run whose evidence was recorded. attempt is true when the
+    snapshot is that failed run itself, with geometry false when it stopped before any, and
+    reviewable naming the newest run that can be reviewed instead.
     plan: the run's plan, for requirements and declared checks. studies: optional balance,
     costs, energy and components data from the same run. surface: the actions it can show.
     """
@@ -348,8 +355,15 @@ def decide(snapshot, plan=None, studies=None, surface=TERMINAL):
         finding = groups[0]
     review = finding["action"] if finding else "Review"
     actions = []
-    for key in ACTIONS[state]:
+    attempt = bool(snapshot.get("attempt"))
+    # Actions that open another run name it, so a surface never has to guess which.
+    targets = {"attempt": snapshot.get("latest_attempt"), "reviewable": snapshot.get("reviewable")}
+    for key in ATTEMPT_ACTIONS if attempt else ACTIONS[state]:
         if key == "latest" and (snapshot.get("latest_failed") or not snapshot.get("latest")):
+            continue
+        if key in targets and not targets[key]:
+            continue
+        if key == "inspect" and snapshot.get("geometry") is False:
             continue
         if key in surface and len(actions) < 3:
             label = review if key == "review" else LABELS[key]
@@ -357,13 +371,17 @@ def decide(snapshot, plan=None, studies=None, surface=TERMINAL):
                 label = "Export files"
             if key == "rebuild" and state == "draft":
                 label = "Build"
-            actions.append({"id": key, "label": label})
+            if key == "reviewable":
+                label = f"Back to run {targets[key]}"
+            actions.append({"id": key, "label": label, **({"run": targets[key]} if key in targets else {})})
     run, candidate = snapshot.get("run"), snapshot.get("candidate")
     label = f"Run {run}" if run else "No run"
     if state == "approved":
         label += " · approved"
     elif state == "previous":
         label += " · previous revision"
+    elif attempt:
+        label += " · failed"
     allowed = state == "ready"
     return {
         "format_version": FORMAT,
@@ -378,7 +396,7 @@ def decide(snapshot, plan=None, studies=None, surface=TERMINAL):
         "actions": actions,
         "approval": {
             "allowed": allowed,
-            "reason": "" if allowed else {
+            "reason": "" if allowed else "A failed run cannot be approved." if attempt else {
                 "approved": "This run is already approved.",
                 "failed": "Failed checks block approval.",
             }.get(state, "Only the latest current run can be approved."),

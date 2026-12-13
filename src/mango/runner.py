@@ -21,6 +21,7 @@ decision = skill_module("decision")
 STATE = ".mango.json"
 PENDING = {"design", "publish", "build", "demo"}
 STUDIES = ("balance", "costs", "energy")
+ATTEMPT = "attempt.json"  # A failed run's file hashes. Never a candidate, never approvable.
 
 
 class DesignChanged(ValueError):
@@ -105,6 +106,32 @@ def _read(path: Path) -> dict:
     return data
 
 
+def attempt_files(data: bytes, run: str) -> dict[str, str]:
+    """The file hashes a failed run's attempt record lists. ValueError when it is not one."""
+    record = json.loads(data)
+    files = record.get("files") if isinstance(record, dict) else None
+    if (
+        not isinstance(files, dict)
+        or record.get("format_version") != 1
+        or record.get("run") != run
+        or record.get("status") != "failed"
+        or ATTEMPT in files
+        or not all(isinstance(k, str) and isinstance(v, str) and len(v) == 64 for k, v in files.items())
+    ):
+        raise ValueError(f"Run {run} has an unsupported attempt record")
+    return files
+
+
+def attempt_id(run: Path) -> str | None:
+    """Name a failed run's recorded evidence like a candidate: run number and record digest."""
+    record = run / ATTEMPT
+    if record.is_symlink() or not record.is_file():
+        return None
+    data = record.read_bytes()
+    attempt_files(data, run.name)
+    return f"{run.name}-{hashlib.sha256(data).hexdigest()[:12]}"
+
+
 def pending(project: Path) -> str:
     """Describe the change a session is still working on. Read as data, never executed."""
     with suppress(OSError, ValueError, TypeError):
@@ -116,19 +143,25 @@ def pending(project: Path) -> str:
 
 
 def history(project: Path) -> list[dict]:
-    """Every run, newest first, with the status and ID it recorded. Only the latest is rechecked."""
+    """Every run, newest first, with the status and ID it recorded. Only the latest is rechecked.
+
+    A failed run that recorded its evidence carries an attempt ID instead of a candidate.
+    """
     runs = project / "runs"
     if runs.is_symlink() or not runs.is_dir():
         return []
     rows = []
     numbered = [p for p in runs.iterdir() if p.name.isdecimal() and p.is_dir() and not p.is_symlink()]
     for path in sorted(numbered, key=lambda p: int(p.name), reverse=True):
-        row = {"run": path.name, "status": "incomplete", "candidate": None, "archive": None}
+        row = {"run": path.name, "status": "incomplete", "candidate": None, "attempt": None, "archive": None}
         with suppress(OSError, ValueError, TypeError):
             row["status"] = str(_read(path / "report.json").get("status", "incomplete"))
         manifest = path / "manifest.json"
         if row["status"] == "review" and manifest.is_file() and not manifest.is_symlink():
             row["candidate"] = f"{path.name}-{_digest(manifest)[:12]}"
+        elif row["status"] == "failed":
+            with suppress(OSError, ValueError, TypeError):
+                row["attempt"] = attempt_id(path)
         archive = project / "releases" / f"v{path.name}.zip"
         if archive.is_file() and not archive.is_symlink():
             row["archive"] = archive

@@ -14,6 +14,7 @@ import subprocess
 import sys
 import textwrap
 from collections import Counter
+from contextlib import suppress
 from datetime import UTC, datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -26,6 +27,8 @@ from plan import PLAN_FORMAT, REPORT_FORMAT, format_version, require, validate
 SCRIPTS = Path(__file__).resolve().parent
 SOURCES = ("intent.txt", "plan.json", "model.py", "guide.md")
 OPTIONAL = ("components.json",)  # Kept by people. Every build snapshots it when present.
+ATTEMPT = "attempt.json"  # A failed run's record, in place of manifest.json
+ATTEMPT_FORMAT = 1
 
 
 def say(label, detail):
@@ -87,6 +90,17 @@ def digest(data):
 
 def manifest(root, paths):
     return {p.relative_to(root).as_posix(): digest(p.read_bytes()) for p in paths}
+
+
+def record_attempt(run):
+    """List a failed run's files by hash so its evidence can be reviewed as recorded.
+
+    Candidate discovery, approval and release read only manifest.json, so this record can never
+    make a failed run reviewable or approvable. It pins whatever the run kept: the report, the
+    source snapshot and, when the build got that far, geometry, preview and motion trace.
+    """
+    listing = manifest(run, (p for p in files(run) if p != run / ATTEMPT))
+    dump(run / ATTEMPT, {"format_version": ATTEMPT_FORMAT, "run": run.name, "status": "failed", "files": listing})
 
 
 def latest(project):
@@ -402,11 +416,15 @@ def build(project):
         write_preview(run / "preview.html", plan["name"], parts, labels, summary)
         review(run, plan, report, summary, simulation, records, electrical, motion_energy)
         dump(run / "report.json", report)
-        if not failed:
+        if failed:
+            record_attempt(run)
+        else:
             dump(run / "manifest.json", manifest(run, files(run)))
     except Exception as exc:
         failure = {"format_version": REPORT_FORMAT, "status": "failed", "error": str(exc)}
         dump(run / "report.json", failure)
+        with suppress(OSError, ValueError):  # A run holding links stays unrecorded. Keep the error.
+            record_attempt(run)
         raise
     say("Review", run / "review.md")
     say("3D view", run / "preview.html")

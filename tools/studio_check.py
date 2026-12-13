@@ -532,6 +532,7 @@ def motion_playback(page, url, out, label, project):
     s.tab_to("a.dataset.action === 'review'")
     s.key("Enter")
     s.tab_to("a.dataset.action === 'motion'")
+    panel = page.evaluate("document.getElementById('panel-title').textContent")
     s.key("Enter")
     page.wait("!document.getElementById('playbar').hidden")
     s.expect("Playback starts paused with focus on Play",
@@ -601,7 +602,8 @@ def motion_playback(page, url, out, label, project):
     s.expect("Pause stops it partway",
              "document.getElementById('play').textContent === 'Play' && !document.getElementById('clock').textContent.startsWith('0.00 s')")
     s.key("Escape")
-    s.expect("Escape returns to Review", "document.getElementById('panel-title').textContent === 'Review'")
+    s.expect("Escape returns to the panel it started from",
+             f"document.getElementById('panel-title').textContent === {json.dumps(panel)}")
     s.expect("Focus returns to Play motion", "document.activeElement.dataset.action === 'motion'")
     s.key("Escape")
     s.expect("The camera and parts are restored", s.same("start"))
@@ -614,7 +616,7 @@ def motion_playback(page, url, out, label, project):
     emulate(page, "phone-390")
     page.send("Page.navigate", url=url)
     ready(page)
-    page.tap("#actions button.primary")
+    page.tap("#actions [data-action=review]")
     page.evaluate(FRAME)
     page.tap("[data-action=motion]")
     page.wait("!document.getElementById('playbar').hidden")
@@ -625,15 +627,80 @@ def motion_playback(page, url, out, label, project):
     return {"steps": s.count, "checks": s.checks, "project_unchanged": True}
 
 
-def tasks(page, url, out, label, project):
-    found = {}
-    for name, task in (("keyboard review", keyboard_review), ("keyboard part", keyboard_part)):
-        found[name] = task(page, url)
-    found["touch"] = touch_review(page, url, out, label)
-    found["sources"] = sources(page, url)
-    found["access"] = access(page, url, out, label)
-    found["motion"] = motion_playback(page, url, out, label, project)
-    return found
+def failed_run(page, url, out, label, project):
+    """Open the newest failed run from the reviewable one, review it and return, keyboard only.
+
+    The failed run must say it failed and offer no approval. When it kept a replay, Page Up on its
+    timeline must reach the first recorded failure. Nothing in the project may change.
+    """
+    emulate(page, "desktop-1440")
+    page.send("Page.navigate", url=url)
+    ready(page)
+    attempts = page.evaluate("fetch('attempts').then((r) => r.json())")
+    reviewable = page.evaluate("fetch('runs').then((r) => r.json())")
+    if not attempts or not reviewable or int(attempts[0]["id"]) < int(reviewable[0]["id"]):
+        return {"skipped": "no failed run newer than the reviewable one"}
+    failed, back = attempts[0]["id"], reviewable[0]["id"]
+    record = project / "runs" / failed / "simulation.json"
+    timed = []
+    if record.is_file():
+        metrics = json.loads(record.read_text(encoding="utf-8")).get("metrics", {})
+        timed = sorted((m["failed_at_s"], key) for key, m in metrics.items() if m.get("failed_at_s") is not None)
+    before = files_state(project)
+    s = Steps(page)
+    s.tab_to("a.dataset.action === 'attempt'")
+    s.key("Enter")
+    page.wait(f"document.getElementById('revision').textContent === 'Run {failed} · failed'")
+    ready(page)
+    s.expect("Focus stays on the result", "!!document.activeElement.closest('#actions')")
+    s.expect("No approval or export is offered",
+             "![...document.querySelectorAll('#actions button')].some((b) => /Approve|Export|Files/.test(b.textContent))")
+    page.screenshot(out / f"{label}-failed.png")
+    s.tab_to("a.dataset.action === 'review'")
+    s.key("Enter")
+    s.expect("Review says a failed run cannot be approved",
+             "/A failed run cannot be approved/.test(document.getElementById('body').innerText)")
+    if timed:
+        s.tab_to("a.dataset.action === 'motion'")
+        s.key("Enter")
+        page.wait("!document.getElementById('playbar').hidden")
+        s.tab_to("a.id === 'time'")
+        first, key = timed[0]
+        name = key.replace("_", " ").capitalize()
+        for _ in range(12):
+            if page.evaluate(f"/{name} fails/.test(document.getElementById('time').getAttribute('aria-valuetext'))"):
+                break
+            s.key("PageUp")
+        s.expect(f"Page Up reaches the first failure, {key} at {first} s",
+                 f"/{name} fails/.test(document.getElementById('time').getAttribute('aria-valuetext'))")
+        page.screenshot(out / f"{label}-failed-motion.png")
+        s.key("Escape")
+    s.key("Escape")
+    s.tab_to("a.dataset.action === 'reviewable'")
+    s.key("Enter")
+    page.wait(f"document.getElementById('revision').textContent.startsWith('Run {back}')")
+    s.expect("Back returns to the reviewable run", "document.activeElement.dataset.action === 'attempt'")
+    for check in s.checks:
+        if not check["ok"]:
+            raise AssertionError(check["check"])
+    if before != files_state(project):
+        raise AssertionError("Reviewing the failed run changed the project")
+    return {"steps": s.count, "checks": s.checks, "project_unchanged": True}
+
+
+TASKS = {
+    "keyboard review": lambda page, url, out, label, project: keyboard_review(page, url),
+    "keyboard part": lambda page, url, out, label, project: keyboard_part(page, url),
+    "touch": lambda page, url, out, label, project: touch_review(page, url, out, label),
+    "sources": lambda page, url, out, label, project: sources(page, url),
+    "access": lambda page, url, out, label, project: access(page, url, out, label),
+    "motion": motion_playback,
+    "failed run": failed_run,
+}
+
+
+def tasks(page, url, out, label, project, only=None):
+    return {name: task(page, url, out, label, project) for name, task in TASKS.items() if not only or name in only}
 
 
 def main(argv=None):
@@ -641,7 +708,8 @@ def main(argv=None):
     parser.add_argument("projects", nargs="+", type=Path)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--chrome")
-    parser.add_argument("--tasks", action="store_true", help="also run the W1.1 review tasks")
+    parser.add_argument("--tasks", action="store_true", help="also run the review tasks")
+    parser.add_argument("--task", action="append", choices=sorted(TASKS), help="run only this task (repeatable)")
     opts = parser.parse_args(argv)
     from mango import studio
 
@@ -660,8 +728,8 @@ def main(argv=None):
                     page.send("Page.enable")
                     label = project.resolve().name
                     entry = {"layout": baseline(page, url, opts.out, label)}
-                    if opts.tasks:
-                        entry["tasks"] = tasks(page, url, opts.out, label, project.resolve())
+                    if opts.tasks or opts.task:
+                        entry["tasks"] = tasks(page, url, opts.out, label, project.resolve(), opts.task)
                     report[label] = entry
                 finally:
                     httpd.shutdown()

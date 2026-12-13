@@ -60,13 +60,14 @@ def optional(run, name, hashes, missing):
         return None
 
 
-def artifact(run, name, candidate, context=None, history=None):
-    manifest = read(run, "manifest.json")
-    if candidate != run.name + "-" + hashlib.sha256(manifest).hexdigest()[:12]:
+def artifact(run, name, identity, context=None, history=None, failed=None, attempt=False):
+    """One route of a run, pinned by its candidate's manifest or, for a failed run, its record."""
+    listing = read(run, runner.ATTEMPT if attempt else "manifest.json")
+    if identity != run.name + "-" + hashlib.sha256(listing).hexdigest()[:12]:
         raise ValueError("Run changed. Restart Studio.")
-    hashes = json.loads(manifest)
-    if name == "manifest.json":
-        return manifest
+    hashes = runner.attempt_files(listing, run.name) if attempt else json.loads(listing)
+    if name == "manifest.json" and not attempt:
+        return listing
     if name in DOWNLOADS:
         return read(run, name, hashes)
     if name == "model":
@@ -78,14 +79,19 @@ def artifact(run, name, candidate, context=None, history=None):
     if name != "summary":
         raise ValueError("Unknown artifact")
     report = json.loads(read(run, "report.json", hashes))
+    checks = report["checks"] if not attempt else report.get("checks") or []  # A stopped build has none
     summary = {
-        "candidate": candidate,
+        "candidate": None if attempt else identity,
+        "attempt": identity if attempt else None,
         "history": history,
-        "intent": read(run, "source/intent.txt", hashes).decode(),
-        "checks": report["checks"],
+        "attempts": failed or [],
+        "intent": read(run, "source/intent.txt", hashes).decode() if "source/intent.txt" in hashes else "",
+        "checks": checks,
         "downloads": sorted(DOWNLOADS.intersection(hashes)),
         # Playback is offered when the build recorded a replay. RUN/motion checks it when asked.
         "motion": {"simulation.json", "trace.csv"} <= set(hashes),
+        # A build that stopped before CAD leaves a diagnostic summary only.
+        "geometry": "preview.html" in hashes,
     }
     missing, studies = [], {}
     plan = optional(run, "source/plan.json", hashes, missing) or {}
@@ -97,13 +103,17 @@ def artifact(run, name, candidate, context=None, history=None):
     if records is not None:
         studies["components"] = records
     summary["requirements"] = plan.get("requirements", [])
+    summary["name"] = plan.get("name")
     state = {
         "run": run.name,
-        "candidate": candidate,
+        "candidate": summary["candidate"],
         "status": report.get("status"),
-        "checks": report["checks"],
+        "checks": checks,
+        "error": report.get("error"),
         **(context or {}),
     }
+    if attempt:
+        state.update(attempt=True, geometry=summary["geometry"])
     state["missing"] = missing + state.get("missing", [])
     summary["decision"] = runner.decision.decide(state, plan, studies, runner.decision.BROWSER)
     return encode(summary)
@@ -132,14 +142,20 @@ def approved(project, number, candidate):
     return False
 
 
-def discover(project, runs):
-    """Add reviewable runs built since the last look. A listed run keeps its first candidate."""
+def discover(project, runs, attempts):
+    """Add runs built since the last look. A listed run keeps the first ID it was listed with.
+
+    Reviewable runs are keyed to their candidate. Failed runs that recorded their evidence are
+    keyed to their attempt record instead, and are never offered for approval.
+    """
     for row in runner.history(project):
-        if row["candidate"] and row["run"] not in runs:
+        if row["candidate"] and row["run"] not in runs and row["run"] not in attempts:
             runs[row["run"]] = row["candidate"]
+        elif row["attempt"] and row["run"] not in attempts and row["run"] not in runs:
+            attempts[row["run"]] = row["attempt"]
 
 
-def contexts(project, runs):
+def contexts(project, runs, attempts):
     """Check each run's freshness now. Only the newest run can be current."""
     latest = runner.snapshot(project)
     newest = latest.run.name if latest.run else None
@@ -148,6 +164,8 @@ def contexts(project, runs):
         context = {"approved": approved(project, number, candidate)}
         if number != newest:
             context.update(freshness="previous", latest=newest, latest_failed=newest not in runs)
+            if newest in attempts:
+                context["latest_attempt"] = newest
         else:
             context.update(freshness=latest.freshness, pending=latest.pending)
             if latest.missing:
@@ -159,9 +177,9 @@ def contexts(project, runs):
 def server(project, *, trial=None):
     if trial is not None and project != trial.project:
         raise ValueError("Trial workspace mismatch")
-    runs = {}
-    discover(project, runs)
-    if not runs and trial is None:
+    runs, attempts = {}, {}
+    discover(project, runs, attempts)
+    if not runs and not attempts and trial is None:
         raise ValueError("Build a reviewable run before opening Studio.")
     # Request threads share the run map. Each reads it under the lock and never sees a half update.
     guard = threading.Lock()
@@ -169,9 +187,10 @@ def server(project, *, trial=None):
     def current():
         """Every known run, newest first, with freshness checked at the time of the request."""
         with guard:
-            discover(project, runs)
+            discover(project, runs, attempts)
             known = dict(sorted(runs.items(), key=lambda item: int(item[0]), reverse=True))
-        return known, contexts(project, known)
+            failed = dict(sorted(attempts.items(), key=lambda item: int(item[0]), reverse=True))
+        return known, failed, contexts(project, known, failed)
 
     def listing(known, found):
         return [
@@ -225,22 +244,29 @@ def server(project, *, trial=None):
                     data = (SKILL / "scripts/raster.js").read_bytes()
                     mime = "text/javascript"
                 elif route == "runs":
-                    data = encode(listing(*current()))
+                    known, _, found = current()
+                    data = encode(listing(known, found))
+                elif route == "attempts":
+                    data = encode([{"id": k, "attempt": v} for k, v in current()[1].items()])
                 else:
                     number, _, name = route.partition("/")
-                    context = history = None
+                    context = history = failed = None
                     if name == "summary":
                         # One freshness check supplies both the active decision and its history.
-                        known, found = current()
-                        if number == "latest":
-                            number = next(iter(known), None)
-                        candidate = known[number]
-                        context = found[number]
+                        known, failed, found = current()
+                        if number == "latest":  # The newest reviewable run, else the newest failure
+                            number = next(iter(known), None) or next(iter(failed), None)
+                        attempt = number not in known
+                        identity = failed[number] if attempt else known[number]
+                        context = {"reviewable": next(iter(known), None)} if attempt else found[number]
                         history = listing(known, found)
+                        failed = [{"id": k, "attempt": v} for k, v in failed.items()]
                     else:
                         with guard:
-                            candidate = runs[number]
-                    data = artifact(project / "runs" / number, name, candidate, context, history)
+                            attempt = number not in runs
+                            identity = attempts[number] if attempt else runs[number]
+                    run = project / "runs" / number
+                    data = artifact(run, name, identity, context, history, failed, attempt)
                     if name in DOWNLOADS or name == "manifest.json":
                         mime = "application/octet-stream"
                         download = name
