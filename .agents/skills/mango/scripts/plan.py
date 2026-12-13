@@ -4,11 +4,16 @@ import math
 import re
 
 # Formats this version reads and writes. Files without format_version are legacy 0.1.0 data.
-# Plan format 2 adds the optional motion section. Format 1 plans are valid format 2 plans.
-PLAN_FORMAT = 2
+# Plan format 2 adds the optional motion section and format 3 its obstacles. Each format reads
+# the plans of the formats before it.
+PLAN_FORMAT = 3
 REPORT_FORMAT = 1
 RESERVED_PARTS = {"assembly", "format_version"}
 MOTION_FORMAT = 2
+OBSTACLE_FORMAT = 3
+MOTION_FIELDS = {
+    "frame", "joints", "actuators", "drive", "contacts", "tool", "commands", "target", "obstacles"
+}  # fmt: skip
 FORWARD = {"+x": (1.0, 0.0, 0.0), "-x": (-1.0, 0.0, 0.0), "+y": (0.0, 1.0, 0.0), "-y": (0.0, -1.0, 0.0)}
 UP = (0.0, 0.0, 1.0)
 EXACT = 1e-6  # Declared dimensions must agree to within kernel noise
@@ -149,6 +154,9 @@ def motion(plan):
     if spec is None:
         return None
     require(isinstance(spec, dict), "motion must be an object")
+    # Misspelt fields would otherwise be ignored, and the checks they ask for silently skipped.
+    unknown = sorted(set(spec) - MOTION_FIELDS)
+    require(not unknown, f"motion has unknown fields {', '.join(unknown)}")
     params = plan["parameters"]
     parts = {p["id"] for p in plan["parts"]}
     requirements = {r["id"] for r in plan["requirements"]}
@@ -304,6 +312,11 @@ def motion(plan):
         points = [vector(p, params, f"motion.target.path[{i}]", 2) for i, p in enumerate(path)]
         target = {"requirement": target["requirement"], "tolerance": tolerance, "path": points}
 
+    obstacles = {}
+    for obstacle in records(spec, "obstacles") if "obstacles" in spec else []:
+        obstacles[obstacle["id"]] = resolve_obstacle(obstacle, params, requirements)
+    require(not obstacles or commands, "motion.obstacles needs commands to replay")
+
     return {
         "forward": forward,
         "joints": joints,
@@ -313,7 +326,42 @@ def motion(plan):
         "tool": tool,
         "commands": commands,
         "target": target,
+        "obstacles": obstacles,
     }
+
+
+def resolve_obstacle(obstacle, params, requirements):
+    """A box or upright cylinder that stands on or above the ground, linked to a requirement."""
+    key = obstacle["id"]
+    where = f"Obstacle {key}"
+    unknown = sorted(set(obstacle) - {"id", "requirement", "clearance", "box", "cylinder"})
+    require(not unknown, f"{where} has unknown fields {', '.join(unknown)}")
+    require(obstacle.get("requirement") in requirements, f"{where} needs a requirement ID")
+    clearance = quantity(obstacle.get("clearance", 0), params, f"{where} clearance")
+    require(clearance >= 0, f"{where} needs a clearance of 0 mm or more")
+    shapes = [name for name in ("box", "cylinder") if name in obstacle]
+    require(len(shapes) == 1, f"{where} needs either a box or a cylinder")
+    resolved = {"requirement": obstacle["requirement"], "clearance": clearance}
+    if shapes == ["box"]:
+        box = obstacle["box"]
+        require(isinstance(box, dict) and set(box) == {"min", "max"}, f"{where} box needs min and max")
+        low = vector(box["min"], params, f"{where} box min")
+        high = vector(box["max"], params, f"{where} box max")
+        require(all(a < b for a, b in zip(low, high)), f"{where} box needs min below max on every axis")
+        require(low[2] >= -EXACT, f"{where} must stand on or above the ground, at Z = 0 or higher")
+        resolved["box"] = (low, high)
+    else:
+        cylinder = obstacle["cylinder"]
+        require(
+            isinstance(cylinder, dict) and set(cylinder) == {"at", "radius", "height"},
+            f"{where} cylinder needs at, radius and height",
+        )
+        at = vector(cylinder["at"], params, f"{where} cylinder at", 2)
+        radius = quantity(cylinder["radius"], params, f"{where} cylinder radius")
+        height = quantity(cylinder["height"], params, f"{where} cylinder height")
+        require(radius > 0 and height > 0, f"{where} cylinder needs a positive radius and height")
+        resolved["cylinder"] = (at, radius, height)
+    return resolved
 
 
 def validate(plan):
@@ -322,6 +370,11 @@ def validate(plan):
     require(
         "motion" not in plan or version >= MOTION_FORMAT,
         f"A plan with motion needs format_version {MOTION_FORMAT}, so older Mango refuses it",
+    )
+    require(
+        not (isinstance(plan.get("motion"), dict) and "obstacles" in plan["motion"])
+        or version >= OBSTACLE_FORMAT,
+        f"A plan with motion.obstacles needs format_version {OBSTACLE_FORMAT}, so older Mango refuses it",
     )
     for key in ("assumptions", "interfaces"):
         values = plan.get(key)

@@ -22,6 +22,7 @@ mango = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(mango)
 
 import build123d as cad
+from mango import cli
 from plan import validate
 from synthesize import synthesize
 from verify import motion_checks, print_parts, verify
@@ -173,9 +174,14 @@ class ReviewTests(unittest.TestCase):
 
     def test_motion_matches_exported_solids(self):
         report = mango.load(self.run / "report.json")
+        ids = [row["id"] for row in report["checks"]]
         motion = {row["id"]: row["status"] for row in report["checks"] if row["id"].startswith("motion_")}
         expected = ["drive_left", "drive_right", "track", "contact_glide", "tool", "ground"]
+        expected += ["path", "corners"]  # The replay
         self.assertEqual(motion, {f"motion_{key}": "pass" for key in expected})
+        # The replay follows the measured motion rows, together, before the plan's own checks.
+        first = ids.index("motion_drive_left")
+        self.assertEqual(ids[first : first + len(expected)], [f"motion_{key}" for key in expected])
 
         # The STEP stays as built. Each plan below declares something the solids contradict.
         assembly = cad.import_step(self.run / "assembly.step")
@@ -224,6 +230,9 @@ class ReviewTests(unittest.TestCase):
             "runs/001/assembly.step",
             "runs/001/source/model.py",
             "runs/001/preview.html",
+            "runs/001/simulation.json",
+            "runs/001/trace.csv",
+            "runs/001/trajectory.svg",
         ):
             with self.subTest(filename=filename):
                 path = self.project / filename
@@ -232,6 +241,17 @@ class ReviewTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     mango.inspect_candidate(self.project)
                 path.write_bytes(old)
+
+    def test_replay_records_its_inputs(self):
+        record = mango.load(self.run / "simulation.json")
+        for name in ("source/plan.json", "assembly.step"):
+            self.assertEqual(record["inputs"][name], mango.digest((self.run / name).read_bytes()))
+        listed = mango.load(self.run / "manifest.json")
+        self.assertTrue({"simulation.json", "trace.csv", "trajectory.svg"} <= set(listed))
+        review = (self.run / "review.md").read_text(encoding="utf-8")
+        self.assertIn("[Trajectory](trajectory.svg)", review)
+        self.assertIn("## Motion simulation", review)
+        self.assertIn("Surface friction, wheel slip and traction", review)
 
     def test_detect_interference_then_repair(self):
         plan = read_plan()
@@ -297,6 +317,40 @@ def build(params):
         with self.assertRaises(ValueError):
             mango.build(self.project)
         self.assertEqual(mango.load(self.project / "runs/002/report.json")["status"], "failed")
+
+
+class ReplayTests(unittest.TestCase):
+    """A design whose commands miss the requested path gets no candidate."""
+
+    def setUp(self):
+        work = tempfile.TemporaryDirectory()
+        self.addCleanup(work.cleanup)
+        self.project = Path(work.name) / "doodle"
+        ignore = shutil.ignore_patterns("runs", "releases", "__pycache__")
+        shutil.copytree(DOODLE, self.project, ignore=ignore)
+        self.enterContext(contextlib.redirect_stdout(io.StringIO()))
+
+    def test_wrong_commands_block_the_candidate(self):
+        plan = read_plan()
+        for command in plan["motion"]["commands"][::2]:
+            command["counts"] = {"left_drive": 172, "right_drive": 172}  # 60 mm strokes
+        mango.dump(self.project / "plan.json", plan)
+        self.assertEqual(mango.build(self.project), 1)
+        run = self.project / "runs/001"
+        report = mango.load(run / "report.json")
+        failed = {row["id"]: row["detail"] for row in report["checks"] if row["status"] == "fail"}
+        self.assertEqual(set(failed), {"motion_path", "motion_corners"})
+        self.assertIn("leaves the 1 mm corridor at 0.850 s", failed["motion_path"])
+        self.assertFalse((run / "manifest.json").exists())
+        self.assertTrue((run / "trajectory.svg").exists())  # Kept for the repair
+        with self.assertRaises(ValueError):
+            mango.inspect_candidate(self.project)
+        # Plain output names the failing time and margin.
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            self.assertEqual(cli.main(["--plain", "review", str(self.project)]), 1)
+        self.assertIn("fail       motion_corners  ·  The tool misses corner 3 of 5", out.getvalue())
+        self.assertIn("motion_path: The tool leaves the 1 mm corridor at 0.850 s", err.getvalue())
 
 
 if __name__ == "__main__":

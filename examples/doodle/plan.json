@@ -1,5 +1,5 @@
 {
-  "format_version": 2,
+  "format_version": 3,
   "name": "Doodle",
   "build_volume_mm": [100, 100, 50],
   "assumptions": [
@@ -84,6 +84,6 @@
     {"id": "barrel", "requirement": "R3", "kind": "size", "part": "marker", "axis": "x", "min": 9.99, "max": 10.01},
     {"id": "shim_space", "requirement": "R3", "kind": "gap", "a": "marker", "b": "deck", "min": 0.2, "max": 0.3},
     {"id": "retention", "requirement": "R3", "kind": "review", "method": "Check a printed bore coupon, shim the barrel and verify a pivot leaves a dot without lifting the wheels."},
-    {"id": "trace", "requirement": "R4", "kind": "review", "method": "Run extras/square.py, inspect the corner errors, then measure a physical 50 mm square and the closure gap."}
+    {"id": "trace", "requirement": "R4", "kind": "review", "method": "Draw the square on paper. Compare it with trajectory.svg, then measure each 50 mm side and the closure gap."}
   ]
 }

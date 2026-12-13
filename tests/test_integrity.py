@@ -83,8 +83,9 @@ class FormatTests(unittest.TestCase):
         schema.validate(self.plan)  # Legacy, without a version
         schema.validate({**self.plan, "format_version": 1})
         schema.validate({**self.plan, "format_version": 2})
-        with self.assertRaisesRegex(ValueError, "format 3, newer than this Mango reads.*Nothing was changed"):
-            schema.validate({**self.plan, "format_version": 3})
+        schema.validate({**self.plan, "format_version": 3})
+        with self.assertRaisesRegex(ValueError, "format 4, newer than this Mango reads.*Nothing was changed"):
+            schema.validate({**self.plan, "format_version": 4})
         for bad in ("1", 0, -1, True, 1.0, None):
             with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, "integer format_version"):
                 schema.validate({**self.plan, "format_version": bad})

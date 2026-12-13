@@ -90,7 +90,7 @@ def latest(project):
     return max((int(p.name) for p in runs.iterdir() if p.name.isdecimal()), default=0)
 
 
-def review(run, plan, report):
+def review(run, plan, report, simulation=None):
     with (run / "BOM.csv").open("w", encoding="utf-8", newline="") as out:
         writer = csv.writer(out)
         fields = ("id", "name", "material", "process")
@@ -105,11 +105,17 @@ def review(run, plan, report):
         "",
         *([report["error"], ""] if report.get("error") else []),
         (
-            "[Explore in 3D](preview.html) · [STEP](assembly.step) · [Parts](BOM.csv) · "
+            "[Explore in 3D](preview.html) · "
+            + ("[Trajectory](trajectory.svg) · " if simulation else "")
+            + "[STEP](assembly.step) · [Parts](BOM.csv) · "
             "[Build guide](source/guide.md) · [Original prompt](source/intent.txt)"
         ),
         "",
-        "Automatic checks cover the modeled pose. Manual checks remain open, even after design approval.",
+        (
+            "Automatic checks cover the modeled pose"
+            + (" and an ideal replay of the motion commands" if simulation else "")
+            + ". Manual checks remain open, even after design approval."
+        ),
         "",
         "## Verification",
         "",
@@ -117,6 +123,8 @@ def review(run, plan, report):
     for row in report["checks"]:
         key = row.get("requirement", "CAD")
         lines.append(f"- **{row['status'].upper()}** · {key} / {row['id']} — {row['detail']}")
+    if simulation:
+        lines.extend(["", "## Motion simulation", "", *simulation.summary()])
     meshes = sorted((run / "print").glob("*.stl"))
     if meshes:
         lines.extend(
@@ -196,9 +204,21 @@ def build(project):
         require(before == manifest(source, files(source)), "Model modified its inputs")
         say("Verify", "Reading back STEP and checking the assembly")
         from preview import write_preview
+        from simulate import simulate
         from verify import export_meshes, verify
 
         parts, checks = verify(step, plan)
+        simulation = simulate(plan, parts)
+        if simulation:
+            replay = simulation.replay
+            say(
+                "Simulate",
+                f"{len(replay.spec['commands'])} commands over {replay.end:g} s, "
+                f"sampled every {replay.timestep:g} s",
+            )
+            # After the motion rows measured on the solids, before the plan's own checks
+            after = 1 + max(i for i, row in enumerate(checks) if row["id"].startswith("motion_"))
+            checks[after:after] = simulation.rows
         for row in sorted(checks, key=lambda row: row["status"] == "manual"):
             say(row["status"], f"{row['id']}  ·  {row['detail']}")
         counts = Counter(row["status"] for row in checks)
@@ -215,13 +235,16 @@ def build(project):
         write_preview(
             run / "preview.html", plan["name"], parts, {p["id"]: p["name"] for p in plan["parts"]}
         )
+        if simulation:
+            names = ("source/plan.json", "assembly.step")
+            simulation.write(run, {name: digest((run / name).read_bytes()) for name in names})
         if not failed:
             export_meshes(parts, plan, run / "print")
         if not failed and manifest(project, inputs(project)) != manifest(source, files(source)):
             # A candidate must describe the files the reviewer will approve. Never issue a stale one.
             failed = True
             report.update(status="failed", error="Design files changed during the build. Rebuild them.")
-        review(run, plan, report)
+        review(run, plan, report, simulation)
         dump(run / "report.json", report)
         if not failed:
             dump(run / "manifest.json", manifest(run, files(run)))

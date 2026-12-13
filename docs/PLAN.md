@@ -1,8 +1,8 @@
 # Mango development plan and engineering handoff
 
-**Baseline** — 0.1.0, reviewed 12 December 2026. Now 0.3.0: 0.2.0 versioned the project formats and compiler (M1.2), and 0.3.0 adds plan format 2 with motion data (M2.1).  
-**Milestones** — M1.1 (reproducible baseline) and M1.2 (project integrity) passed their exit tests locally and in CI on Linux and macOS, and are merged ([pull request #1](https://github.com/keivalya/mango/pull/1)). M2.1 (motion contract) passes locally on a branch. See the [M1.1](milestones/M1.1.md), [M1.2](milestones/M1.2.md) and [M2.1](milestones/M2.1.md) records.  
-**First new capability** — M2.1, a motion specification that can be checked against the exported assembly
+**Baseline** — 0.1.0, reviewed 12 December 2026. Now 0.3.0: 0.2.0 versioned the project formats and compiler (M1.2), and 0.3.0 adds plan format 2 with motion data (M2.1). M2.2 moves plans to format 3 and should be released as 0.4.0.  
+**Milestones** — M1.1 (reproducible baseline) and M1.2 (project integrity) passed their exit tests locally and in CI on Linux and macOS, and are merged ([pull request #1](https://github.com/keivalya/mango/pull/1)). M2.1 (motion contract) is merged and released in 0.3.0. M2.2 (run and review) passes locally on a branch. See the [M1.1](milestones/M1.1.md), [M1.2](milestones/M1.2.md), [M2.1](milestones/M2.1.md) and [M2.2](milestones/M2.2.md) records.  
+**First new capability** — M2.1 and M2.2: a motion specification checked against the exported assembly, and a replay of its commands that blocks a design that misses its path or hits an obstacle
 
 Mango should let a hobbyist describe a robot, see what it will do, discover problems before buying parts and build a working prototype with understandable instructions. Use one robot to prove that sequence end to end before expanding the range of machines. Start with **Doodle**, the two-wheel marker robot already in the repository.
 
@@ -149,7 +149,7 @@ Persist the original acceptance criteria, remaining repair count and current sta
 
 **M2.1 — Motion contract.** Define optional link and joint data keyed by stable part IDs. Specify coordinate frames, zero pose, axis, limits, units, actuator mapping, wheel diameter, track and contact points. Start with fixed and revolute joints. Add a time-stamped command sequence and independent target path. Keep mechanical dimensions in one place. Compare wheel locations and diameter against exported solids to catch inconsistent geometry.
 
-**Status.** Implemented on branch `m2.1-motion-contract` and passing locally. Plan format 2 adds the optional `motion` section. Doodle declares its axles, encoders, drive, glide, pen and square, and six `motion_*` checks compare that data with the exported solids. Details and decisions are in [the M2.1 record](milestones/M2.1.md).
+**Status.** Merged and released in 0.3.0, passing in CI. Plan format 2 adds the optional `motion` section. Doodle declares its axles, encoders, drive, glide, pen and square, and six `motion_*` checks compare that data with the exported solids. Details and decisions are in [the M2.1 record](milestones/M2.1.md).
 
 **M2.2 — Run and review.** Move the logic demonstrated in [square.py](../examples/doodle/extras/square.py) behind a deterministic differential-drive simulator. Record tool version, timestep, initial pose, input digest, assumptions and seed when randomized. Produce a trace, trajectory preview and requirement-linked metrics for corner error, final pose, clearance and limit violations. Show the first failing time, parts and measured margin in the TUI and plain output. Add the results to the manifest before issuing the review ID.
 
@@ -159,6 +159,8 @@ Persist the original acceptance criteria, remaining repair count and current sta
 - Change the command to 60 mm while keeping the target at 50 mm. Reverse one encoder sign and introduce an obstacle intersecting the swept path in separate fixtures. Each must fail a named check.
 - Repeat with half the timestep. Document the convergence tolerance and any risk of missed collisions between samples. Mark unsupported dynamics, surface friction and motor loads as unknown. A motion requirement with no supported simulation must remain visible for review.
 - Add a second fixture with a hinged flag and an obstacle clear at both endpoints but intersecting mid-sweep. Use it to decide whether a general physics engine is warranted. Retain the lightweight path for the offline demo.
+
+**Status.** Implemented on branch `m2.2-simulation` and passing locally. Every build replays the commands in an exact kinematic model and checks the path, corners, joint limits and obstacle clearance on the exact solids. It refines between samples, so the timestep cannot hide a failure. A failure blocks the candidate. Plan format 3 adds obstacles. The hinged flag is caught mid-swing at any timestep, and the record recommends no physics engine yet. Details and decisions are in [the M2.2 record](milestones/M2.2.md).
 
 ### Phase 3 · Choose real components and validate interfaces
 
@@ -272,10 +274,10 @@ First task for the next contributor
 | Decision | Needed by | Evidence to collect |
 | --- | --- | --- |
 | Which systems can be advertised as supported? | M1.1 | Clean-install and cancellation results per platform |
-| Which simulation backend is justified? | M2.2 | Accuracy, runtime, installation cost and unsupported behavior on Doodle and the flag fixture |
+| Which simulation backend is justified? | M2.2 | Collected in the [M2.2 record](milestones/M2.2.md): the kinematic replay is recommended until hardware traces or a dynamics requirement call for more |
 | What is the first hardware kit and budget? | M3.1 | Actual availability, interface compatibility, measured dimensions, total cost and owner approval |
 | Which board and toolchain should ship first? | M4.1 | M3 pin and power requirements, deterministic build and host test support |
 | What physical tolerances and stop conditions are acceptable? | Before M5 trials | User intent, available measurement equipment and engineering review |
 | What distribution and support model should the beta use? | M6.2 | Licensing review, packaging evidence, usability results and maintainer capacity |
 
-**Next contributor's first change.** Merge the Windows fixes. Then start M2.2 or M3.1. Both may proceed now that M1.2 has passed.
+**Next contributor's first change.** Review and merge M2.2 and release it as 0.4.0. Then start M3.1.

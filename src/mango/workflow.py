@@ -301,9 +301,12 @@ def criteria(plan):
         "build_volume_mm": plan.get("build_volume_mm"),
         "printed": printed,
     }
-    target = (plan.get("motion") or {}).get("target")
-    if target is not None:  # Absent otherwise, so criteria saved by 0.2.0 still compare equal
-        frozen["motion_target"] = target
+    spec = plan.get("motion") or {}
+    # Each key is absent when unused, so criteria saved by earlier versions still compare equal.
+    if spec.get("target") is not None:
+        frozen["motion_target"] = spec["target"]
+    if spec.get("obstacles") is not None:  # A repair may not move or remove what the robot must avoid
+        frozen["motion_obstacles"] = spec["obstacles"]
     return frozen
 
 

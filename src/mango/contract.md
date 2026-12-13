@@ -4,7 +4,7 @@ Here is a one-part example for a robot base. Expand it for the robot at hand. Us
 
 ```json
 {
-  "format_version": 2,
+  "format_version": 3,
   "name": "Rover base",
   "build_volume_mm": [140, 140, 100],
   "assumptions": ["The printer has a 140 mm square bed."],
@@ -27,7 +27,7 @@ Here is a one-part example for a robot base. Expand it for the robot at hand. Us
 }
 ```
 
-- Set `format_version` to 2. Mango reads a plan without it as legacy 0.1.0 data and refuses a newer format instead of guessing. The part IDs `assembly` and `format_version` are reserved.
+- Set `format_version` to 3. Mango reads a plan without it as legacy 0.1.0 data and refuses a newer format instead of guessing. The part IDs `assembly` and `format_version` are reserved.
 - Use unique IDs with ASCII letters, numbers, underscores or hyphens. Use a separate part ID for every placed instance. List features in build order, with dependencies on earlier feature IDs only. Parameters are finite numbers.
 - For every printed part, add `print_rotation_deg` with rotations about fixed X, Y and Z axes applied in that order. Use `[0, 0, 0]` for a part already oriented for printing. Omit the field on purchased and reference parts. Optional `build_volume_mm` checks that each oriented print fits the available XYZ dimensions. Account for brims and margins yourself. The checks `interference`, `topology` and `bed_*` are reserved.
 - Give every requirement at least one check, including at least one `size` check overall. A numeric check takes inclusive `min`, `max` or both. Use tolerances appropriate to the requirement. The kernel allows 0.000001 units of numerical noise.
@@ -57,12 +57,16 @@ Add `motion` to the plan when the robot moves. This two-wheel example assumes pa
     "commands": [
       {"start_s": 0, "duration_s": 2, "note": "forward 100 mm", "counts": {"left_drive": 286, "right_drive": 286}}
     ],
-    "target": {"requirement": "R3", "tolerance": 2, "path": [[0, 30], [0, 130]]}
+    "target": {"requirement": "R3", "tolerance": 2, "path": [[0, 30], [0, 130]]},
+    "obstacles": [
+      {"id": "wall", "requirement": "R3", "clearance": 5, "box": {"min": [-100, 220, 0], "max": [100, 230, 40]}},
+      {"id": "cup", "requirement": "R3", "cylinder": {"at": [150, 80], "radius": 40, "height": 95}}
+    ]
   }
 }
 ```
 
-- `motion` needs `format_version` 2. Units are millimetres, degrees and seconds. +Z is up and the ground is Z = 0. The modeled assembly is the zero pose, and joint angles count from it.
+- Units are millimetres, degrees and seconds. +Z is up and the ground is Z = 0. The modeled assembly is the zero pose, and joint angles count from it.
 - Any number in `motion` can be a literal or arithmetic over plan parameters with `+ - * /` and parentheses, such as `"-$track / 2"`. Put spaces around a minus sign that follows a parameter name. Use the parameters the model uses, so geometry and motion stay consistent.
 - `frame.forward` is `+x`, `-x`, `+y` or `-y`. `frame.origin` says where the origin is.
 - `joints` connect part IDs. A part that no joint moves belongs to the base. A `revolute` joint takes `origin`, a point on its axis, and `axis`, a direction. Positive angles follow the right-hand rule. Add `limits_deg` as [low, high] spanning 0, or omit it for continuous rotation. A `fixed` joint attaches a part to a moving part and takes only `parent` and `child`. Each part has at most one parent joint.
@@ -70,4 +74,6 @@ Add `motion` to the plan when the robot moves. This two-wheel example assumes pa
 - `drive` describes a differential drive. Its two wheel joints need actuators, horizontal axes on one axle line across the forward direction and origins at the wheel centres. The origins are `track` apart and `wheel_diameter` / 2 above the ground, with `left` on the left. Mango compares each wheel solid with its joint, including diameter, centre and ground contact, and measures the track. These checks allow 0.01 mm.
 - `contacts` are other points touching the ground, such as a caster, at Z = 0. `tool` is the point whose path matters, such as a pen tip. Mango checks that each point lies on its part and that the zero pose rests on the ground. Check IDs starting with `motion_` are reserved.
 - `commands` run in order. Each one turns the listed actuators by whole encoder `counts`, relative to their current position, at constant speed over `duration_s`. It starts at `start_s`, no earlier than the previous command ends. Driving a distance takes distance × counts_per_rev / (π × wheel_diameter) counts. In a pivot, each wheel rolls the angle in radians × track / 2, in opposite directions.
-- `target` is the tool's path in the ground plane, starting from the zero pose. Take it from the requirement, never from the commands. `path` lists [x, y] points and `tolerance` is in millimetres. A repair cannot change it. Keep a `review` check for the motion requirement until Mango simulates the commands.
+- `target` is the tool's path in the ground plane, starting from the zero pose. Take it from the requirement, never from the commands. `path` lists [x, y] points and `tolerance` is in millimetres. A repair cannot change it.
+- `obstacles` are things in the robot's way, from the request or its surroundings. Each one has an `id`, a `requirement` and either a `box` with `min` and `max` corners or an upright `cylinder` with `at` [x, y], `radius` and `height`. Both stand on or above Z = 0. `clearance` is the gap in millimetres every part must keep, 0 by default, which still forbids contact. A repair cannot move or remove an obstacle.
+- Mango replays the commands in every build, in an ideal kinematic model with wheels that never slip. It fails the build when the tool leaves the target's tolerance, misses a point of the path in order or ends away from the last one, when a joint passes its limits, or when a part comes within an obstacle's clearance. It checks the exact solids and refines between samples, so a fast move cannot skip a collision. The `motion_*` results name the first failing time, parts and margin. The replay cannot show slip, motor load, friction or balance, so keep a `review` check for the physical test of each motion requirement.

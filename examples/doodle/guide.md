@@ -6,9 +6,9 @@ The nominal robot measures **100 × 84 × 92 mm**. The controller end is the fro
 
 ## Try the motion first
 
-Run `python3 extras/square.py` from this folder. The script prints signed left and right wheel counts, pen position in millimetres and heading in degrees. It exits with an error if any corner is more than 1 mm from the requested path in the ideal model.
+Every build replays the eight commands in `plan.json` and compares the pen's path with the requested square. Open `trajectory.svg` in the run folder to see it. The build fails if the pen strays more than 1 mm from the path, misses a corner or ends away from the start in the ideal model. Run `python3 extras/square.py` from this folder to see how the counts follow from the wheel size and track. It exits with an error if `plan.json` sends different counts.
 
-With 40 mm wheels and 360 counts per wheel revolution, one count moves the tread about 0.349 mm. A 50 mm stroke takes 143 counts per wheel. For each left turn the treads travel opposite quarter circles of radius 46 mm, or 207 counts apiece. Repeat the stroke and turn four times. The default simulation closes the square with a worst corner error of 0.12 mm. The model assumes equal wheels, perfect traction, a centered tip and exact stops. Motor dynamics, slip and pen drag still need a bench test.
+With 40 mm wheels and 360 counts per wheel revolution, one count moves the tread about 0.349 mm. A 50 mm stroke takes 143 counts per wheel. For each left turn the treads travel opposite quarter circles of radius 46 mm, or 207 counts apiece. Repeat the stroke and turn four times. The replay closes the square with a worst corner error of 0.12 mm. The model assumes equal wheels, perfect traction, a centered tip and exact stops. Motor dynamics, slip and pen drag still need a bench test.
 
 ## Check the fit before buying or printing
 
