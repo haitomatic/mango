@@ -1,44 +1,53 @@
 # Mango
 
-Describe a robot, explore it in 3D and ask for changes in the same conversation.
+Design a robot in your browser. Describe what it should do, explore the 3D model, then ask for changes and see how it moves in simulation.
 
-![Studio opens with an interactive drawing robot and a prompt](docs/studio-start.png)
+[Quick start](#try-doodle) · [User guide](docs/GUIDE.md) · [Roadmap](docs/PLAN.md)
+
+![Mango Studio with the prompt “Design a two-wheel robot that draws a 50 mm square.”](docs/studio-start.png)
 
 ## Try Doodle
 
-From the repository folder, run this with [uv](https://docs.astral.sh/uv/). The first run downloads dependencies. Doodle needs no account.
+Doodle is a two-wheel drawing robot you can try without an account. Install [uv](https://docs.astral.sh/uv/), then run this from the repository folder.
 
 ```sh
 uv run --python 3.12 mango studio
 ```
 
-Drag to turn the robot. Select **Try Doodle**, then open **Review → Play motion** to see how closely it follows a square in simulation. **Back to design** returns to your draft.
+The first run downloads dependencies and opens Studio in your browser.
+
+1. Choose **Try Doodle** and drag the robot to look around.
+2. Open **Review → Play motion** to watch the pen trace a square.
+3. Pause anywhere to see how far the pen is from the requested path.
+
+![Doodle Power tracing a square in Studio, with the simulated path in orange and the pen 0.19 mm from its target](docs/studio-path.png)
 
 ## Design your own robot
 
-Install Mango from the same folder and check which design tools it can find.
+[Sign in to Codex, Claude Code or Gemini CLI](docs/GUIDE.md#make-your-own-robot) on your computer. Your chosen provider receives your prompt and relevant project details.
 
-```sh
-uv tool install --python 3.12 .
-mango providers
-```
+Choose **Back to design** and describe your goal.
 
-Sign in to Codex, Claude Code or Gemini CLI on your computer. Run **`mango studio`**. Your chosen provider receives the request and relevant project details.
+> Make a two-wheel drawing robot with a pen at the center.
 
-Try “Make a two-wheel robot that draws a square.” Then ask “Move the pen to the center.” Select a part and choose **Change this part** to revise it. Select **Compare** beside **Conversation** to switch between the two versions.
+Ask for a change in the same conversation.
 
-![A deck narrowed from 78 to 70 mm in the 3D comparison](docs/studio-compare.png)
+> Make the base 80 mm wide. Keep the pen centered.
 
-Keep the reopen command printed in the terminal. Press Ctrl+C to stop Studio. Run `mango` for the terminal workspace.
+Select a part in 3D and choose **Change this part** for a focused edit. Use **Compare** to switch between versions from the same angle.
 
-Try a [motor swap](docs/milestones/M3.2.md#change-drive-motors-in-studio) or [change the driver board](docs/milestones/M3.2.md#change-motor-drivers-in-studio) with local manufacturer CAD. Compare the fit in 3D and download the updated wiring and parts list.
+## Swap a component
+
+With [manufacturer CAD files](docs/milestones/M3.2.md#change-motor-drivers-in-studio), Doodle Drive and Doodle Power let you try different motors and driver boards. Choose **Review → Motor driver** to see what would change before rebuilding.
+
+![Studio previews a smaller Pololu 2135 driver, its placement, wiring changes and outstanding checks](docs/studio-driver.png)
+
+Mango updates the board placement, wiring and parts list, then checks the new design against the original goal. You can compare the fit in 3D and download the wiring.
 
 ## Save your design
 
-Open **Review → Approve design**. Check what remains open, then choose **Confirm approval → Save approved ZIP**. Mango verifies the files before the download.
+Open **Review → Approve design**, read the outstanding checks, then choose **Confirm approval → Save approved ZIP**. Mango verifies the files before download. Approval records your review of a digital prototype. Physical performance still needs testing.
 
-## Project status
+Keep the reopen command printed in your terminal. Press **Ctrl+C** to stop Studio.
 
-Studio creates and revises digital prototypes in local browser workspaces. Use `mango studio PROJECT` for read-only review of existing projects. Physical testing and manufacturing are outside the current scope.
-
-[User guide](docs/GUIDE.md) · [Studio controls](docs/milestones/M3.3.md) · [Development plan](docs/PLAN.md)
+[Terminal workflow](docs/GUIDE.md#work-on-a-project) · [Studio controls](docs/milestones/M3.3.md) · [What Mango checks](docs/GUIDE.md#what-mango-checks)
