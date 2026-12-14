@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from math import sqrt
 
 from . import geometry, interfaces
+from .runner import verify_evidence
 
 PREVIEW_TAG = b'<script type="application/json" id="model">'
 # Preview coordinates are rounded to 0.00001 mm and centred on an offset rounded to 0.000001 mm
@@ -57,6 +58,7 @@ def load(project, candidate, *, measure=True):
     if hashlib.sha256(listing).hexdigest()[:12] != match[2]:
         raise ValueError(f"Run {match[1]} is not candidate {candidate}")
     hashes = json.loads(listing)
+    verify_evidence(run, hashes)
 
     def read(name, *, verify_only=False):
         path = run / name

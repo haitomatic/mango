@@ -81,7 +81,7 @@ def chains(spec, parts):
     return found
 
 
-def read_trace(data, names, samples):
+def read_trace(data, names, samples, *, clock="time_s"):
     """Decode trace.csv into one list per column, refusing anything a build could not have written."""
     require(len(data) <= MAX_TRACE_BYTES, "trace.csv is larger than any supported replay")
     require(0 < samples <= MAX_SAMPLES, "simulation.json records an unsupported number of samples")
@@ -104,7 +104,7 @@ def read_trace(data, names, samples):
             require(math.isfinite(number), f"trace.csv has a non-finite {name}")
             values[name].append(number)
     require(count == samples, "trace.csv rows do not match simulation.json")
-    times = values["time_s"]
+    times = values[clock]
     require(times[0] == 0, "trace.csv does not start at 0 s")
     require(all(a < b for a, b in zip(times, times[1:])), "trace.csv times are not in order")
     return values

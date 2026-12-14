@@ -351,6 +351,49 @@ canvas:active {
   border: 1px solid var(--line);
   background: #fffefae8;
 }
+#motion-source:not([hidden]) {
+  display: inline-flex;
+  padding: 3px;
+  margin-bottom: 8px;
+  background: #efeee8;
+  border-radius: 10px;
+}
+#fault-tests {
+  background: transparent;
+  color: var(--soft);
+  padding: 4px;
+  font: inherit;
+  font-size: 13px;
+  border: none;
+  cursor: pointer;
+  min-width: 0;
+  max-width: 134px;
+}
+#motion-source { max-width: 100%; }
+#jump-event {
+  margin-top: 6px;
+  color: var(--open);
+  background: var(--warm);
+  font-size: 13px;
+}
+#ticks i.test { background: #b86a00; }
+#motion-source button {
+  white-space: nowrap;
+  font-size: 13px;
+  min-height: 32px;
+  padding: 5px 12px;
+  color: var(--soft);
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+}
+#fault-tests:has(option:checked:not([value=""])),
+#motion-source button[aria-pressed="true"] {
+  border-radius: 8px;
+  background: var(--paper);
+  color: var(--ink);
+  box-shadow: 0 1px 3px #29271e24;
+}
 #playinfo p {
   margin: 0;
 }

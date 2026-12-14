@@ -52,8 +52,14 @@
         <button id="done">Done</button>
       </div>
       <div id="playinfo" hidden>
+        <div id="motion-source" role="group" aria-label="Motion comparison" hidden>
+          <button id="ideal-motion" aria-pressed="false">Ideal</button>
+          <button id="motor-motion" aria-pressed="false">Motor model</button>
+          <select id="fault-tests" aria-label="Simulated fault tests" hidden></select>
+        </div>
         <p id="play-status"></p>
         <p id="play-failure" hidden></p>
+        <button id="jump-event" hidden>Jump to event</button>
         <p id="play-legend"></p>
         <p id="play-note"></p>
       </div>

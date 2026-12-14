@@ -294,6 +294,25 @@ def refuse_newer(project):
     format_version(plan, "plan.json", PLAN_FORMAT)
 
 
+def verify_controller(run):
+    """Use the adjacent package in a checkout or wheel. Standalone skills remain usable."""
+    if SCRIPTS.parent.name == "skill" and SCRIPTS.parent.parent.name == "mango":
+        root = SCRIPTS.parents[2]
+    elif SCRIPTS.parent.parent.name == "skills" and SCRIPTS.parents[2].name == ".agents":
+        root = SCRIPTS.parents[3] / "src"
+    else:
+        return None
+    if not (root / "mango" / "verification.py").is_file():
+        return None
+    # The standalone script is itself named mango.py. Resolve the package first.
+    sys.path.insert(0, str(root))
+    try:
+        from mango import verification
+    finally:
+        sys.path.pop(0)
+    return verification.stage(run)
+
+
 def build(project):
     project = project.resolve()
     refuse_newer(project)
@@ -401,6 +420,18 @@ def build(project):
                 "status": "manual",
                 "detail": motion_energy.get("reason", "Review assumed motion loads and usable capacity in energy.json."),
             })
+        if electrical and simulation and not any(row["status"] == "fail" for row in checks):
+            evidence = verify_controller(run)
+            if evidence and evidence["result"] != "pass":
+                require(all(row["id"] != "controller_verification" for row in checks),
+                        "Rename the controller_verification check")
+                failed_control = evidence["result"] == "fail"
+                checks.append({
+                    "id": "controller_verification",
+                    "status": "fail" if failed_control else "manual",
+                    "detail": ("Controller verification failed." if failed_control else
+                               "Some controller checks could not run.") + " See verification/index.json.",
+                })
         for row in sorted(checks, key=lambda row: row["status"] == "manual"):
             say(row["status"], f"{row['id']}  ·  {row['detail']}")
         counts = Counter(row["status"] for row in checks)

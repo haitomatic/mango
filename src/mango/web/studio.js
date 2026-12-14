@@ -25,12 +25,12 @@ import { viewport } from "./viewport.js";
  * motion?:boolean,attempt?:string|null,attempts?:{id:string,attempt:string}[],geometry?:boolean,name?:string|null}} Summary */
 /** @typedef {{measure:string,corner?:number,joint?:string,obstacle?:string,parts:string[],observed:number,limit:number,
  * unit:string,sample:Record<string,number>}} Failure */
-/** @typedef {{at_s:number,label:string,kind:string,check?:string,first?:boolean,failure?:Failure|null}} Moment */
+/** @typedef {{at_s:number,label:string,kind:string,check?:string,first?:boolean,diagnosis?:string,parts?:string[],failure?:Failure|null}} Moment */
 /** @typedef {{available:boolean,reason?:string,duration_s:number,timestep_s:number,samples:number,
  * trace:Record<string,number[]>,tool:{part:string,at:number[]}|null,
  * target:{requirement:string,tolerance_mm:number,path:number[][]}|null,
  * chains:Record<string,{joint:string,axis:number[],origin:number[]}[]>,
- * placement:{status:string,worst_mm:number|null},marks:Moment[],obstacles?:Obstacle[]}} Motion */
+ * placement:{status:string,worst_mm:number|null},marks:Moment[],obstacles?:Obstacle[],motor?:Partial<Motion>,tests?:Partial<Motion>[]}} Motion */
 /** @typedef {{id:string,requirement:string,clearance_mm:number,box?:{min:number[],max:number[]},
  * cylinder?:{at:number[],radius:number,height:number}}} Obstacle */
 /** @typedef {{title:string, render:(body:HTMLElement)=>void, scroll?:number, restore?:number}} View */
@@ -595,7 +595,7 @@ function technicalView() {
         if (finding.parts.length) node("p", "Parts: " + finding.parts.map(named).join(", "), block, "quiet");
         view.highlight(finding.parts.filter((id) => parts.some((m) => m.id === id)));
         const lead = finding.checks.length === 1 && finding.checks[0] === "static_balance" && info.balance;
-        const replay = info.motion && finding.at_s != null;
+        const replay = info.motion && (finding.at_s != null || finding.checks.includes("controller_verification"));
         if (replay) {
           const show = button("Show the failure", block, (e) => play(e, finding.at_s), "primary");
           show.dataset.action = "failure";
@@ -839,7 +839,11 @@ let playback = null,
   motionTicket = 0;
 const clock = (s) => s.toFixed(2) + " s";
 const mm = (n) => n.toFixed(2);
-const moment = (m) => (m.kind === "failure" ? human(m.check) + " fails" + (m.first ? " first" : "") : m.label);
+function moment(m) {
+  if (m.diagnosis) return m.kind === "test" ? "Fault test" : "Check failed";
+  if (m.kind === "failure") return human(m.check) + " fails" + (m.first ? " first" : "");
+  return m.label;
+}
 // The same instant as a recorded mark. Both come from simulation.json, so they agree exactly.
 const limit = (n, unit) => (unit === "deg" ? n + "°" : n + " mm");
 /** A value beside its limit, with enough decimals to show which side of it the value lies. @param {Failure} f */
@@ -981,14 +985,24 @@ function enter(record, showParts, drives, when) {
   }
   const origin = showParts ? frameOrigin : [0, 0, 0];
   const z = record.tool?.at[2] ?? 0;
-  const samples = record.trace.time_s.length,
-    stride = Math.max(1, Math.ceil(samples / 4000));
+  const ideal = record;
+  const motor = ideal.motor ? { ...ideal, ...ideal.motor } : null;
+  record = motor && when == null ? motor : ideal;
+  const tests = (motor?.tests ?? []).map(test => ({ ...ideal, ...test }));
+  if (when == null) record = [record, ...tests].find(r => r.marks[0]?.diagnosis && r.marks[0].kind === "failure") ?? record;
+  const picker = /** @type {HTMLSelectElement} */ (get("fault-tests"));
+  picker.hidden = !tests.length;
+  picker.replaceChildren(new Option("Fault tests", ""));
+  tests.forEach((test, i) => picker.add(new Option(test.marks[0].label, String(i))));
   playback = {
+    tests,
+    ideal,
+    motor,
     record,
     origin,
     showParts,
     drives,
-    stride,
+    stride: 1,
     time: 0,
     playing: false,
     frame: 0,
@@ -1002,7 +1016,8 @@ function enter(record, showParts, drives, when) {
     hidden: parts.filter((m) => !m.input.checked),
     lit: "",
   };
-  for (let i = 0; i < samples; i += stride) playback.track.push(tracked(playback, at(record, i)));
+  get("motion-source").hidden = !motor;
+  setTrace(record);
   stack = [];
   get("panel").hidden = true;
   document.body.dataset.panel = "";
@@ -1015,15 +1030,6 @@ function enter(record, showParts, drives, when) {
   if (!showParts) view.top();
   else view.orbit(0, Math.max(0, 0.95 - view.save().tilt));
 
-  const slider = /** @type {HTMLInputElement} */ (get("time"));
-  slider.max = String(record.duration_s);
-  const ticks = get("ticks");
-  ticks.replaceChildren();
-  for (const m of record.marks) {
-    const tick = node("i", "", ticks, m.kind + (m.first ? " first" : ""));
-    tick.style.left = (100 * m.at_s) / record.duration_s + "%";
-    tick.title = moment(m);
-  }
   const legend = get("play-legend");
   legend.replaceChildren();
   const keys = playback.requested.length ? [["dashed", "Requested path"]] : [];
@@ -1043,7 +1049,7 @@ function enter(record, showParts, drives, when) {
   get("play-note").textContent = note;
   get("play-note").hidden = !note;
   get("play").textContent = "Play";
-  const opening = when == null ? undefined : record.marks.find((m) => m.kind === "failure" && same(m.at_s, when));
+  const opening = when == null ? record.marks.find(m => m.diagnosis && m.kind === "failure") : record.marks.find((m) => m.kind === "failure" && same(m.at_s, when));
   seek(opening ? opening.at_s : 0);
   get("playinfo").hidden = get("playbar").hidden = false;
   if (!opening) {
@@ -1051,8 +1057,62 @@ function enter(record, showParts, drives, when) {
     return say(`Motion ready, ${clock(record.duration_s)}, paused at the start.`);
   }
   get("time").focus(); // Page Up and Page Down then move on to the other marked moments
+  if (opening.diagnosis) return say(opening.diagnosis);
   say(`Motion paused where ${human(opening.check)} first fails, at ${opening.at_s.toFixed(3)} s.`);
 }
+
+// Keep the camera, requested path and playback clock shared between both recordings.
+function setTrace(record) {
+  const p = playback;
+  p.record = record;
+  const picker = /** @type {HTMLSelectElement} */ (get("fault-tests"));
+  picker.selectedIndex = p.tests.indexOf(record) + 1;
+  p.stride = Math.max(1, Math.ceil(record.samples / 4000));
+  p.track = [];
+  for (let i = 0; i < record.samples; i += p.stride) p.track.push(tracked(p, at(record, i)));
+  get("ideal-motion").setAttribute("aria-pressed", String(record === p.ideal));
+  get("motor-motion").setAttribute("aria-pressed", String(record === p.motor));
+  const slider = /** @type {HTMLInputElement} */ (get("time"));
+  slider.max = String(record.duration_s);
+  const ticks = get("ticks");
+  ticks.replaceChildren();
+  for (const m of record.marks) {
+    const tick = node("i", "", ticks, m.kind + (m.first ? " first" : ""));
+    tick.style.left = (100 * m.at_s) / record.duration_s + "%";
+    tick.title = moment(m);
+  }
+}
+
+function jumpEvent(record) {
+  pause();
+  setTrace(record);
+  const mark = record.marks[0];
+  seek(mark.at_s);
+  say(moment(mark) + ". " + mark.diagnosis);
+}
+get("fault-tests").onchange = e => {
+  const picker = /** @type {HTMLSelectElement} */ (e.target);
+  if (!picker.value) return switchTrace(true);
+  jumpEvent(playback.tests[Number(picker.value)]);
+};
+get("jump-event").onclick = () => {
+  jumpEvent(playback.record);
+  get("time").focus();
+};
+
+function switchTrace(useMotor) {
+  const p = playback;
+  if (!p?.motor) return;
+  const next = useMotor ? p.motor : p.ideal;
+  if (next.marks[0]?.diagnosis) return jumpEvent(next);
+  if (next === p.record) return;
+  setTrace(next);
+  seek(p.time);
+  if (p.playing && p.time >= next.duration_s) pause();
+  say(useMotor ? "Showing the saved motor model." : "Showing ideal motion.");
+}
+get("ideal-motion").onclick = () => switchTrace(false);
+get("motor-motion").onclick = () => switchTrace(true);
 
 function seek(time) {
   const p = playback,
@@ -1074,8 +1134,9 @@ function seek(time) {
 
   const times = record.trace.time_s;
   const exact = record.marks.find((m) => same(m.at_s, p.time));
-  const here = exact ?? record.marks.find((m) => Math.abs(m.at_s - p.time) < ((times[1] ?? 1) - times[0]) / 2);
-  failed(exact?.kind === "failure" ? exact : null);
+  const here = exact ?? record.marks.find((m) => !m.diagnosis && Math.abs(m.at_s - p.time) < ((times[1] ?? 1) - times[0]) / 2);
+  failed(exact?.diagnosis || exact?.kind === "failure" ? exact : null);
+  get("jump-event").hidden = !record.marks[0]?.diagnosis || Boolean(exact) || p.playing;
   let status;
   if (tool) {
     status = `${named(tool.part)} at (${mm(value("tool_x_mm"))}, ${mm(value("tool_y_mm"))}) mm`;
@@ -1091,10 +1152,10 @@ function seek(time) {
   const line = get("play-status");
   line.replaceChildren();
   if (here) node("b", moment(here), line).after(" · ");
-  line.append(status);
+  line.append(exact?.diagnosis ? (exact.parts?.map(named).join(", ") || exact.label) : status);
   const slider = /** @type {HTMLInputElement} */ (get("time"));
   slider.value = String(p.time);
-  const shown = exact?.kind === "failure" ? p.time.toFixed(3) + " s" : clock(p.time); // To the millisecond
+  const shown = exact?.diagnosis || exact?.kind === "failure" ? p.time.toFixed(3) + " s" : clock(p.time); // To the millisecond
   get("clock").textContent = `${shown} / ${clock(record.duration_s)}`;
   if (!p.playing) {
     const words = exact?.failure ? ". " + measured(exact.failure) : "";
@@ -1108,11 +1169,15 @@ function failed(mark) {
   const box = get("play-failure"),
     p = playback;
   box.hidden = !mark;
-  const lit = mark?.failure ? mark.failure.parts.filter((id) => parts.some((m) => m.id === id)) : [];
+  const lit = (mark?.parts ?? mark?.failure?.parts ?? []).filter(id => parts.some(m => m.id === id));
   if (lit.join() !== p.lit) view.highlight(lit);
   p.lit = lit.join();
   if (!mark) return;
   box.replaceChildren();
+  if (mark.diagnosis) {
+    box.textContent = mark.diagnosis;
+    return;
+  }
   if (mark.failure) {
     box.append(measured(mark.failure));
     const between = !p.record.trace.time_s.some((t) => same(t, mark.at_s));
@@ -1179,8 +1244,9 @@ function stopMotion(restore = true) {
 get("play").onclick = () => (playback.playing ? pause() : resume());
 get("stop-motion").onclick = () => stopMotion();
 get("time").oninput = () => {
+  const time = Number(/** @type {HTMLInputElement} */ (get("time")).value);
   pause();
-  seek(Number(/** @type {HTMLInputElement} */ (get("time")).value));
+  seek(time);
 };
 // Arrows move 0.1 s, Shift and an arrow one sample, Page Up and Page Down to the next marked moment.
 get("time").onkeydown = (e) => {

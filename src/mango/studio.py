@@ -153,10 +153,22 @@ def motion(run, hashes):
     if not {"simulation.json", "trace.csv"} <= set(hashes):
         return {"format_version": playback.FORMAT, "available": False, "reason": "This run has no motion record."}
     try:
+        runner.verify_evidence(run, hashes)
         record = json.loads(read(run, "simulation.json", hashes, playback.MAX_TRACE_BYTES))
         plan = json.loads(read(run, "source/plan.json", hashes))
         trace = read(run, "trace.csv", hashes, playback.MAX_TRACE_BYTES)
-        return playback.recorded(record, trace, plan, hashes)
+        result = playback.recorded(record, trace, plan, hashes)
+        from . import motor_playback
+
+        def verified(name):
+            return read(run, name, hashes, playback.MAX_TRACE_BYTES)
+
+        model = motor_playback.nominal(plan, hashes, verified)
+        if model:
+            result["motor"] = model
+        return result
+    except (KeyError, TypeError, AttributeError, OSError):
+        reason = "The saved motion is incomplete. Rebuild to replay it."
     except playback.Unavailable as exc:
         reason = str(exc)
     except ValueError as exc:  # Changed, missing or oversized evidence. Name it without serving it.

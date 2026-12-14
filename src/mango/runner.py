@@ -69,6 +69,29 @@ def _digest(path: Path) -> str:
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
+def verify_evidence(run: Path, hashes: dict) -> None:
+    """Check the recorded verification subtree without trusting manifest paths."""
+    folder = run / "verification"
+    expected = {k: v for k, v in hashes.items() if k.startswith("verification/")}
+    if not expected and not folder.exists() and not folder.is_symlink():
+        return  # Earlier candidates and designs without a controller.
+    if folder.is_symlink() or not folder.is_dir():
+        raise ValueError("Missing or invalid controller evidence")
+    actual = {p.relative_to(run).as_posix(): _digest(p) for p in _files(folder)}
+    if not expected or actual != expected:
+        raise ValueError("Controller evidence changed. Rebuild before replay.")
+    from .verification import INPUTS
+
+    inputs = {name: hashes[name] for name in INPUTS if name in hashes}
+    if _read(folder / "inputs.json") != inputs or _read(folder / "index.json").get("run") != run.name:
+        raise ValueError("Controller evidence belongs to a different design version.")
+    for name, digest in inputs.items():
+        path = run / name
+        if (any((run / parent).is_symlink() for parent in path.relative_to(run).parents)
+                or path.is_symlink() or not path.is_file() or _digest(path) != digest):
+            raise ValueError(f"Controller input changed: {name}")
+
+
 def _candidate(project: Path, latest: Path) -> str:
     # Match the skill's manifest format so browsing needs no subprocess. The
     # helper independently verifies this ID and every file again on approval.

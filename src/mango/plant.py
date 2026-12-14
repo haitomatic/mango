@@ -359,6 +359,7 @@ class Result:
     modes: list  # Controller mode after each tick
     faults: list  # Fault after each tick
     speeds: tuple  # Wheel speeds at the end, counts/s
+    departure: dict | None = None  # First measured path excursion, at integration resolution
 
 
 def _number(value, places):
@@ -371,7 +372,7 @@ def world_columns(config):
     return names + [f"{a.id}.{field}" for a in config.actuators for field in ("position", "speed")]
 
 
-def run(config, plant, case, *, substeps=None, built=None):
+def run(config, plant, case, *, substeps=None, built=None, diagnose=False):
     """Close the loop for one case. Returns its controller trace, world trace and tool path.
     `built` replaces the plant's own model, for sensitivity studies."""
     from . import control_replay
@@ -389,6 +390,8 @@ def run(config, plant, case, *, substeps=None, built=None):
     silent, blocked = dict(case.silent), dict(case.blocked)
     readings, modes, faults = [], [], []
     path = [(0.0, *world.tool())]
+    target = plant.get("target") if diagnose and case.expect != "stop" else None
+    departure = None
     for tick in range(case.ticks):
         counts = []
         for i, position in enumerate(world.position):
@@ -412,8 +415,14 @@ def run(config, plant, case, *, substeps=None, built=None):
         active = [bool(d) or result.stop == "brake" for d in result.drive]
         held = [tick >= blocked.get(i, case.ticks) for i in range(2)]
         for k, point in enumerate(world.advance(result.drive, active, held, seconds, steps), 1):
-            path.append((tick * seconds + k * seconds / steps, *point))
-    return Result(trace.getvalue(), places.getvalue(), readings, path, modes, faults, tuple(world.speed))
+            at = tick * seconds + k * seconds / steps
+            path.append((at, *point))
+            if target and departure is None and path_error(point, target["path"]) > target["tolerance_mm"]:
+                x, y, yaw = world.pose
+                departure = {"time_s": at, "x_mm": x, "y_mm": y, "heading_deg": math.degrees(m.start[2] + yaw),
+                             "tool_x_mm": point[0], "tool_y_mm": point[1],
+                             "counts": dict(zip(m.ids, world.position))}
+    return Result(trace.getvalue(), places.getvalue(), readings, path, modes, faults, tuple(world.speed), departure)
 
 
 def _segment(p, a, b):
@@ -421,6 +430,11 @@ def _segment(p, a, b):
     length = ab[0] ** 2 + ab[1] ** 2
     s = 0.0 if not length else max(0.0, min(1.0, ((p[0] - a[0]) * ab[0] + (p[1] - a[1]) * ab[1]) / length))
     return math.dist(p, (a[0] + s * ab[0], a[1] + s * ab[1]))
+
+
+def path_error(point, points):
+    """Distance in mm to the nearest segment of the requested path."""
+    return min(_segment(point, a, b) for a, b in zip(points, points[1:]))
 
 
 def shape(target, path):
@@ -434,7 +448,7 @@ def shape(target, path):
     worst, when, slack = -1.0, 0.0, 0.0
     for (t, x, y), (_, px, py) in zip(path, [path[0]] + path[:-1]):
         slack = max(slack, math.dist((x, y), (px, py)) / 2)
-        miss = min(_segment((x, y), a, b) for a, b in zip(points, points[1:]))
+        miss = path_error((x, y), points)
         if miss > worst:
             worst, when = miss, t
     corners, index = [], 0
@@ -556,7 +570,7 @@ def study(contract, plant):
     traces, results = {}, []
     for case in cases(config, plant):
         built = _built(plant, case)
-        result = run(config, plant, case, built=built)
+        result = run(config, plant, case, built=built, diagnose=True)
         findings, facts = evaluate(config, plant, case, result)
         half = run(config, plant, case, substeps=2 * plant["substeps"], built=_built(plant, case))
         half_findings, half_facts = evaluate(config, plant, case, half)
@@ -586,6 +600,7 @@ def study(contract, plant):
             "fault_s": fault and round(fault[0] * seconds, 6),
             "finished_s": facts["done"] and round(facts["done"] * seconds, 6),
             "shape": facts["shape"],
+            "departure": result.departure,
             "worst_mm": None if worst is None else max(worst, half_worst),
             "detected_after_ms": facts["after_ms"],
             "tool_moved_mm": round(facts["moved_mm"], 6),
