@@ -19,6 +19,7 @@ import { viewport } from "./viewport.js";
  * findings:Finding[],checks:Row[],candidate:string,run:string}} Decision */
 /** @typedef {{id:string,candidate:string,approved:boolean,current:boolean}} Run */
 /** @typedef {{candidate:string,history:Run[],intent:string,assumptions?:string[],downloads:string[],requirements:{id:string,text:string}[],
+ * measurements?:{line:string,turn:number,sha256:string}[],
  * verification?:{result:string,plant?:string,firmware?:string},
  * drive?:{number:string,nets:number,counts:number,forward:number,quantity:number,driver?:string,pins?:string[][]},
  * decision:Decision,balance?:Balance,costs?:{lines:Cost[],known_subtotal_cents:number|null,basis:string,unpriced:string[]},
@@ -602,6 +603,15 @@ function technicalView() {
         }
       }
       if (d.facts.length) evidenceList(body, "Results", d.facts);
+      if (info.measurements?.length) {
+        const section = node("section", "", body);
+        const details = node("details", "", section);
+        node("summary", "Reference measurements (" + info.measurements.length + ")", details);
+        for (const item of info.measurements) {
+          node("p", item.line, details);
+          node("small", "Request " + item.turn + " · " + item.sha256.slice(0, 12), details);
+        }
+      }
       const more = node("section", "", body);
       node("h3", "More", more);
       const list = node("div", "", more, "rows");

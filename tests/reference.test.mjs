@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { calibrate } from "../src/mango/web/reference.js";
+import { calibrate, matchingMeasurements } from "../src/mango/web/reference.js";
 
 const span = [{x: 0, y: .5}, {x: 1, y: .5}];
 test("full and partial spans use oriented image pixels", () => {
@@ -15,4 +15,12 @@ test("unknown, invalid or coincident measurements stay pending", () => {
   }
   assert.equal(calibrate([100, 100], [span[0], span[0]], 10, "mm"), null);
   assert.equal(calibrate([100, 100], span, 10, "invalid"), null);
+});
+
+test("only unchanged, unambiguous draft lines keep their records", () => {
+  const item = {line: "Base (image span 75 × 50 mm)."};
+  assert.deepEqual(matchingMeasurements([item], "A pen robot\n" + item.line), [item]);
+  for (const draft of ["", item.line.replace("75", "90"), item.line + "\n" + item.line]) {
+    assert.deepEqual(matchingMeasurements([item], draft), []);
+  }
 });

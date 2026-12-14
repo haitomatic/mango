@@ -11,7 +11,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from zipfile import BadZipFile
 
-from . import SKILL, playback, runner
+from . import SKILL, measurements, playback, runner
 
 ASSETS = Path(__file__).parent / "web"
 STATIC = {
@@ -98,6 +98,16 @@ def artifact(run, name, identity, context=None, history=None, failed=None, attem
         "geometry": "preview.html" in hashes,
     }
     missing, studies = [], {}
+    for path in hashes:
+        if not measurements.PATH.fullmatch(path):
+            continue
+        try:
+            data = read(run, path, hashes, 65536)
+            summary.setdefault("measurements", []).extend(measurements.rows(path, data))
+        except (ValueError, TypeError, KeyError, OSError):
+            missing.append("reference measurements")
+    if "measurements" in summary:
+        summary["measurements"].sort(key=lambda row: row["turn"])
     if not attempt and any(key.startswith("verification/") for key in hashes):
         from . import verification
 

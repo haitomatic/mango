@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from mango import board_change, drive, proposal, runner, studio_release, workflow
+from mango import board_change, drive, measurements, proposal, runner, studio_release, workflow
 from mango.design_jobs import Design
 from mango.jobs import Command, Conflict, Jobs
 from test_inspection_cart import BRIEF, reply
@@ -66,7 +66,13 @@ class BoardChangeTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(jobs.status(job).state, "completed", jobs.status(job))
             return runner.snapshot(project), job
 
-        first, _ = await build(Command("p", "start", "create", BRIEF))
+        line = "Cart (outer dimensions 100 × 50 × 25 mm)."
+        brief = BRIEF + "\n" + line
+        record = {"line": line, "meaning": "Cart", "dimensions_mm": [100, 50, 25],
+                  "source": {"kind": "STEP", "sha256": "a" * 64, "bounds_mm": [100, 50, 25]}}
+        records = json.dumps([record])
+        name, text = measurements.document(records, 1)
+        first, _ = await build(Command("p", "start", "create", brief, measurements=records))
         self.assertEqual(board_change.choices(project, workflow.session(project)), {"bridge": "2130"})
         change = Command("p", "swap", "swap", "2135", first.candidate, part="bridge")
         base = proposal.load(project, first.candidate)
@@ -98,6 +104,8 @@ class BoardChangeTests(unittest.IsolatedAsyncioTestCase):
         third, _ = await build(Command("p", "undo", "undo", base=second.candidate, target=job))
         self.assertEqual(generate.await_count, 1)
         self.assertEqual(compare(third.run, first.run), [])
+        for version in (first, second, third):
+            self.assertEqual((version.run / "source" / name).read_text(), text)
         self.assertIsNone(third.archive)
         restored = await workflow.approve(project, third.candidate, emit=lambda _: None)
         with ZipFile(io.BytesIO(studio_release.verified_bundle(restored))) as archive:
@@ -110,6 +118,8 @@ class BoardChangeTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(Conflict):
             jobs.submit(Command("p", "edited", "swap", "2135", third.candidate, part="bridge"))
         self.assertEqual(path.read_text(), "external edit")
-        fresh = workflow.begin(BRIEF, "codex", destination=root / "fresh")
+        fresh = workflow.begin(brief, "codex", destination=root / "fresh")
+        (fresh / "extras").mkdir(exist_ok=True)
+        workflow.write(fresh / name, text)
         expected = await workflow.resume(fresh, emit=lambda _: None)
         self.assertEqual(compare(second.run, expected.run), [])

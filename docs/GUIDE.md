@@ -36,6 +36,10 @@ In **Studio**, select **+** beside the prompt and choose a PNG, JPEG or STEP fil
 
 Describe what the file shows and choose **Add to prompt** to insert just the description and dimensions. Review the text before choosing **Create** or **Update**. That sends the prompt to your selected provider. The original file stays local. Closing the measuring window keeps the selection in this tab until you remove it, add the text or reload. To discard text already added, edit the prompt.
 
+For a permanent record, select **Save measurements and file fingerprint in the project and ZIP** before adding the text. This is off by default. The measurement count beside your draft lets you remove all pending records while keeping the text. Editing or deleting a measurement line detaches that record. If Studio restarts before you submit, reselect the file to confirm it again.
+
+After a build, open **Review → Technical details → Reference measurements**. Each entry identifies the request it came from. These are historical inputs, so a later design can have different dimensions. The approved ZIP includes the measurements, file fingerprint and calibration under `source/extras/`. It excludes the original reference and its path.
+
 In the **terminal**, start with `mango reference sketch.png` to inspect the file. For a drawing, give the real width across the **entire image**, including any margins. Use `mm`, `cm` or `in`. If you know only the width of one part, crop to its edges first. A perspective photo cannot establish exact dimensions from one measurement.
 
 ```sh

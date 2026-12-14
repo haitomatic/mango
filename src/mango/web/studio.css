@@ -1102,3 +1102,6 @@ body[data-design="new"] #design:has(#try-doodle:not([hidden])) {
 #measure .primary:disabled { background: var(--line); color: var(--soft); }
 #measure p { margin: 12px 0; }
 #measure .measure-actions:first-child { margin-bottom: 12px; }
+#measure .keep { display: flex; align-items: center; gap: 8px; margin-bottom: 16px; font-size: 13px; }
+#measure .keep input { flex: none; accent-color: var(--ink); }
+#design #saved-measurements { margin: 0 0 8px; background: var(--warm); min-height: 36px; }

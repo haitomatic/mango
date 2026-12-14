@@ -18,7 +18,7 @@ import shutil
 import tempfile
 from pathlib import Path
 
-from . import DOODLE, PACKAGE, circuit, geometry, providers, runner, skill_module
+from . import DOODLE, PACKAGE, circuit, geometry, measurements, providers, runner, skill_module
 
 schema = skill_module("plan")
 locks = skill_module("lock")
@@ -110,6 +110,14 @@ def digests(project):
         path = project / name
         if path.is_symlink() or path.exists():
             result[name] = file_digest(path)
+    if not (project / "extras").is_symlink():
+        for path in project.glob(measurements.PREFIX + "*.json"):
+            name = path.relative_to(project).as_posix()
+            if measurements.PATH.fullmatch("source/" + name):
+                digest = file_digest(path)
+                if digest is None or name != measurements.PREFIX + digest + ".json":
+                    raise ValueError("A saved measurement changed. Restore its original record.")
+                result[name] = digest
     return result
 
 
@@ -387,6 +395,9 @@ def publish(project, state):
     before = state["before"]
     payload = state["response"]
     files = targets(state["intent"], payload)
+    if state.get("measurements"):
+        name, text = measurements.document(state["measurements"], len(state["turns"]))
+        files[name] = text
     owned = state.get("circuit_files", {})
     if "circuit" in payload:
         if payload["circuit"] is not None:
@@ -427,7 +438,7 @@ def publish(project, state):
         state.pop("circuit_files", None)
     if "attempt" in state:
         state["inputs"] = digests(project)
-    for key in ("response", "before", "seed"):
+    for key in ("response", "before", "seed", "measurements"):
         state.pop(key, None)
     state.update(
         phase="build",
@@ -702,7 +713,7 @@ def discard(project):
         if state["phase"] == "publish":
             raise ValueError("A design save was interrupted. Run mango resume to finish it first.")
         request = runner.pending(project)
-        for key in ("response", "before", "seed"):
+        for key in ("response", "before", "seed", "measurements"):
             state.pop(key, None)
         state.update(phase="done", issue="", discarded=request)
         write_session(project, state)

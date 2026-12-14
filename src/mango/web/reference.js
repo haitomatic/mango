@@ -49,7 +49,12 @@ function ruler(stage, changed) {
   return { points, reset() { points.splice(0, 2, {x: 0, y: .5}, {x: 1, y: .5}); draw(); } };
 }
 
-export function referenceTool(input, token) {
+export function matchingMeasurements(records, prompt) {
+  const lines = prompt.split("\n");
+  return records.filter(record => lines.filter(line => line === record.line).length === 1);
+}
+
+export function referenceTool(input, token, remember) {
   const attach = document.createElement("button");
   attach.type = "button";
   attach.id = "reference";
@@ -76,13 +81,15 @@ export function referenceTool(input, token) {
     </div>
     <p role="status"></p>
     <input class="meaning" maxlength="120" placeholder="What does it show?" aria-label="Reference meaning">
-    <small>Only the description and dimensions are added to your draft. The file stays local.</small>
+    <small>Only the text goes to your provider. The file stays local.</small>
+    <label class="keep"><input type="checkbox"> Save measurements and file fingerprint in the project and ZIP</label>
     <div class="measure-actions"><button class="remove">Remove</button><button class="primary">Add to prompt</button></div>`;
   document.body.append(picker, dialog);
   const find = selector => dialog.querySelector(selector);
   const stage = find(".stage"), canvas = find("canvas"), status = find("p");
   const length = find("#span-length"), unit = find("select"), meaning = find(".meaning");
   const add = find(".primary"), remove = find(".remove");
+  const keep = find(".keep input");
   let file, record, text;
   const measure = ruler(stage, update);
 
@@ -98,6 +105,7 @@ export function referenceTool(input, token) {
     file = record = null;
     picker.value = length.value = meaning.value = "";
     unit.value = "mm";
+    keep.checked = false;
     canvas.width = canvas.height = 0;
     stage.hidden = find(".distance").hidden = true;
     attach.textContent = "+";
@@ -163,6 +171,16 @@ export function referenceTool(input, token) {
       if (draft.length > input.maxLength) {
         status.textContent = "Shorten your prompt first.";
         return;
+      }
+      if (keep.checked) {
+        const item = {...record.receipt, line: text, meaning: meaning.value.trim()};
+        if (record.pixels) item.calibration = {
+          points: measure.points.map(({x, y}) => ({x, y})), length: Number(length.value), unit: unit.value,
+        };
+        if (!remember(item)) {
+          status.textContent = "Use a distinct description and up to eight measurements per request.";
+          return;
+        }
       }
       input.value = draft;
       input.dispatchEvent(new Event("input"));

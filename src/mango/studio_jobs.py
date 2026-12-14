@@ -9,7 +9,7 @@ from contextlib import ExitStack, contextmanager, suppress
 from dataclasses import asdict
 from pathlib import Path
 
-from . import board_change, drive, reference_drive, studio_release, workflow
+from . import board_change, drive, measurements, reference_drive, studio_release, workflow
 from .doodle_jobs import Doodle, DriveConflict
 from .jobs import Command, Conflict, Jobs
 
@@ -25,6 +25,7 @@ class Transport:
         self.loop = loop
         self.workspace = workspace
         self.project = workspace / "project"
+        self.measurement_key = secrets.token_bytes(32)
         self.token = secrets.token_urlsafe(32)
         self.closed = threading.Event()
         self.resources = ExitStack()
@@ -150,6 +151,7 @@ class Transport:
             raise KeyError
         target, operation = match.groups()
         fields = {"request"}
+        records = ""
         prompt, base, part, attempt, check = "", "", "", "", ""
         if not isinstance(body, dict):
             raise ValueError
@@ -168,6 +170,9 @@ class Transport:
                     or "\0" in prompt):
                 raise ValueError
             prompt.encode("utf-8")
+            if "measurements" in body:
+                fields.add("measurements")
+                records = measurements.confirmed(body["measurements"], prompt, self.measurement_key)
             if "correct" in body:
                 fields.add("correct")
                 target = body["correct"]
@@ -222,7 +227,7 @@ class Transport:
             raise ValueError
         command = Command(
             self.workspace.name, request, operation or "create",
-            prompt=prompt, base=base, target=target or "", part=part, attempt=attempt, check=check,
+            prompt=prompt, base=base, target=target or "", part=part, attempt=attempt, check=check, measurements=records,
         )
         return {"job": self.jobs.submit(command)}
 
@@ -255,6 +260,7 @@ class Transport:
                 raise ValueError
             if reference_route:
                 record = reference.inspect_bytes(data, "." + reference_route[1])
+                record["receipt"] = measurements.inspected(record, self.measurement_key)
                 return handler.reply(json.dumps(record).encode())
             body = json.loads(data.decode("utf-8"))
             if route in {"jobs/approve", "jobs/bundle"}:

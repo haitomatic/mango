@@ -1,4 +1,4 @@
-import { referenceTool } from "./reference.js";
+import { matchingMeasurements, referenceTool } from "./reference.js";
 import { partRequests } from "./drive.js";
 import { viewport } from "./viewport.js";
 
@@ -67,7 +67,29 @@ export async function design({ openRun, current, setBusy, highlight, compare, ch
   message.hidden = true;
   document.querySelector("canvas").style.visibility = "hidden";
   let token, stream, action, lastJob, correction;
-  const reference = referenceTool(input, () => token);
+  let measurements = [];
+  const saved = document.createElement("button");
+  saved.id = "saved-measurements";
+  saved.type = "button";
+  saved.hidden = true;
+  form.before(saved);
+  const reference = referenceTool(input, () => token, item => {
+    if (measurements.length >= 8 || input.value.trimEnd().split("\n").includes(item.line)) return false;
+    measurements.push(item);
+    return true;
+  });
+  function syncMeasurements() {
+    measurements = matchingMeasurements(measurements, input.value);
+    save("measurements", measurements.length ? measurements : null);
+    saved.hidden = input.hidden || !measurements.length;
+    saved.textContent = measurements.length === 1 ? "1 measurement ×" : measurements.length + " measurements ×";
+    saved.setAttribute("aria-label", "Remove measurement records and keep draft text");
+  }
+  saved.onclick = () => {
+    measurements = [];
+    syncMeasurements();
+    input.focus();
+  };
   let previewModel;
   let previewCamera;
   let providerAvailable = false;
@@ -154,7 +176,10 @@ export async function design({ openRun, current, setBusy, highlight, compare, ch
       return null;
     }
   }
-  input.oninput = () => save("draft", input.value);
+  input.oninput = () => {
+    save("draft", input.value);
+    syncMeasurements();
+  };
 
   function display(text, label, handler, editing = false) {
     if (editing) history.open = false;
@@ -162,6 +187,7 @@ export async function design({ openRun, current, setBusy, highlight, compare, ch
     status.hidden = editing;
     input.hidden = input.disabled = !editing;
     reference.hidden = !editing;
+    syncMeasurements();
     submit.textContent = label;
     submit.disabled = !label;
     submit.hidden = !label;
@@ -245,6 +271,8 @@ export async function design({ openRun, current, setBusy, highlight, compare, ch
       workspace = data.workspace;
       const draft = restore("draft");
       if (typeof draft === "string") input.value = draft;
+      const records = restore("measurements");
+      if (Array.isArray(records)) measurements = records.filter(item => typeof item?.line === "string");
     }
     token = data.token;
     boards = data.drivers ?? [];
@@ -290,6 +318,10 @@ export async function design({ openRun, current, setBusy, highlight, compare, ch
   }
 
   async function send(route, payload = {}, request = crypto.randomUUID()) {
+    if (route === "jobs" && payload.prompt && !payload.measurements) {
+      const matches = matchingMeasurements(measurements, payload.prompt);
+      if (matches.length) payload = {...payload, measurements: matches};
+    }
     stream?.close();
     setBusy(true);
     display("Saving…", "", null);
@@ -304,7 +336,7 @@ export async function design({ openRun, current, setBusy, highlight, compare, ch
         return;
       }
       if (response.status === 400 || response.status === 413) {
-        display("Try a shorter request", "Edit", edit);
+        display(payload.measurements ? "Check the measurements or remove them and retry." : "Try a shorter request", "Edit", edit);
         return;
       }
       if (!response.ok) throw new Error();
@@ -323,6 +355,7 @@ export async function design({ openRun, current, setBusy, highlight, compare, ch
           { driver: slots.get(payload.part) }, [], boards).some(choice => choice.number === payload.board)) {
           input.value = "";
           save("draft", null);
+          syncMeasurements();
         }
       }
       await follow(job);

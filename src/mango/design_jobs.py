@@ -164,5 +164,7 @@ class Design(WorkflowAdapter):
                 turn = f"{part['name']} · {turn}"
         state["turns"] = [*previous.get("turns", []), turn]
         state["replies"] = previous.get("replies", {})
+        if command.measurements:
+            state["measurements"] = command.measurements
         state["inputs"] = workflow.digests(project)
         return state

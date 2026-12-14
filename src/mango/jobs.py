@@ -42,6 +42,7 @@ class Command:
     part: str = ""
     attempt: str = ""  # A targeted correction names the failed run's attempt ID, a failed check and a part
     check: str = ""
+    measurements: str = ""
 
 
 @dataclass(frozen=True)
@@ -158,6 +159,10 @@ class Jobs:
             payload.append(command.part)
         if command.attempt:
             payload += [command.attempt, command.check]
+        if command.measurements:
+            if op not in {"create", "revise", "correct"}:
+                raise Conflict("Measurements require a design request")
+            payload.append({"measurements": command.measurements})
         digest = hashlib.sha256(json.dumps(payload).encode()).hexdigest()
         with ExitStack() as owner:
             with self.db:

@@ -235,6 +235,57 @@ class TransportTests(unittest.TestCase):
         with managed(root=self.root) as demo, api(demo.project, demo) as call:
             self.assertEqual(call(route, data, **headers)[0], 400)
 
+    def test_measurement_follows_version_and_survives_reopen(self):
+        from unittest.mock import patch
+        from PIL import Image
+        from mango.design_jobs import Design
+        from test_workflow import BRIEF, response
+
+        self.enterContext(patch.object(workflow.providers, "installed", return_value=["codex"]))
+        generate = self.enterContext(patch.object(workflow.providers, "generate"))
+        generate.side_effect = [response(75), response(70)]
+        with managed(root=self.root, design=Design()) as trial, api(trial.project, trial) as call:
+            identifier = trial.workspace.name
+            buf = io.BytesIO()
+            Image.new("RGB", (300, 200)).save(buf, "PNG")
+            receipt = call("jobs/reference/png", buf.getvalue(), **{"Content-Type": "application/octet-stream"})[1]["receipt"]
+            line = "Base (image span 75 × 50 mm)."
+            item = {**receipt, "meaning": "Base", "line": line, "calibration": {
+                "points": [{"x": 0, "y": .5}, {"x": 1, "y": .5}], "length": 75, "unit": "mm"}}
+            body = {"request": "one", "prompt": BRIEF + "\n" + line, "measurements": [item]}
+            self.assertEqual(call("jobs", {**body, "prompt": BRIEF})[0], 400)
+            self.assertEqual(call("jobs", {**body, "measurements": [{**item, "proof": "bad"}]})[0], 400)
+            status, first = call("jobs", body)
+            self.assertEqual(status, 202)
+            self.assertEqual(call("jobs", body)[1], first)
+            self.assertEqual(call("jobs", {"request": "one", "prompt": body["prompt"]})[0], 409)
+            self.assertIn(b'"completed"', call("jobs/" + first["job"] + "/events")[1])
+            base = call("latest/summary")[1]["candidate"]
+            change = {"request": "two", "base": base, "prompt": "Make it 70 mm wide"}
+            status, second = call("jobs", change)
+            self.assertEqual(status, 202)
+            self.assertIn(b'"completed"', call("jobs/" + second["job"] + "/events")[1])
+            for sent in generate.await_args_list:
+                self.assertNotIn(receipt["source"]["sha256"], sent.args[1])
+                self.assertNotIn(receipt["proof"], sent.args[1])
+        with managed(identifier, self.root, design=Design()) as trial, api(trial.project, trial) as call:
+            first = call("001/summary")[1]
+            latest = call("latest/summary")[1]
+            self.assertNotEqual(first["candidate"], latest["candidate"])
+            self.assertEqual(first["measurements"], latest["measurements"])
+            self.assertEqual(first["measurements"][0]["line"], line)
+            body = {"candidate": latest["candidate"]}
+            self.assertEqual(call("jobs/approve", body)[0], 200)
+            with zipfile.ZipFile(io.BytesIO(call("jobs/bundle", body)[1])) as bundle:
+                paths = [name for name in bundle.namelist() if "mango-reference-" in name]
+                self.assertEqual(len(paths), 1)
+                saved = json.loads(bundle.read(paths[0]))["measurements"][0]
+                self.assertEqual(saved["dimensions_mm"], [75, 50])
+                self.assertEqual(saved["source"], receipt["source"])
+                self.assertNotIn("proof", saved)
+            (trial.project / "runs/002" / paths[0]).write_text("{}")
+            self.assertEqual(call("jobs/bundle", body)[0], 409)
+
     def test_design_session(self):
         from unittest.mock import patch
         from mango.design_jobs import Design
