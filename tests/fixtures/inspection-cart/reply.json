@@ -1,0 +1,42 @@
+{
+  "plan": {
+    "name": "Inspection cart",
+    "assumptions": ["Boards and sensor are clearance envelopes. Wiring and supports are schematic."],
+    "interfaces": [],
+    "requirements": [
+      {"id": "R1", "text": "Two wheels and an inspection sensor within 100 mm overall width"},
+      {"id": "R2", "text": "Keep the controller at least 6 mm from the motor carrier"},
+      {"id": "R3", "text": "Drive both motors independently"}
+    ],
+    "parameters": {"width": 80},
+    "parts": [
+      {"id":"tray","name":"Tray","material":"PLA","process":"FDM","print_rotation_deg":[0,0,0]},
+      {"id":"left","name":"Left wheel","material":"Rubber","process":"Purchased"},
+      {"id":"right","name":"Right wheel","material":"Rubber","process":"Purchased"},
+      {"id":"port","name":"Left motor","material":"Steel","process":"Purchased"},
+      {"id":"starboard","name":"Right motor","material":"Steel","process":"Purchased"},
+      {"id":"bridge","name":"Motor carrier","material":"PCB","process":"Purchased"},
+      {"id":"cpu","name":"Controller","material":"PCB","process":"Purchased"},
+      {"id":"camera","name":"Camera","material":"ABS","process":"Purchased"},
+      {"id":"pack","name":"Battery","material":"Pack","process":"Purchased"}
+    ],
+    "features": [{"id":"plate","operation":"Extrude tray","depends_on":[]}],
+    "checks": [
+      {"id":"width","kind":"size","part":"assembly","axis":"x","max":100,"requirement":"R1"},
+      {"id":"board_gap","kind":"gap","a":"bridge","b":"cpu","min":6,"requirement":"R2"},
+      {"id":"channels","kind":"review","method":"Check each output pair against its motor.","requirement":"R3"}
+    ]
+  },
+  "geometry": {
+    "tray":{"steps":[{"shape":"box","size":["$width",80,4],"at":[0,0,24]}]},
+    "left":{"steps":[{"shape":"cylinder","radius":16,"height":6,"rotate":[0,90,0],"at":[-44,0,16]}]},
+    "right":{"steps":[{"shape":"cylinder","radius":16,"height":6,"rotate":[0,90,0],"at":[44,0,16]}]},
+    "port":{"steps":[{"shape":"box","size":[20,12,12],"at":[-30,0,16]}]},
+    "starboard":{"steps":[{"shape":"box","size":[20,12,12],"at":[30,0,16]}]},
+    "bridge":{"steps":[{"shape":"box","size":[12.7,20.32,3.3748],"at":[-18,12,27.6874]}]},
+    "cpu":{"steps":[{"shape":"box","size":[30,20,4],"at":[15,12,28]}]},
+    "camera":{"steps":[{"shape":"box","size":[14,10,12],"at":[0,32,32]}]},
+    "pack":{"steps":[{"shape":"box","size":[40,20,10],"at":[0,-18,31]}]}
+  },
+  "guide":"Check the controller gap and the two drive channels before reviewing the inspection cart."
+}

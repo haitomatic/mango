@@ -951,7 +951,7 @@ body[data-design="new"] #design:has(#try-doodle:not([hidden])) {
   width: 100%;
   height: clamp(104px, 27dvh, 280px);
 }
-#design #try-doodle, #design #compare-change, #back-design {
+#design #try-doodle, #design #undo-board, #design #compare-change, #back-design {
   color: var(--ink);
   background: transparent;
   font-size: 14px;
@@ -962,6 +962,7 @@ body[data-design="new"] #design:has(#try-doodle:not([hidden])) {
 #design #try-doodle { margin: 12px auto 0; }
 #design #try-doodle::after { content: "→"; }
 #design #try-doodle:hover, #design #compare-change:hover, #back-design:hover { background: var(--warm); }
+#design #undo-board { float: right; min-height: 44px; }
 #design #compare-change {
   float: right;
   min-height: 44px;

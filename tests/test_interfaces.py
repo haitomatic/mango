@@ -98,11 +98,26 @@ class ResolutionTests(unittest.TestCase):
                                for terminal, net in placed.pins if nets[net][0].startswith("controller.GP")}
                     self.assertEqual(sources, controls)
 
+    def test_fresh_drive_plans_check_both_boards_against_original_requirements(self):
+        original = json.loads((DOODLE / "plan.json").read_text())
+        for number, (origin, _) in BOARDS.items():
+            for motor in ("5133", "5135"):
+                for power in (False, True):
+                    with self.subTest(board=number, motor=motor, power=power):
+                        files = reference_drive.inputs(motor, power, number)
+                        plan = json.loads(files["plan.json"])
+                        self.assertEqual(reference_drive.requirements(plan), reference_drive.requirements(original))
+                        self.assertEqual(tuple(plan["parameters"][f"driver_{axis}"] for axis in "xy"), origin)
+                        self.assertEqual([c for c in plan["checks"] if c["id"] == "driver_clearance"], [
+                            dict(id="driver_clearance", kind="gap", requirement="R2",
+                                 a="driver", b="controller", min=3.5)])
+                        self.assertEqual("extras/motion-load.json" in files, power)
+
     def test_generated_inputs_are_unchanged_for_existing_projects(self):
         digests = {
             f"{motor}-{number}-{int(power)}": {
                 name: hashlib.sha256(text.encode()).hexdigest()
-                for name, text in sorted(reference_drive.inputs(motor, power, number).items())
+                for name, text in sorted(reference_drive.inputs(motor, power, number, version=1).items())
             }
             for motor in drive.motor_numbers() for number in BOARDS for power in (False, True)
         }
@@ -118,7 +133,8 @@ class ResolutionTests(unittest.TestCase):
         data["frames"] = {"plate": "Bench cart plate, top face"}
         slot = data["slots"][0]
         slot["signals"] = {role: "bench_" + net for role, net in slot["signals"].items()}
-        renamed = interfaces.bind(interfaces.slots(data), {"name": "Bench Cart", "parts": [
+        renamed = interfaces.bind(interfaces.slots(data), {"name": "Bench Cart", "requirements": [
+            {"id": "R2"}, {"id": "R7"}], "parts": [
             {"id": "mcu"}, {"id": "motor_board"}]})["motor_board"]
         original = interfaces.doodle()["driver"]
         for number in BOARDS:
@@ -180,6 +196,10 @@ class DocumentTests(unittest.TestCase):
             ({**FIXTURE, "format_version": True}, "Unsupported interface format True"),
             ({**FIXTURE, "project": "Doodle"}, "Unexpected interface fields"),
             (document(frame="deck"), "undeclared frame"),
+            (document(frame=[]), "undeclared frame"),
+            (document(controls=[{}]), "controls"),
+            (document(optional=[[]]), "optional roles"),
+            (document(rotations=[[90]]), "rotations"),
             (document(rotations=[45]), "rotations"),
             (document(rotations=[0, 0]), "rotations"),
             (document(volume=[12.7, 0, 3]), "positive"),

@@ -1,12 +1,14 @@
+import { partRequests } from "./drive.js";
 import { viewport } from "./viewport.js";
 
 // A single prompt follows the user from a blank project to each revision.
-export async function design({ openRun, current, setBusy, highlight, compare }) {
+export async function design({ openRun, current, setBusy, highlight, compare, choose }) {
   const dock = document.createElement("div");
   dock.id = "design";
   dock.innerHTML = `
     <canvas id="starter" hidden tabindex="0" aria-label="Doodle. Drag or use arrow keys to rotate."></canvas>
     <h1>What should we build?</h1>
+    <button type="button" id="undo-board" hidden>Undo</button>
     <button type="button" id="compare-change" hidden>Compare</button>
     <details><summary>Conversation</summary><ol></ol></details>
     <button type="button" id="target-part" hidden></button>
@@ -24,6 +26,8 @@ export async function design({ openRun, current, setBusy, highlight, compare }) 
   const starter = dock.querySelector("canvas");
   const demo = /** @type {HTMLButtonElement} */ (document.getElementById("try-doodle"));
   const shortcut = document.getElementById("compare-change");
+  const undo = document.getElementById("undo-board");
+  let boards = [], slots = new Map(), undoJob = null;
   const target = document.getElementById("target-part");
   let focus = null;
   // A recorded failure this correction answers: the failed run, its check and one part it names.
@@ -111,6 +115,8 @@ export async function design({ openRun, current, setBusy, highlight, compare }) 
     const run = current()?.decision.run;
     const reply = Object.values(replies).find(item => item.run === run && item.part);
     shortcut.hidden = !reply || input.disabled || !!focus || !!answer || !!correction;
+    undo.hidden = shortcut.hidden || !undoJob || !["ready", "approved"].includes(current()?.decision.state);
+    undo.onclick = () => send("jobs", { undo: undoJob, base: current().candidate });
     shortcut.onclick = reply ? () => compare(reply.part, run, reply.corrects?.run) : null;
   }
   /** @type {Record<string, {run:string, part?:string, corrects?:{run:string, attempt:string, check:string}}>} */
@@ -118,10 +124,7 @@ export async function design({ openRun, current, setBusy, highlight, compare }) 
   // The list floats over the model and its actions, so it closes like a menu: outside or with Escape.
   // A comparison opened from the list keeps it open for the next step.
   document.addEventListener("pointerdown", event => {
-    const starter = dock.querySelector("canvas");
-  const demo = /** @type {HTMLButtonElement} */ (document.getElementById("try-doodle"));
-  const shortcut = document.getElementById("compare-change");
-  const target = event.target instanceof Element ? event.target : null;
+    const target = event.target instanceof Element ? event.target : null;
     const inside = target && (history.contains(target) || target.closest("dialog"));
     if (history.open && !inside) history.open = false;
   }, true);
@@ -197,6 +200,13 @@ export async function design({ openRun, current, setBusy, highlight, compare }) 
         return send("jobs", { prompt, correct: correction, attempt, check, part });
       }
       if (correction) return send("jobs", { prompt, correct: correction });
+      // Exact catalog requests preview the same checked choice as selecting the board in 3D.
+      if (base && slots.size) {
+        const matches = [...slots].filter(([id, driver]) => (!focus || focus.id === id)
+          && partRequests(prompt, { driver }, [], boards).some(choice => choice.number !== driver));
+        if (matches.length === 1) return choose(matches[0][0]);
+        if (matches.length > 1) return display("Select a driver on the model", "Back", edit);
+      }
       if (focus) {
         if (base !== focus.base) {
           selectPart(null);
@@ -234,6 +244,9 @@ export async function design({ openRun, current, setBusy, highlight, compare }) 
       if (typeof draft === "string") input.value = draft;
     }
     token = data.token;
+    boards = data.drivers ?? [];
+    slots = new Map(Object.entries(data.slots ?? {}));
+    undoJob = data.undoBoard;
     replies = data.replies ?? {};
     history.hidden = !data.turns.length;
     list.replaceChildren();
@@ -298,12 +311,16 @@ export async function design({ openRun, current, setBusy, highlight, compare }) 
         history.hidden = false;
         const item = document.createElement("li");
         const named = focus?.name ?? answer?.name;
-        item.textContent = named ? named + " · " + payload.prompt : payload.prompt;
+        item.textContent = payload.undo ? "Restoring driver" : payload.board ? "Changing to Pololu " + payload.board
+          : named ? named + " · " + payload.prompt : payload.prompt;
         if (focus) selectPart(null);
         if (answer) aim(null);
         list.append(item);
-        input.value = "";
-        save("draft", null);
+        if (!payload.undo && !payload.board || payload.board && partRequests(input.value,
+          { driver: slots.get(payload.part) }, [], boards).some(choice => choice.number === payload.board)) {
+          input.value = "";
+          save("draft", null);
+        }
       }
       await follow(job);
     } catch {
@@ -401,6 +418,13 @@ export async function design({ openRun, current, setBusy, highlight, compare }) 
     }
   }
   return {
+    board(id) {
+      if (!slots.has(id) || input.disabled || !["ready", "approved"].includes(current()?.decision.state)) return null;
+      return { number: slots.get(id), boards };
+    },
+    swap(part, board, base) {
+      if (current()?.candidate === base && !input.disabled) return send("jobs", { part, board, base });
+    },
     showComparison,
     selectPart,
     clear() {

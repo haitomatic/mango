@@ -18,7 +18,7 @@ import shutil
 import tempfile
 from pathlib import Path
 
-from . import DOODLE, PACKAGE, geometry, providers, runner, skill_module
+from . import DOODLE, PACKAGE, circuit, geometry, providers, runner, skill_module
 
 schema = skill_module("plan")
 locks = skill_module("lock")
@@ -104,7 +104,13 @@ def compiler_digest(path):
 
 
 def digests(project):
-    return {name: file_digest(project / name) for name in SAVED}
+    result = {name: file_digest(project / name) for name in SAVED}
+    # Omit absent files to preserve the digest shape of existing projects.
+    for name in circuit.FILES.values():
+        path = project / name
+        if path.is_symlink() or path.exists():
+            result[name] = file_digest(path)
+    return result
 
 
 def write(path, value):
@@ -261,17 +267,18 @@ def records(project):
         if isinstance(record, dict) and isinstance(record.get("verified"), dict):
             record["verified"] = {"date": record["verified"].get("date")}
 
-    # Redact each string before encoding. JSON doubles the backslashes of a Windows path.
-    def scrub(value):
-        if isinstance(value, str):
-            return redact(value, project)
-        if isinstance(value, list):
-            return [scrub(item) for item in value]
-        if isinstance(value, dict):
-            return {scrub(key): scrub(item) for key, item in value.items()}
-        return value
+    return json.dumps(scrub(data, project), ensure_ascii=False)
 
-    return json.dumps(scrub(data), ensure_ascii=False)
+
+def scrub(value, project):
+    """Remove paths before JSON encoding doubles backslashes on Windows."""
+    if isinstance(value, str):
+        return redact(value, project)
+    if isinstance(value, list):
+        return [scrub(item, project) for item in value]
+    if isinstance(value, dict):
+        return {scrub(key, project): scrub(item, project) for key, item in value.items()}
+    return value
 
 
 def instructions(intent, previous, issue, components=None):
@@ -284,7 +291,8 @@ def instructions(intent, previous, issue, components=None):
             + components
         )
     return f"""You are Mango's robotics engineer. Design a practical digital prototype from the brief.
-Return exactly one JSON object containing three keys: plan (object), geometry (object), guide (Markdown string).
+Return one JSON object with plan (object), geometry (object), guide (Markdown string).
+{circuit.instructions() if components is None else "Do not include a circuit. Existing component records are read-only."}
 No fences, tools, external actions, file operations or executable code. Mango builds the CAD locally.
 Choose useful defaults, state assumptions and separate measured requirements from estimates.
 Use simple solids and explicitly model joints, placement, mounts and clearances. No overlapping bodies.
@@ -318,12 +326,16 @@ def redact(text, project):
 
 def parse(text):
     text = re.sub(r"^\s*```(?:json)?\s*|\s*```\s*$", "", text, flags=re.IGNORECASE)
-    payload = json.loads(text)
-    if not isinstance(payload, dict) or set(payload) != {"plan", "geometry", "guide"}:
+    from .interfaces import unique_pairs
+
+    payload = json.loads(text, object_pairs_hook=unique_pairs)
+    if not isinstance(payload, dict) or set(payload) - {"circuit"} != {"plan", "geometry", "guide"}:
         raise ValueError("Return one object with plan, geometry and guide")
     schema.validate(payload["plan"])
     if not isinstance(payload["guide"], str) or not payload["guide"].strip():
         raise ValueError("Provide a nonempty Markdown guide")
+    if payload.get("circuit") is not None:
+        circuit.validate(payload["circuit"], payload["plan"])
     return payload
 
 
@@ -353,13 +365,16 @@ def targets(intent, payload):
     """The exact text Mango writes for one validated design, in the current formats."""
     plan = {k: v for k, v in payload["plan"].items() if k != "format_version"}
     recipe = {k: v for k, v in payload["geometry"].items() if k != "format_version"}
-    return {
+    files = {
         "intent.txt": intent.rstrip() + "\n",
         "plan.json": _json({"format_version": schema.PLAN_FORMAT, **plan}),
         "extras/geometry.json": _json({"format_version": geometry.FORMAT, **recipe}),
         "guide.md": payload["guide"].rstrip() + "\n",
         "model.py": COMPILER.read_text(encoding="utf-8"),
     }
+    if payload.get("circuit"):
+        files.update({name: _json(payload["circuit"][key]) for key, name in circuit.FILES.items()})
+    return files
 
 
 def publish(project, state):
@@ -370,17 +385,46 @@ def publish(project, state):
         raise ValueError("Use a local extras directory")
     extras.mkdir(exist_ok=True)
     before = state["before"]
-    for name, text in targets(state["intent"], state["response"]).items():
+    payload = state["response"]
+    files = targets(state["intent"], payload)
+    owned = state.get("circuit_files", {})
+    if "circuit" in payload:
+        if payload["circuit"] is not None:
+            circuit.validate(payload["circuit"], payload["plan"])
+        removing = payload["circuit"] is None
+        if removing and not owned:
+            raise ValueError("Only generated wiring can be removed")
+        for name in circuit.FILES.values():
+            if before.get(name) != owned.get(name):
+                raise ValueError(f"Refusing to replace local {name}")
+            if removing:
+                files[name] = None
+    # A conflict in a later file must not leave the first files partially updated.
+    pending = {}
+    for name, text in files.items():
         path = project / name
         current = file_digest(path)
-        if current == text_digest(text):
+        if text is not None and current == text_digest(text):
+            continue
+        if text is None and not path.exists() and not path.is_symlink():
             continue
         if path.is_symlink() or current != before.get(name):
             raise ValueError(
                 f"{name} changed while Mango was saving a design, so Mango kept your edit and stopped. "
                 "Move the edit aside, then run mango resume to finish saving."
             )
-        write(path, text)
+        pending[path] = text
+    for path, text in pending.items():
+        if path.is_symlink() or file_digest(path) != before.get(path.relative_to(project).as_posix()):
+            raise ValueError(f"{path.name} changed during publication. Your edit was preserved.")
+        if text is None:
+            path.unlink()
+        else:
+            write(path, text)
+    if payload.get("circuit"):
+        state["circuit_files"] = {name: text_digest(files[name]) for name in circuit.FILES.values()}
+    elif "circuit" in payload:
+        state.pop("circuit_files", None)
     if "attempt" in state:
         state["inputs"] = digests(project)
     for key in ("response", "before", "seed"):
@@ -433,6 +477,8 @@ def prepare_revision(revise, state, *, part=None):
         state["focus"] = part["id"]
     state.update(kind="revision", intent=intent_file(revise).rstrip() + "\n\n" + turn)
     if editable(revise, current):
+        if current.get("circuit_files"):
+            state["circuit_files"] = current["circuit_files"]
         if current.get("compiler"):
             state["compiler"] = current["compiler"]
         return None
@@ -473,7 +519,7 @@ def demo(destination=None, cad_dir=None, *, power=False, motor=None, board="2130
     shutil.copytree(DOODLE / "extras", project / "extras", ignore=shutil.ignore_patterns("__pycache__"))
     state = {"kind": "demo", "request": "Build the Doodle demo", "phase": "demo"}
     if models:
-        state.update(motor=motor or "5133", power=power, driver=board)
+        state.update(motor=motor or "5133", power=power, driver=board, drive_version=reference_drive.INPUT_VERSION)
         reference_drive.configure(project, models, state["motor"], board)
     write_session(project, state)
     return project
@@ -523,8 +569,11 @@ async def _resume(project, emit, provider, model, *, attempt=None, stage=lambda 
     if model:
         state["model"] = model
     source = design(project)
+    managed = circuit.read(project, state.get("circuit_files"))
     original = intent_file(project)
     previous = state.get("seed") or source
+    if managed:
+        previous = {**previous, "circuit": managed}
     issue = state.get("issue", "")
     if state.get("criteria") is None and (issue or phase == "build") and previous.get("plan"):
         state["criteria"] = criteria(previous["plan"])  # Implicitly frozen by 0.1.0 sessions
@@ -541,13 +590,16 @@ async def _resume(project, emit, provider, model, *, attempt=None, stage=lambda 
             stage("repair" if issue else "requirements")
             label = "Repairing the design" if issue else "Planning the robot"
             emit(f"{label}  ·  {providers.PROVIDERS[selected]}")
-            prompt = instructions(state["intent"], previous, issue, records(project))
+            before = digests(project)
+            prompt = instructions(state["intent"], scrub(previous, project), issue,
+                                  None if managed else records(project))
             text = await providers.generate(selected, prompt, model=state["model"])
             state["attempts_left"] -= 1  # A reply uses an attempt. Failed calls and cancellations do not.
             emit("Checking the plan and feature dimensions")
             try:
                 payload = parse(text)
                 plan = payload["plan"]
+                circuit.reconcile(payload, managed, before, state)
                 if state.get("criteria") is not None and criteria(plan) != state["criteria"]:
                     raise ValueError(
                         "Repair changed acceptance criteria. Keep the original requirements and checks."
@@ -566,15 +618,17 @@ async def _resume(project, emit, provider, model, *, attempt=None, stage=lambda 
                 continue
             if (
                 not editable(project, state)
+                or digests(project) != before
                 or design(project) != source
                 or intent_file(project) != original
                 or session(project) != expected
             ):
                 raise ValueError("Project changed while designing. Your edits have been preserved.")
-            state.update(phase="publish", response=payload, before=digests(project))
+            state.update(phase="publish", response=payload, before=before)
             write_session(project, state)  # From here the reply survives any interruption.
             publish(project, state)
             source = design(project)
+            managed = payload.get("circuit")
             original = intent_file(project)
             phase, issue = "build", ""
         try:
@@ -590,16 +644,21 @@ async def _resume(project, emit, provider, model, *, attempt=None, stage=lambda 
             if state["attempts_left"]:
                 emit(f"Repair {ATTEMPTS - state['attempts_left']}/2  ·  {issue[:240]}")
             continue
-        if state.get("turns"):
-            reply = {"run": result.run.name, "name": result.name}
-            if state.get("focus"):
-                reply["part"] = state["focus"]
-            if state.get("corrects"):
-                reply["corrects"] = state["corrects"]  # The failed run it answers stays reviewable
-            state["replies"][str(len(state["turns"]))] = reply
-        state.update(phase="done", issue="")
-        write_session(project, state)
+        finish_run(project, state, result)
         return result
+
+
+def finish_run(project, state, result):
+    """Record the same conversation entry after a build or recovery of its published run."""
+    if state.get("turns"):
+        reply = {"run": result.run.name, "name": result.name}
+        if state.get("focus"):
+            reply["part"] = state["focus"]
+        if state.get("corrects"):
+            reply["corrects"] = state["corrects"]  # The failed run it answers stays reviewable
+        state["replies"][str(len(state["turns"]))] = reply
+    state.update(phase="done", issue="")
+    write_session(project, state)
 
 
 # ---- Local actions -------------------------------------------------------------------------

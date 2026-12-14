@@ -7,6 +7,21 @@ from .design_jobs import WorkflowAdapter
 from .jobs import Conflict, Paused
 
 
+def _selected_plan(state, chosen):
+    files = reference_drive.inputs(
+        chosen["motor"], chosen["power"], chosen["driver"], version=state.get("drive_version", 1)
+    )
+    return json.loads(files["plan.json"])
+
+
+class DriveConflict(Conflict):
+    """Only the reason code crosses the Studio boundary. Details may contain local data."""
+
+    def __init__(self, reason, detail):
+        super().__init__(detail)
+        self.reason = reason
+
+
 class Doodle(WorkflowAdapter):
     kinds = ("demo",)
     phases = ("demo",)
@@ -31,7 +46,7 @@ class Doodle(WorkflowAdapter):
             except interfaces.InterfaceError as exc:  # The slot document, not the project, is at fault
                 raise Conflict(str(exc)) from exc
             except (OSError, KeyError, ValueError, TypeError) as exc:
-                raise Conflict("Drive inputs changed. Start a fresh demo.") from exc
+                raise DriveConflict("inputs", "Drive inputs changed. Start a fresh demo.") from exc
         else:
             # Doodle also executes its simulation. Check the complete set of inputs.
             for name in ("intent.txt", "plan.json", "guide.md", "model.py", "components.json", "extras"):
@@ -49,7 +64,7 @@ class Doodle(WorkflowAdapter):
         if not revision:
             return
         if self.candidate(project) != command.base:
-            raise Conflict("Refresh the candidate before changing a part")
+            raise DriveConflict("stale", "Refresh the candidate before changing a part")
         if command.part:
             self.check_slot(project, command)
         part, number, _ = self.requested(state, command)
@@ -58,7 +73,7 @@ class Doodle(WorkflowAdapter):
             try:
                 reference_drive.cached_driver(project, number)
             except (ValueError, OSError) as exc:
-                raise Conflict("Driver model unavailable") from exc
+                raise DriveConflict("model", "Driver model unavailable") from exc
         self.check_preserved(project, command.base, state, part, number)
 
     @staticmethod
@@ -96,7 +111,7 @@ class Doodle(WorkflowAdapter):
         try:
             plan = json.loads((project / "plan.json").read_text(encoding="utf-8"))
         except (OSError, ValueError) as exc:
-            raise Conflict("Drive inputs changed. Start a fresh demo.") from exc
+            raise DriveConflict("inputs", "Drive inputs changed. Start a fresh demo.") from exc
         try:
             return interfaces.bind(interfaces.doodle(), plan)
         except interfaces.InterfaceError as exc:
@@ -122,19 +137,19 @@ class Doodle(WorkflowAdapter):
         except interfaces.InterfaceError as exc:
             raise Conflict(str(exc)) from exc
         except (OSError, ValueError, KeyError) as exc:
-            raise Conflict("Refresh the candidate before changing a part") from exc
+            raise DriveConflict("stale", "Refresh the candidate before changing a part") from exc
         if result["first"]:
-            raise Conflict(result["first"]["detail"])
+            raise DriveConflict("blocked", result["first"]["detail"])
 
     @staticmethod
     def check_preserved(project, base, state, part, number):
         """The regenerated plan must keep what the change table preserves, compared with the base run."""
         chosen = {**reference_drive.selection(state), part: number}
         try:
-            before = proposal.load(project, base).plan
+            before = proposal.load(project, base, measure=False).plan
         except (OSError, ValueError, KeyError) as exc:
-            raise Conflict("Refresh the candidate before changing a part") from exc
-        after = json.loads(reference_drive.inputs(chosen["motor"], chosen["power"], chosen["driver"])["plan.json"])
+            raise DriveConflict("stale", "Refresh the candidate before changing a part") from exc
+        after = _selected_plan(state, chosen)
         changed = reference_drive.preserved(before, after, part)
         if changed:
             raise Conflict(f"Changing the {part} would also change the {' and '.join(changed)}")
@@ -169,7 +184,7 @@ class Doodle(WorkflowAdapter):
             if undoes:
                 request = f"Undo: {request[0].lower()}{request[1:]}"
             chosen = reference_drive.selection(state)
-            plan = json.loads(reference_drive.inputs(chosen["motor"], chosen["power"], chosen["driver"])["plan.json"])
+            plan = _selected_plan(state, chosen)
             # Recorded with the job: what it started from, what it must keep and exactly what it selects.
             state.update(request=request, change={
                 "operation": command.operation, "part": part, "from": before[part], "to": number,
