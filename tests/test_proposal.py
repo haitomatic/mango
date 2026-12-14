@@ -5,6 +5,8 @@ import unittest
 from pathlib import Path
 
 from mango import drive, interfaces, proposal, reference_drive, skill_module, workflow
+from mango.doodle_jobs import Doodle
+from mango.jobs import Command, Conflict
 from test_interfaces import FIXTURE, boxes, record_base
 
 RUN_FILES = frozenset({"assembly.step", "preview.html", "connections.csv", "wiring.svg", "electrical.json",
@@ -169,6 +171,69 @@ class BaseRunTests(unittest.TestCase):
             proposal.load(project, candidate)
 
 
+class MotorPairTests(unittest.TestCase):
+    def setUp(self):
+        self.family = [drive.catalog(n)["motor"] for n in drive.motor_numbers()]
+
+    def check(self, record, start=None, family=None):
+        return proposal.motor_pair(start or base(), record, family or self.family)
+
+    def test_both_pairs_pass_with_their_encoder_scale(self):
+        for power in (False, True):
+            for number, scale in (("5133", 358.32), ("5135", 617.4)):
+                with self.subTest(power=power, motor=number):
+                    result = self.check(drive.catalog(number)["motor"], base(power=power))
+                    again = self.check(drive.catalog(number)["motor"], base(power=power))
+                    self.assertEqual(json.dumps(result), json.dumps(again))
+                    self.assertEqual((result["status"], result["from"], result["to"]), ("ready", "5133", number))
+                    self.assertEqual(result["scale"], {"before": 358.32, "after": scale})
+                    self.assertEqual(result["instances"], ["left_motor", "right_motor"])
+                    self.assertEqual(result["changes"], [])
+                    self.assertEqual({f["id"]: f["status"] for f in result["findings"]}, {
+                        "fit": "pass", "channel_current": "pass", "motor_voltage": "pass", "speed": "pass",
+                        "loads": "unavailable"})
+                    self.assertEqual(bool(result["outputs"]), number != "5133")
+        speed = next(f for f in self.check(drive.catalog("5135")["motor"])["findings"] if f["id"] == "speed")
+        self.assertEqual(speed["requirement"], "R4")
+        self.assertIn("up to 39.02 rpm on average. 5135 turns at most 420 rpm unloaded", speed["detail"])
+
+    def test_each_incompatible_motor_fails_alone(self):
+        motor = drive.catalog("5135")["motor"]
+        for changes, expected, reason in (
+            ({"stall_a_estimate": 1.6}, "channel_current", "Estimated stall 1.6 A per motor vs 1.2 A per channel"),
+            ({"nominal_v": 12}, "motor_voltage", "rated 12 V. The 2130 supplies 2.7–10.8 V"),
+            ({"no_load_rpm": 30}, "speed", "up to 39.02 rpm on average. 5135 turns at most 30 rpm"),
+        ):
+            with self.subTest(expected):
+                result = self.check({**motor, **changes})
+                self.assertEqual(failing(result), {expected})
+                self.assertEqual((result["status"], result["first"]["id"]), ("blocked", expected))
+                self.assertIn(reason, result["first"]["detail"])
+
+    def test_unknown_evidence_never_blocks(self):
+        motor = drive.catalog("5135")["motor"]
+        larger = self.check({**motor, "step_mm": [45, 14.5, 13.6]})
+        rerated = self.check({**motor, "nominal_v": 9})
+        start = base()
+        records = copy.deepcopy(start.records)
+        for record in records["components"]:
+            if record["id"] == "drive_motor":
+                record["properties"].pop("size")
+        missing = self.check(motor, proposal.Base(start.run, start.candidate, start.plan, records, start.nets,
+                                                  start.bounds, start.files))
+        for result, key in ((larger, "fit"), (rerated, "motor_voltage"), (missing, "fit")):
+            with self.subTest(key):
+                self.assertEqual(result["status"], "ready")
+                self.assertEqual(next(f for f in result["findings"] if f["id"] == key)["status"], "unavailable")
+
+    def test_alternative_only_if_it_passes_the_same_checks(self):
+        slow = {**drive.catalog("5135")["motor"], "part_number": "9999", "no_load_rpm": 30}
+        family = [*self.family, slow]
+        self.assertEqual(self.check(slow, family=family)["alternative"], "5135")
+        lone = self.check(slow, family=[self.family[0], slow])
+        self.assertEqual((lone["status"], lone["alternative"]), ("blocked", None))
+
+
 class StudioProposalTests(unittest.TestCase):
     def setUp(self):
         import hashlib
@@ -217,8 +282,13 @@ class StudioProposalTests(unittest.TestCase):
         status, result = self.call("jobs/proposal/driver/2135")
         self.assertEqual((status, result["status"], result["base"]), (200, "ready", self.candidate))
         self.assertEqual(self.call("jobs/proposal/driver/2135"), (status, result))
-        for route in ("jobs/proposal/driver/2136", "jobs/proposal/marker/2135", "jobs/proposal/driver/../2135"):
+        for route in ("jobs/proposal/driver/2136", "jobs/proposal/marker/2135", "jobs/proposal/driver/../2135",
+                      "jobs/proposal/motor/2135", "jobs/proposal/motor/5136"):
             self.assertEqual(self.call(route)[0], 404)
+        status, motors = self.call("jobs/proposal/motor/5135")
+        self.assertEqual((status, motors["status"], motors["base"], motors["to"]),
+                         (200, "ready", self.candidate, "5135"))
+        self.assertEqual(self.call("jobs/proposal/motor/5135"), (status, motors))
         self.assertEqual(self.state(), before)
 
     def test_rejected_change_leaves_everything_unchanged(self):
@@ -233,6 +303,15 @@ class StudioProposalTests(unittest.TestCase):
             status, result = self.call("jobs/proposal/driver/2135")
             self.assertEqual((result["status"], result["first"]["id"], result["alternative"]), ("blocked", "fit", None))
             self.assertEqual(self.call("jobs", {"request": "swap", "driver": "2135", "base": self.candidate})[0], 409)
+        slow = {**self.fixture("5135")["motor"], "no_load_rpm": 30}
+        with patch.object(reference_drive, "catalog", side_effect=lambda number="5133", board="2130": {
+                **self.fixture(number, board=board), "motor": slow if number == "5135"
+                else self.fixture(number, board=board)["motor"]}):
+            status, result = self.call("jobs/proposal/motor/5135")
+            self.assertEqual((result["status"], result["first"]["id"]), ("blocked", "speed"))
+            self.assertEqual(self.call("jobs", {"request": "motors", "motor": "5135", "base": self.candidate})[0], 409)
+            with self.assertRaisesRegex(Conflict, "5135 turns at most 30 rpm unloaded"):
+                Doodle().validate(self.project, Command("project", "motors", "revise", "5135", self.candidate))
         self.assertEqual(self.state(), before)
         current = runner.snapshot(self.project)
         self.assertEqual((current.candidate, current.status, current.archive), (self.candidate, "review", None))

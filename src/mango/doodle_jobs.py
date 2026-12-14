@@ -53,8 +53,8 @@ class Doodle(WorkflowAdapter):
         if command.part:
             self.check_slot(project, command)
         part, number, _ = self.requested(state, command)
+        self.check_proposal(project, command.base, number, part)
         if part == "driver":
-            self.check_proposal(project, command.base, number)
             try:
                 reference_drive.cached_driver(project, number)
             except (ValueError, OSError) as exc:
@@ -114,10 +114,11 @@ class Doodle(WorkflowAdapter):
             raise Conflict(str(exc)) from exc
 
     @staticmethod
-    def check_proposal(project, base, number):
+    def check_proposal(project, base, number, part="driver"):
         """Every pre-build check must pass against the reviewed run. Unavailable ones wait for the rebuild."""
         try:
-            result = reference_drive.propose(project, base, number)
+            check = reference_drive.propose if part == "driver" else reference_drive.propose_motor
+            result = check(project, base, number)
         except interfaces.InterfaceError as exc:
             raise Conflict(str(exc)) from exc
         except (OSError, ValueError, KeyError) as exc:

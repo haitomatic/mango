@@ -1,4 +1,4 @@
-import { driverView, motorView } from "./drive.js";
+import { driverView, motorView, offerChange, partRequests } from "./drive.js";
 import { releaseAction } from "./release.js";
 import { at, locate, outline, poses, same, sample, scene, tracked } from "./motion.js";
 import { viewport } from "./viewport.js";
@@ -118,7 +118,7 @@ function render(scroll = 0, restore = -1) {
   current.render(body);
   body.scrollTop = scroll;
   // Back returns focus to the row that opened the view, so a keyboard user keeps their place.
-  const target = restore >= 0 ? body.querySelectorAll("button, a")[restore] : null;
+  const target = restore >= 0 ? body.querySelectorAll("button, a, input")[restore] : null;
   /** @type {HTMLElement} */ (target || get("panel-title")).focus({ preventScroll: restore >= 0 });
 }
 /** @param {View} next @param {HTMLElement|null} from */
@@ -131,7 +131,7 @@ function start(next, from) {
 function push(next) {
   const top = stack.at(-1);
   top.scroll = get("body").scrollTop;
-  top.restore = [...get("body").querySelectorAll("button, a")].indexOf(document.activeElement);
+  top.restore = [...get("body").querySelectorAll("button, a, input")].indexOf(document.activeElement);
   stack.push(next);
   render();
 }
@@ -205,7 +205,10 @@ function result() {
   }
   const row = get("actions");
   row.replaceChildren();
-  d.actions.forEach((action, index) => {
+  // A part change leads with what changed, Compare and Undo. Parts and files stay one step away.
+  const change = lastChange?.run === d.run && lastChange.status === "completed" && simple ? lastChange : null;
+  if (change) get("headline").textContent = changed(change);
+  d.actions.filter(action => !change || ["review", "inspect"].includes(action.id)).forEach((action, index) => {
     const handler = {
       review: (e) => start(reviewView(), e.currentTarget),
       inspect: (e) => inspect(e.currentTarget),
@@ -218,7 +221,9 @@ function result() {
     const label = {
       inspect: "Explore parts", export: "Files", review: simple ? "Review" : action.label,
     }[action.id] || action.label;
-    if (handler) button(label, row, handler, index || document.body.dataset.design ? "" : "primary").dataset.action = action.id;
+    if (handler)
+      button(label, row, handler, index || change || document.body.dataset.design ? "" : "primary").dataset.action =
+        action.id;
   });
   // A failure of the request still open leads with a correction of the check that failed first.
   const first = finding && d.checks.filter((r) => r.status === "fail" && finding.checks.includes(r.id))
@@ -232,9 +237,17 @@ function result() {
     fix.dataset.action = "correct";
     row.prepend(fix);
   }
-  // A failed part change can be undone: the rebuild returns to the part it replaced.
-  if (lastChange?.undo && lastChange.status === "failed" && lastChange.run === d.run && !trialActive)
-    button("Undo change", row, undoChange).title = `Rebuild with Pololu ${lastChange.from} again`;
+  // A part change can be undone, failed or not: the rebuild returns to the part it replaced.
+  if (lastChange?.undo && lastChange.run === d.run && !trialActive) {
+    const undo = button("Undo change", row, undoChange);
+    undo.title = `Rebuild with Pololu ${lastChange.from} again`;
+    if (change) row.prepend(undo);
+  }
+  if (change) {
+    const compare = button("Compare", row, (e) => compareChange(change, e.currentTarget), "primary");
+    compare.dataset.action = "compare";
+    row.prepend(compare);
+  }
   const answered = simple ? composer?.answered(run) : null;
   if (answered) confirmFix(answered);
   get("revision").textContent = simple && runs.length === 1 && d.state === "ready" ? "" : d.revision;
@@ -348,6 +361,7 @@ function partsView() {
   return {
     title: `Parts · ${parts.length}`,
     render(body) {
+      if (canChangeMotors()) partSearch(body);
       const list = node("div", "", body, "rows");
       list.dataset.rows = "parts";
       for (const m of parts) {
@@ -376,6 +390,10 @@ function partView(id) {
     title: named(id),
     render(body) {
       const canEdit = composer && simpleReview() && !trialActive;
+      // A catalog part leads with what each alternative would change, and changes in one step.
+      const slot = id === "driver" && canChangeDriver() ? "driver"
+        : MOTORS.includes(id) && canChangeMotors() ? "motor" : null;
+      const offers = slot ? node("div", "", body, "swaps") : null;
       const actions = node("div", "", body, "inline");
       if (isolated) button("Show all", actions, () => (showAll(), view.highlight([id]), render()), "primary");
       else
@@ -385,20 +403,26 @@ function partView(id) {
           view.fit();
           say("Showing only " + part.name);
           render();
-        }, canEdit ? "" : "primary");
+        }, canEdit || slot ? "" : "primary");
       button(part.input.checked ? "Hide" : "Show", actions, () => {
         part.input.checked = !part.input.checked;
         view.redraw();
         render();
       });
       const block = node("section", "", body);
+      if (slot) {
+        offerChange(offers, info, slot, slot === "driver" ? drivers : motors, n => propose(slot, n), changeDrive,
+          switchRun);
+        button("Wiring and details", offers, slot === "driver" ? openDriver
+          : () => push(motorView(info, motors, changeDrive, null, n => propose("motor", n))), "wide");
+      } else if ((id === "driver" || MOTORS.includes(id)) && info.drive && motors.length && !trialActive) {
+        const reviewable = info.decision.actions.find(action => action.id === "reviewable");
+        if (reviewable) {
+          node("p", "Changes start from the last reviewed version.", block, "quiet");
+          button("Open run " + reviewable.run, block, () => switchRun(reviewable.run), "wide");
+        }
+      }
       const changes = node("div", "", block, "part-actions");
-      if (id === "driver" && canChangeDriver()) {
-        button("Change driver", changes, openDriver, "primary");
-      }
-      if (canChangeMotors() && ["left_motor", "right_motor"].includes(id)) {
-        button("Drive motors", changes, () => push(motorView(info, motors, changeDrive)), "primary");
-      }
       if (canEdit) {
         button("Change this part", changes, () => {
           leave();
@@ -532,10 +556,13 @@ function reviewView() {
       }
       if (!trialActive) releaseAction(body, info, push, refresh);
       const links = node("div", "", body, "rows");
-      if (canChangeMotors()) button("Drive motors", links, () => push(motorView(info, motors, changeDrive)));
+      if (canChangeMotors())
+        button("Drive motors", links, () => push(motorView(info, motors, changeDrive, null, n => propose("motor", n))));
       if (canChangeDriver()) button("Motor driver", links, openDriver);
       if (info.costs) button("Estimated cost", links, () => push(costsView()));
       if (runs.length + (info.attempts?.length ?? 0) > 1) button("History", links, () => push(historyView()));
+      if (info.decision.actions.some(action => action.id === "export"))
+        button("Files", links, () => push(exportView()));
       button("Technical details", links, () => push(technicalView())).dataset.action = "details";
     },
   };
@@ -939,7 +966,7 @@ function enter(record, showParts, drives, when) {
   const top = stack.at(-1);
   if (top) {
     top.scroll = get("body").scrollTop;
-    top.restore = [...get("body").querySelectorAll("button, a")].indexOf(document.activeElement);
+    top.restore = [...get("body").querySelectorAll("button, a, input")].indexOf(document.activeElement);
   }
   const origin = showParts ? frameOrigin : [0, 0, 0];
   const z = record.tool?.at[2] ?? 0;
@@ -1173,6 +1200,8 @@ async function read(route) {
 }
 function switchRun(id) {
   composer?.clear();
+  // Versions of one robot share the camera, so a change stays where the reviewer was looking.
+  if (info && canvas.style.visibility === "visible" && !previewCamera) previewCamera = view.save();
   run = id;
   return load();
 }
@@ -1320,11 +1349,12 @@ async function preview() {
   }
 }
 
-function card(title, label = "", action = null) {
+function card(title, label = "", action = null, note = "") {
   const restore = message.contains(document.activeElement);
   document.body.dataset.trial = label === "Stop" ? "working" : "idle";
   message.replaceChildren();
   const heading = node("h1", title, message);
+  if (note) node("p", note, message, "note");
   if (label) {
     const next = button(label, message, action, label === "Stop" ? "stop" : "primary");
     if (restore) next.focus({ preventScroll: true });
@@ -1341,23 +1371,58 @@ function disconnected() {
 
 let motors = [];
 let drivers = [];
-let priorDrive = null;
-/** @type {{job:string,part:string,from:string,to:string,run:string|null,status:string,undo:string|null}|null} */
+const MOTORS = ["left_motor", "right_motor"];
+/** @typedef {{job:string, operation:string, part:string, from:string, to:string, base:string,
+ *   run:string|null, status:string, undo:string|null}} Change */
+/** @type {Change|null} */
 let lastChange = null;
+/** While a part change rebuilds: what it does, and the run kept on screen meanwhile. */
+let changing = null;
+/** The stage a rebuild reached, and which run the reviewer is still looking at. */
+function kept(stage) {
+  const run = changing?.run ? "Run " + changing.run + " stays on screen until the new version is ready." : "";
+  return [stage && stage + ".", run].filter(Boolean).join(" ");
+}
 async function refreshChange() {
   lastChange = (await read("jobs/session").catch(() => null))?.change ?? null;
+}
+/** @param {{operation:string, part:string, to:string}} change */
+function changed(change) {
+  const what = change.part === "driver" ? "Driver" : "Motors";
+  return what + (change.operation === "undo" ? " back to Pololu " : " changed to Pololu ") + change.to;
+}
+/** @param {{operation:string, part:string, to:string, base:string}} change */
+function rebuilding(change) {
+  const what = change.part === "driver" ? "driver" : "both motors";
+  return {
+    title: (change.operation === "undo" ? "Changing " + what + " back to Pololu " : "Changing " + what + " to Pololu ")
+      + change.to,
+    run: change.base.split("-")[0],
+  };
+}
+// Before and after a change, side by side: the numbers that moved, the wiring and the 3D comparison.
+async function compareChange(change, from) {
+  try {
+    const before = await read(change.base.split("-")[0] + "/summary");
+    if (!info || lastChange !== change) return;
+    start(change.part === "driver"
+      ? driverView(info, drivers, changeDrive, comparePart, before, n => propose("driver", n))
+      : motorView(info, motors, changeDrive, before, n => propose("motor", n)), from);
+  } catch {
+    say("The earlier version is unavailable.");
+  }
 }
 
 function undoChange() {
   const change = lastChange;
   if (!change?.undo || trialActive) return;
-  priorDrive = null;
   if (inspecting) leave();
   else close();
   trialActive = true;
+  changing = rebuilding({ operation: "undo", part: change.part, to: change.from, base: change.undo });
   get("result").hidden = true;
   message.hidden = false;
-  card("Undoing the change…");
+  card(changing.title, "", null, kept(""));
   submitJob("jobs", crypto.randomUUID(), { undo: change.job, base: change.undo });
 }
 function canChangeMotors() {
@@ -1368,14 +1433,46 @@ function canChangeDriver() {
   return canChangeMotors() && drivers.some(board => board.number === info.drive.driver);
 }
 
-function openDriver() {
-  push(driverView(info, drivers, changeDrive, comparePart, null, proposeDriver));
+function partSearch(body) {
+  const form = document.createElement("form");
+  form.className = "part-search";
+  form.innerHTML = `<input type="search" aria-label="Find a replacement part" maxlength="100" required>
+    <button type="submit">Check</button><div role="status"></div>`;
+  body.append(form);
+  const field = form.querySelector("input");
+  const example = motors.find(m => m.number !== info.drive.number);
+  field.placeholder = example ? "Try Pololu " + example.number : "Find a part";
+  const results = form.querySelector("div");
+  field.oninput = () => results.replaceChildren();
+  function preview({part, number}) {
+    if (!canChangeMotors()) return;
+    // Back should return to search, even if the temporary choice buttons are gone.
+    field.focus({ preventScroll: true });
+    if (part === "driver" && canChangeDriver())
+      push(driverView(info, drivers, changeDrive, comparePart, null, n => propose("driver", n), number));
+    if (part === "motor")
+      push(motorView(info, motors, changeDrive, null, n => propose("motor", n), number));
+  }
+  form.onsubmit = event => {
+    event.preventDefault();
+    const matches = partRequests(field.value, info.drive, motors, canChangeDriver() ? drivers : []);
+    if (matches.length === 1) return preview(matches[0]);
+    results.textContent = matches.length ? "Which part?" : "No match. Try a part number or choose below.";
+    for (const match of matches) {
+      const label = match.part === "driver" ? "Driver" : "Both motors";
+      button(label + " · Pololu " + match.number, results, () => preview(match), "wide").type = "button";
+    }
+  };
 }
 
-/** The pre-build check of one driver against the newest reviewed run. Reading it changes nothing. */
-async function proposeDriver(number) {
+function openDriver() {
+  push(driverView(info, drivers, changeDrive, comparePart, null, n => propose("driver", n)));
+}
+
+/** The pre-build check of one part against the newest reviewed run. Reading it changes nothing. */
+async function propose(part, number) {
   try {
-    const response = await fetch("jobs/proposal/driver/" + encodeURIComponent(number));
+    const response = await fetch("jobs/proposal/" + part + "/" + encodeURIComponent(number));
     return response.ok ? await response.json() : null;
   } catch {
     return null;
@@ -1384,13 +1481,13 @@ async function proposeDriver(number) {
 
 function changeDrive(number, summary, field = "motor") {
   if (!canChangeMotors() || info.candidate !== summary.candidate) return;
-  priorDrive = summary;
   if (inspecting) leave();
   else close();
   trialActive = true;
+  changing = rebuilding({ operation: "revise", part: field, to: number, base: summary.candidate });
   get("result").hidden = true;
   message.hidden = false;
-  card("Updating drive…");
+  card(changing.title, "", null, kept(""));
   submitJob("jobs", crypto.randomUUID(), { [field]: number, base: summary.candidate });
 }
 
@@ -1406,8 +1503,9 @@ async function submitJob(route, id = crypto.randomUUID(), payload = {}) {
       body: JSON.stringify({ request: id, ...payload }),
     });
     if (response.status === 409 && payload.base) {
-      priorDrive = null;
-      card("Design changed", "Refresh", () => location.reload());
+      changing = null;
+      card("Design changed", "Refresh", () => location.reload(),
+        "The robot changed after this page loaded, so nothing was rebuilt. Refresh to open the newest version.");
       return;
     }
     if (response.status === 409) return connect();
@@ -1426,19 +1524,12 @@ async function watch(job) {
     if (update.state === "completed") {
       stream?.close();
       trialActive = false;
-      if (previewReady || priorDrive) previewCamera = view.save();
+      if (previewReady || changing) previewCamera = view.save();
       get("intro").hidden = true;
       delete document.body.dataset.trial;
-      const before = priorDrive;
-      priorDrive = null;
-      refreshChange().then(() => switchRun(update.run)).then(() => {
-        if (!before || !info || run !== update.run || !canChangeMotors()) return;
-        const from = get("actions").querySelector("button");
-        if (canChangeDriver() && before.drive.driver !== info.drive.driver)
-          start(driverView(info, drivers, changeDrive, comparePart, before, proposeDriver), from);
-        else if (before.drive.number !== info.drive.number)
-          start(motorView(info, motors, changeDrive, before), from);
-      });
+      changing = null;
+      // The result card names the change and offers Compare and Undo.
+      refreshChange().then(() => switchRun(update.run));
     } else if (update.state === "interrupted") {
       stream?.close();
       fetch("jobs/session").then(response => {
@@ -1450,6 +1541,7 @@ async function watch(job) {
       }).catch(disconnected);
     } else if (update.state === "failed") {
       stream?.close();
+      changing = null;
       card("Doodle couldn’t finish");
       // A rebuild that fails is kept as a failed run. Open it to show which check failed.
       Promise.all([read("attempts"), refreshChange()]).then(([[failed]]) => {
@@ -1467,6 +1559,9 @@ async function watch(job) {
       }).catch(() => {});
     } else if (update.state === "stopping") {
       card("Stopping Doodle…");
+    } else if (changing) {
+      // The run the change starts from stays on screen, beside the stage the rebuild has reached.
+      card(changing.title, "Stop", () => submitJob(route + "/stop"), kept(update.message));
     } else {
       card(update.stage === "cad" ? "Building Doodle" : "Getting ready", "Stop", () => submitJob(route + "/stop"));
     }
@@ -1475,7 +1570,7 @@ async function watch(job) {
     const response = await fetch(route);
     if (!response.ok) return disconnected();
     const current = await response.json();
-    if (current.state !== "completed" && !priorDrive) preview();
+    if (current.state !== "completed" && !changing) preview();
     show(current);
     if (["completed", "interrupted", "failed"].includes(current.state)) return;
     const source = new EventSource(route + "/events?after=" + current.sequence);
@@ -1505,6 +1600,16 @@ async function connect() {
     motors = session.motors ?? [];
     drivers = session.drivers ?? [];
     lastChange = session.change ?? null;
+    if (session.job && session.pending) {
+      // Reopened during a part change: show the run it starts from, not the Doodle intro.
+      changing = rebuilding(session.pending);
+      try {
+        parts = view.load(await read(changing.run + "/model"));
+        canvas.style.visibility = "visible";
+      } catch {
+        changing = { ...changing, run: "" };
+      }
+    }
     if (session.job) return watch(session.job);
     preview();
     card(motors.length ? "Doodle with drive motors" : "Meet Doodle",

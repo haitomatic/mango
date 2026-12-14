@@ -1,9 +1,25 @@
+/** What a motor pair trades against the current one. */
+function motorNote(motor, active) {
+  const rated = motor.rpm + " rpm unloaded at " + motor.voltage + " V.";
+  if (motor === active) return "Current pair. " + rated;
+  return (motor.ratio > active.ratio ? "Lower speed, more torque. " : "Higher speed, less torque. ") + rated;
+}
+
+/** What a board is like, for the reviewer choosing it. */
+function boardNote(board) {
+  const [width, depth] = board.step_mm;
+  return width + " × " + depth + " mm. " + (board.logic_v
+    ? "Uses a separate 3.3 V supply for direction and speed control."
+    : "Uses two inputs per motor without a separate logic supply.");
+}
+
 // Only the local Doodle Drive adapter offers a matched pair of interchangeable motors.
-export function motorView(summary, choices, change, previous = null) {
+/** @param {(number:string) => Promise<Proposal|null>} [propose] */
+export function motorView(summary, choices, change, previous = null, propose = null, preferred = "") {
   const drive = summary.drive;
   const active = choices.find(motor => motor.number === drive.number);
   return {
-    title: previous ? "Motors updated" : "Drive motors",
+    title: previous ? "Pololu " + previous.drive.number + " → " + drive.number : "Drive motors",
     render(body) {
       const panel = document.createElement("section");
       panel.className = "motor-picker";
@@ -13,6 +29,10 @@ export function motorView(summary, choices, change, previous = null) {
       panel.append(options);
       const description = document.createElement("p");
       description.setAttribute("role", "status");
+      const check = document.createElement("p");
+      check.className = "check";
+      check.setAttribute("aria-live", "polite");
+      let asked = 0;
       const apply = document.createElement("button");
       apply.className = "primary";
       apply.textContent = "Change both motors";
@@ -32,18 +52,23 @@ export function motorView(summary, choices, change, previous = null) {
         controls.forEach((button, i) => button.setAttribute("aria-pressed", String(choices[i] === motor)));
         source.href = motor.specs;
         apply.hidden = motor === active;
-        const rated = motor.rpm + " rpm unloaded at " + motor.voltage + " V.";
-        const tradeoff = motor.ratio > active.ratio ? "Lower speed, more torque." : "Higher speed, less torque.";
-        description.textContent = motor === active
-          ? "Current pair. " + rated
-          : tradeoff + " " + rated + " Same housing and wiring.";
+        apply.disabled = false;
+        description.textContent = motorNote(motor, active);
         apply.onclick = () => {
           apply.disabled = true;
           change(motor.number, summary);
         };
+        check.textContent = "";
+        const ask = ++asked;
+        if (motor === active || !propose) return;
+        apply.disabled = true;
+        check.textContent = "Checking the motors…";
+        propose(motor.number).then(result => {
+          if (ask === asked) settle(result, summary, check, apply);
+        });
       }
-      panel.append(description, apply);
-      select(active);
+      panel.append(description, check, apply);
+      select(choices.find(m => m.number === preferred) ?? active);
 
       const details = document.createElement("section");
       body.append(details);
@@ -103,26 +128,86 @@ export function motorView(summary, choices, change, previous = null) {
 
 /** @typedef {{id:string, status:string, requirement:string|null, evidence:string, detail:string}} Finding */
 /** @typedef {{base:string, status:string, first:Finding|null, findings:Finding[], changes:{net:string}[],
- *   alternative:string|null}} Proposal */
+ *   alternative:string|null, scale?:{before:number|null, after:number}}} Proposal */
 
 /** What a ready proposal changes, and what only the rebuild or a person can settle. */
 function consequence(/** @type {Proposal} */ result) {
   const passed = result.findings.filter(f => f.status === "pass").length;
   const open = result.findings.filter(f => f.status === "unavailable").map(f => f.id.replace(/_/g, " "));
   const nets = result.changes.length;
+  const scale = result.scale && result.scale.before !== result.scale.after
+    ? " Encoder counts per wheel turn change from " + result.scale.before + " to " + result.scale.after + "." : "";
   return "Fits. " + passed + " checks pass before the rebuild"
-    + (nets ? " and " + nets + (nets === 1 ? " net changes." : " nets change.") : ".")
+    + (nets ? " and " + nets + (nets === 1 ? " net changes." : " nets change.") : ".") + scale
     + (open.length ? " Not yet checked: " + open.join(", ") + "." : "");
+}
+
+/**
+ * Show a pre-build check beside its Change button. Only a ready check for the version on screen enables it.
+ * A check made against a newer version offers to open that version instead.
+ * @param {Proposal|null} result @param {HTMLElement} check @param {HTMLButtonElement} apply
+ * @param {(run:string) => void} [open]
+ */
+function settle(result, summary, check, apply, open) {
+  if (!result) {
+    check.textContent = "Couldn’t check this part. Reopen Studio and try again.";
+    return;
+  }
+  if (result.base !== summary.candidate) {
+    const newest = result.base.split("-")[0];
+    check.textContent = "Changes start from the newest version, run " + newest + ".";
+    if (!open) return;
+    apply.textContent = "Open run " + newest;
+    apply.disabled = false;
+    apply.onclick = () => open(newest);
+    return;
+  }
+  if (result.status === "ready") {
+    check.textContent = consequence(result);
+    apply.disabled = false;
+    return;
+  }
+  apply.hidden = true;
+  check.textContent = "Can’t change. " + result.first.detail;
+}
+
+/**
+ * The other parts that fit where the selected one is, each with its pre-build check and one Change button.
+ * @param {"driver"|"motor"} part
+ * @param {(number:string) => Promise<Proposal|null>} propose
+ * @param {(run:string) => void} open
+ */
+export function offerChange(parent, summary, part, choices, propose, change, open) {
+  const current = part === "driver" ? summary.drive.driver : summary.drive.number;
+  const active = choices.find(choice => choice.number === current);
+  for (const choice of choices.filter(item => item !== active)) {
+    const row = document.createElement("section");
+    row.className = "swap";
+    row.innerHTML = `<h3></h3><p></p><p class="check" aria-live="polite"></p><button class="primary"></button>`;
+    parent.append(row);
+    row.querySelector("h3").textContent = "Pololu " + choice.number;
+    row.querySelector("p").textContent = part === "driver" ? boardNote(choice) : motorNote(choice, active);
+    const check = /** @type {HTMLElement} */ (row.querySelector(".check"));
+    const apply = row.querySelector("button");
+    apply.textContent = part === "driver" ? "Change to Pololu " + choice.number : "Change both motors";
+    apply.onclick = () => {
+      apply.disabled = true;
+      change(choice.number, summary, part);
+    };
+    apply.disabled = true;
+    check.textContent = part === "driver" ? "Checking the fit…" : "Checking the motors…";
+    propose(choice.number).then(result => settle(result, summary, check, apply, open));
+  }
 }
 
 // A preview changes only the picker. Publishing the choice requires the displayed candidate.
 // propose checks a board against the newest reviewed run before anything is rebuilt.
 /** @param {(number:string) => Promise<Proposal|null>} [propose] */
-export function driverView(summary, boards, change, compare, previous = null, propose = null) {
+export function driverView(summary, boards, change, compare, previous = null, propose = null, preferred = "") {
   const current = summary.drive.driver;
   const earlier = summary.history.findIndex(row => row.id === summary.decision.run) + 1;
   return {
-    title: previous ? "Driver updated" : "Motor driver",
+    title: previous ? "Pololu " + previous.drive.driver + " → " + current : "Motor driver",
     render(body) {
       const panel = document.createElement("section");
       panel.className = "motor-picker";
@@ -135,7 +220,7 @@ export function driverView(summary, boards, change, compare, previous = null, pr
         <a class="file" target="_blank" rel="noopener noreferrer">Manufacturer specifications</a>`;
       body.append(panel);
       const apply = /** @type {HTMLButtonElement} */ (panel.querySelector(".primary"));
-      const check = panel.querySelector(".check");
+      const check = /** @type {HTMLElement} */ (panel.querySelector(".check"));
       const alternative = /** @type {HTMLButtonElement} */ (panel.querySelector(".alternative"));
       let asked = 0;
       const options = panel.querySelector(".motor-options");
@@ -148,13 +233,9 @@ export function driverView(summary, boards, change, compare, previous = null, pr
       });
       function select(board) {
         controls.forEach((button, i) => button.setAttribute("aria-pressed", String(boards[i] === board)));
-        const [width, depth] = board.step_mm;
         const selected = board.number === current;
-        const wiring = board.logic_v
-          ? "Uses a separate 3.3 V supply for direction and speed control."
-          : "Uses two inputs per motor without a separate logic supply.";
         panel.querySelector("p").textContent = (selected ? "Current board. " : "Recenter on the deck. ")
-          + width + " × " + depth + " mm. " + wiring;
+          + boardNote(board);
         panel.querySelector("a").href = board.specs;
         apply.hidden = selected;
         apply.disabled = false;
@@ -170,19 +251,9 @@ export function driverView(summary, boards, change, compare, previous = null, pr
         check.textContent = "Checking the fit…";
         propose(board.number).then(result => {
           if (ask !== asked) return;
-          if (!result || result.base !== summary.candidate) {
-            check.textContent = result ? "A newer version is open. Reopen Motor driver to check it."
-              : "Couldn’t check this board. Reopen Studio and try again.";
-            return;
-          }
-          if (result.status === "ready") {
-            check.textContent = consequence(result);
-            apply.disabled = false;
-            return;
-          }
-          // Blocked before the rebuild: say why, and offer only a board that passes every check.
-          apply.hidden = true;
-          check.textContent = "Can’t change. " + result.first.detail;
+          settle(result, summary, check, apply);
+          if (result?.status !== "blocked" || result.base !== summary.candidate) return;
+          // Blocked before the rebuild: offer only a board that passes every check.
           const other = boards.find(item => item.number === result.alternative);
           if (other) {
             alternative.hidden = false;
@@ -191,7 +262,7 @@ export function driverView(summary, boards, change, compare, previous = null, pr
           }
         });
       }
-      select(boards.find(board => board.number === current));
+      select(boards.find(board => board.number === (preferred || current)));
       const result = document.createElement("section");
       result.innerHTML = `
         <h3></h3><p></p>
@@ -222,4 +293,33 @@ export function driverView(summary, boards, change, compare, previous = null, pr
       }
     },
   };
+}
+
+// Match only supported requests. Never discard extra constraints or pick a part by catalog order.
+export function partRequests(text, drive, motors, drivers) {
+  const query = text.toLowerCase().trim().replace(/[.?!]$/, "").replace(/\s+/g, " ")
+    .replace(/^(?:please )?(?:use|try|change|switch|swap|replace|show|fit) /, "")
+    .replace(/^(?:to |for )?(?:a |the )?/, "")
+    .replace(/^motor driver/, "driver").replace(/^board/, "driver");
+  const all = [
+    ...motors.map(m => ({ part: "motor", number: m.number })),
+    ...drivers.map(d => ({ part: "driver", number: d.number })),
+  ];
+  const exact = /^(?:(motors?|driver) (?:(?:to|with|for) )?)?(?:pololu )?#?(\d+)$/.exec(query);
+  if (exact) return all.filter(item => item.number === exact[2] && (!exact[1] || exact[1].startsWith(item.part)));
+  const active = motors.find(m => m.number === drive.number);
+  if (active && /^(faster|slower) motors?$/.test(query)) {
+    const direction = query.startsWith("faster") ? 1 : -1;
+    return motors.filter(m => direction * (m.rpm - active.rpm) > 0)
+      .map(m => ({ part: "motor", number: m.number }));
+  }
+  const current = drivers.find(d => d.number === drive.driver);
+  if (current && /^smaller (?:motor driver|driver|board)$/.test(query)) {
+    return drivers.filter(d => d.step_mm.every((v, i) => v <= current.step_mm[i])
+      && d.step_mm.some((v, i) => v < current.step_mm[i]))
+      .map(d => ({ part: "driver", number: d.number }));
+  }
+  const generic = /^(?:different |another )?(motors?|driver|part)$/.exec(query);
+  return generic ? all.filter(item => (generic[1] === "part" || generic[1].startsWith(item.part))
+    && item.number !== (item.part === "driver" ? drive.driver : drive.number)) : [];
 }

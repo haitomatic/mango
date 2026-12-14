@@ -343,3 +343,127 @@ def propose(base, slot, record, family=(), *, alternatives=True):
         result["alternative"] = next((r["number"] for r in family if r["number"] not in exclude and propose(
             base, slot, r, family, alternatives=False)["status"] == "ready"), None)
     return result
+
+
+def _scalar(record, key):
+    raw = (record or {}).get("properties", {}).get(key)
+    return raw.get("value") if isinstance(raw, dict) and isinstance(raw.get("value"), (int, float, list)) else None
+
+
+def _wheel_rpm(plan):
+    """The fastest average wheel speed the plan's commands ask for, or None when they cannot be read."""
+    motion = plan.get("motion") or {}
+    params = plan.get("parameters") or {}
+    scales = {}
+    for actuator in motion.get("actuators") or []:
+        scale = actuator.get("counts_per_rev")
+        if isinstance(scale, str) and scale.startswith("$"):
+            scale = params.get(scale[1:])
+        if not isinstance(scale, (int, float)) or scale <= 0:
+            return None
+        scales[actuator["id"]] = scale
+    speeds = [abs(counts) / scales[name] / command["duration_s"] * 60
+              for command in motion.get("commands") or [] if command.get("duration_s", 0) > 0
+              for name, counts in (command.get("counts") or {}).items() if name in scales]
+    return max(speeds) if speeds else None
+
+
+def motor_pair(base, record, family=(), *, driver="driver", alternatives=True):
+    """Check a catalog gearmotor for every motor the base run drives, before anything is rebuilt.
+
+    The motors share one component record. The housing is compared with the motor it replaces, the electrical
+    limits with the driver record of the base run, and speed with the commands the plan keeps. Loads and the
+    trajectory come only from the rebuild. Deterministic for equal inputs.
+    """
+    plan = base.plan
+    actuated = [a.get("part") for a in (plan.get("motion") or {}).get("actuators") or []]
+    current = _record(base.records, actuated[0]) if actuated else None
+    if current is not None and not set(actuated) <= set(current.get("parts", [])):
+        current = None  # Not a matched pair in one record
+    board = _record(base.records, driver)
+    number, before = record["part_number"], (current or {}).get("part_number")
+    findings = []
+
+    def add(key, status, detail, evidence, requirement="R2"):
+        findings.append({"id": key, "status": status, "requirement": requirement, "evidence": evidence,
+                         "detail": detail})
+
+    old = _scalar(current, "size")
+    new = record["step_mm"]
+    if not isinstance(old, list) or len(old) != 3:
+        add("fit", "unavailable", f"Run {base.run} records no size for the motors. The rebuild measures it.",
+            "missing")
+    elif sorted(new) == sorted(old):
+        add("fit", "pass", f"{number} uses the same {_size(new)} mm housing as the {before}.", "catalog STEP bounds")
+    elif all(a <= b + BOUNDS_TOLERANCE_MM for a, b in zip(sorted(new), sorted(old))):
+        add("fit", "pass", f"{number} is {_size(new)} mm, within the {before}'s {_size(old)} mm.",
+            "catalog STEP bounds")
+    else:
+        add("fit", "unavailable", f"{number} is {_size(new)} mm, larger than the {before}'s {_size(old)} mm. "
+            "The rebuild checks interference.", "catalog STEP bounds")
+
+    stall, limit = record.get("stall_a_estimate"), _scalar(board, "continuous_current")
+    if stall is None or limit is None:
+        add("channel_current", "unavailable", "The stall current or the driver's channel rating is not recorded.",
+            "missing")
+    else:
+        add("channel_current", "pass" if 0 < stall <= limit else "fail",
+            f"Estimated stall {_shown(stall)} A per motor vs {_shown(limit)} A per channel of the "
+            f"{(board or {}).get('part_number')}.", "records")
+
+    rated, kept = record.get("nominal_v"), _scalar(current, "voltage")
+    span = (board or {}).get("properties", {}).get("voltage") or {}
+    low, high = span.get("min"), span.get("max")
+    if rated is None or low is None or high is None:
+        add("motor_voltage", "unavailable", "The motor rating or the driver supply range is not recorded.",
+            "missing")
+    elif not low <= rated <= high:
+        add("motor_voltage", "fail", f"{number} is rated {_shown(rated)} V. The {board.get('part_number')} "
+            f"supplies {_range(low, high)} V.", "records")
+    elif rated != kept:
+        add("motor_voltage", "unavailable", f"{number} is rated {_shown(rated)} V, not {_shown(kept)} V like the "
+            f"{before}. The rebuild checks the motor supply.", "records")
+    else:
+        add("motor_voltage", "pass", f"{number} is rated {_shown(rated)} V like the {before}, within the "
+            f"{board.get('part_number')}'s {_range(low, high)} V.", "records")
+
+    needed, top = _wheel_rpm(plan), record.get("no_load_rpm")
+    if needed is None or top is None:
+        add("speed", "unavailable", "The commanded wheel speed cannot be read from the plan.", "missing", "R4")
+    else:
+        add("speed", "pass" if needed <= top else "fail",
+            f"The commands turn each wheel at up to {_shown(needed)} rpm on average. {number} turns at most "
+            f"{_shown(top)} rpm unloaded.", "plan commands", "R4")
+    add("loads", "unavailable", "Wheel loads, the simulated path and energy come from the rebuild.", "missing",
+        "R4")
+
+    scale = record["gear_ratio"] * record["encoder_counts_motor_rev"]
+    blocked = any(f["status"] == "fail" for f in findings)
+    outputs = OUTPUTS["part"] + ("electrical.json", "energy.csv", "energy.json", "energy.svg", "review.md",
+                                 "simulation.json", "trace.csv", "trajectory.svg")
+    result = {
+        "format_version": 1,
+        "base": base.candidate,
+        "part": "motor",
+        "instances": actuated,
+        "from": before,
+        "to": number,
+        "status": "blocked" if blocked else "ready",
+        "first": next((f for f in findings if f["status"] == "fail"), None),
+        "scale": {"before": _counts(plan), "after": round(scale, 4)},
+        "changes": [],  # Same terminals: every net keeps its endpoints
+        "outputs": sorted(f for f in set(outputs) if f in base.files and before != number),
+        "findings": findings,
+        "alternative": None,
+    }
+    if blocked and alternatives:
+        result["alternative"] = next((r["part_number"] for r in family if r["part_number"] not in {number, before}
+                                      and motor_pair(base, r, family, driver=driver, alternatives=False)["status"]
+                                      == "ready"), None)
+    return result
+
+
+def _counts(plan):
+    """Encoder counts per wheel turn in the base plan."""
+    value = (plan.get("parameters") or {}).get("counts_per_rev")
+    return value if isinstance(value, (int, float)) else None
