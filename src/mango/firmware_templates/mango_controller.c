@@ -24,6 +24,22 @@ static bool arrived(const mg_config *config, const mg_move *move, const int32_t 
     return true;
 }
 
+static int64_t magnitude(int64_t value) {
+    return value < 0 ? -value : value;
+}
+
+/* Rule 5: lift a nonzero command above the duty at which friction holds the motor. */
+static int32_t compensate(int32_t command, int32_t forward, int64_t error, int32_t start, int32_t tolerance) {
+    if (!start) {
+        return command;
+    }
+    if ((!forward && magnitude(error) <= tolerance) || !command) {
+        return 0;
+    }
+    int64_t size = start + (magnitude(command) * (1000 - start) + 500) / 1000;
+    return (int32_t)(command > 0 ? size : -size);
+}
+
 static int first_event(const mg_sample *sample, const bool *used, mg_event_kind kind) {
     for (int32_t k = 0; k < sample->event_count; k++) {
         if (!used[k] && sample->events[k].kind == kind) {
@@ -57,22 +73,32 @@ int mg_step(const mg_config *config, const mg_state *state, int32_t tick, const 
     }
 
     mg_state s = *state;
+    bool moved = false; /* Any count changed this tick */
     for (int32_t i = 0; i < n; i++) {
         bool same = !sample->present[i] || sample->count[i] == state->last[i];
+        moved = moved || !same;
         s.quiet[i] = state->driving[i] && same ? state->quiet[i] + 1 : 0;
         s.last[i] = sample->present[i] ? sample->count[i] : state->last[i];
     }
     *out = (mg_outputs){0};
     out->accepted = -1;
 
-    /* Detect a fault while running: lost feedback first, then a move that missed its time. */
+    /* Detect a fault while running: lost feedback, then tracking, then a move that missed its time. */
     mg_fault_kind detected = MG_FAULT_NONE;
     int32_t detected_arg = 0;
     if (s.mode == MG_RUNNING) {
         const mg_move *current = &config->program[s.move];
+        int32_t now = tick - s.begun < current->ticks ? tick - s.begun : current->ticks;
         for (int32_t i = 0; i < n && detected == MG_FAULT_NONE; i++) {
             if (s.quiet[i] >= config->timeout) {
                 detected = MG_FAULT_FEEDBACK_LOST;
+                detected_arg = i;
+            }
+        }
+        for (int32_t i = 0; i < n && detected == MG_FAULT_NONE && config->tracking; i++) {
+            int64_t error = (int64_t)s.origin[i] + s.base[i] + mg_ramp(current->counts[i], now, current->ticks) - s.last[i];
+            if (magnitude(error) > config->tracking) {
+                detected = MG_FAULT_TRACKING;
                 detected_arg = i;
             }
         }
@@ -133,7 +159,8 @@ int mg_step(const mg_config *config, const mg_state *state, int32_t tick, const 
     /* Advance through completed moves. A new move has at least one tick, so at most one ends. */
     if (s.mode == MG_RUNNING) {
         const mg_move *current = &config->program[s.move];
-        if (tick - s.begun >= current->ticks && arrived(config, current, s.origin, s.base, s.last)) {
+        if (tick - s.begun >= current->ticks && arrived(config, current, s.origin, s.base, s.last) &&
+            !(config->rest && moved)) {
             for (int32_t i = 0; i < n; i++) {
                 s.base[i] += current->counts[i];
             }
@@ -155,6 +182,7 @@ int mg_step(const mg_config *config, const mg_state *state, int32_t tick, const 
         for (int32_t i = 0; i < n; i++) {
             s.quiet[i] = 0;
             s.driving[i] = false;
+            s.boost[i] = 0;
         }
         out->stop = s.mode == MG_FAULT ? config->fault_stop : MG_STOP_BRAKE;
         *next = s;
@@ -171,11 +199,19 @@ int mg_step(const mg_config *config, const mg_state *state, int32_t tick, const 
         int32_t travel = current->counts[i];
         int64_t start = (int64_t)s.origin[i] + s.base[i];
         int64_t error = start + mg_ramp(travel, now, current->ticks) - s.last[i];
-        int64_t forward = 0;
+        int32_t forward = 0;
         if (elapsed < current->ticks && travel) {
             forward = travel > 0 ? current->duty[i] : -current->duty[i];
         }
-        out->drive[i] = clamp(forward + (int64_t)config->gain * error, -1000, 1000);
+        int32_t boost = elapsed ? s.boost[i] : 0; /* Each move starts without boost */
+        if (magnitude(error) <= config->tolerance || (boost && (boost > 0) != (error > 0))) {
+            boost = 0;
+        } else if (config->boost && s.quiet[i] && !forward) {
+            boost = clamp((int64_t)boost + (error > 0 ? config->boost : -config->boost), -1000, 1000);
+        }
+        s.boost[i] = boost;
+        int32_t command = clamp(forward + (int64_t)config->gain * error + boost, -1000, 1000);
+        out->drive[i] = compensate(command, forward, error, config->start[i], config->tolerance);
         out->setpoint[i] = (int32_t)(start + mg_ramp(travel, ahead, current->ticks));
         out->target[i] = (int32_t)(start + travel);
         s.driving[i] = out->drive[i] != 0;

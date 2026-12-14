@@ -8,8 +8,11 @@
  *   reversed I            Actuator I's encoder counts the wrong way
  *   missed I T N          Actuator I's encoder loses N counts at tick T
  *   move TICKS C... D...  Replaces the program: one count and one duty per actuator
+ *   counts T C...         The reading each actuator delivers at tick T, or - for none
  *
- * The plant is ideal: a driven actuator reaches its setpoint by the next tick.
+ * Without counts lines the plant is ideal: a driven actuator reaches its setpoint by the next
+ * tick. Counts lines replay readings recorded from Mango's motor model instead; they must cover
+ * every tick in order and cannot be mixed with silent, reversed or missed.
  */
 #include <ctype.h>
 #include <limits.h>
@@ -116,6 +119,9 @@ static void fault_text(const mg_state *state, char *out, size_t size) {
     case MG_FAULT_TIMEOUT:
         snprintf(out, size, "timeout:move_%d", (int)state->fault_arg + 1);
         break;
+    case MG_FAULT_TRACKING:
+        snprintf(out, size, "tracking:%s", mg_actuator_ids[state->fault_arg]);
+        break;
     default:
         out[0] = '\0';
     }
@@ -169,7 +175,9 @@ int main(void) {
     timed_event *events = NULL;
     lost_counts *missed = NULL;
     mg_move *moves = NULL;
-    size_t event_count = 0, missed_count = 0, move_count = 0;
+    int32_t *recorded = NULL; /* MG_ACTUATORS readings per tick; INT32_MIN where none arrived */
+    size_t event_count = 0, missed_count = 0, move_count = 0, recorded_ticks = 0;
+    bool changed = false; /* A silent, reversed or missed line */
     char line[TEXT];
     int at = 0;
 
@@ -210,12 +218,33 @@ int main(void) {
                 return fail(at, "expected silent ACTUATOR TICK");
             }
             silent[index] = from;
+            changed = true;
+        } else if (!strcmp(words[0], "counts") && count == 2 + n) {
+            int32_t at_tick;
+            if (number(words[1], 0, INT32_MAX, &at_tick) || (size_t)at_tick != recorded_ticks) {
+                return fail(at, "counts lines must cover ticks 0, 1, 2 and on, in order");
+            }
+            int32_t *grown = realloc(recorded, (recorded_ticks + 1) * MG_ACTUATORS * sizeof *recorded);
+            if (!grown) {
+                return fail(at, "out of memory");
+            }
+            recorded = grown;
+            for (int32_t i = 0; i < n; i++) {
+                int32_t *slot = &recorded[recorded_ticks * MG_ACTUATORS + (size_t)i];
+                if (!strcmp(words[2 + i], "-")) {
+                    *slot = INT32_MIN;
+                } else if (number(words[2 + i], INT32_MIN / 2, INT32_MAX / 2, slot)) {
+                    return fail(at, "expected counts TICK and a whole count or - per actuator");
+                }
+            }
+            recorded_ticks++;
         } else if (!strcmp(words[0], "reversed") && count == 2) {
             int32_t index;
             if (number(words[1], 0, n - 1, &index)) {
                 return fail(at, "expected reversed ACTUATOR");
             }
             reversed[index] = true;
+            changed = true;
         } else if (!strcmp(words[0], "missed") && count == 4) {
             lost_counts item;
             if (number(words[1], 0, n - 1, &item.actuator) || number(words[2], 0, INT32_MAX, &item.tick) ||
@@ -228,6 +257,7 @@ int main(void) {
             }
             missed = grown;
             missed[missed_count++] = item;
+            changed = true;
         } else if (!strcmp(words[0], "move") && count == 2 + 2 * n) {
             mg_move move = {0};
             if (number(words[1], 1, INT32_MAX, &move.ticks)) {
@@ -252,6 +282,9 @@ int main(void) {
     if (ticks < 0) {
         return fail(at, "missing ticks");
     }
+    if (recorded_ticks && ((size_t)ticks != recorded_ticks || changed)) {
+        return fail(at, "counts lines need one per tick and no silent, reversed or missed lines");
+    }
 
     mg_config config = mg_config_data;
     if (move_count) {
@@ -275,6 +308,12 @@ int main(void) {
     for (int32_t tick = 0; tick < ticks; tick++) {
         mg_sample sample = {0};
         for (int32_t i = 0; i < n; i++) {
+            if (recorded_ticks) {
+                int32_t value = recorded[(size_t)tick * MG_ACTUATORS + (size_t)i];
+                sample.present[i] = value != INT32_MIN;
+                sample.count[i] = sample.present[i] ? value : 0;
+                continue;
+            }
             sample.present[i] = tick < silent[i];
             sample.count[i] = reversed[i] ? -position[i] : position[i];
             for (size_t k = 0; k < missed_count; k++) {
@@ -359,5 +398,6 @@ int main(void) {
     free(events);
     free(missed);
     free(moves);
+    free(recorded);
     return ferror(stdout) ? 4 : 0;
 }

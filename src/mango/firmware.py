@@ -3,9 +3,11 @@
 Generated folder
   firmware.json    What was generated, from which contract and board, and every file's digest
   controller.json  The controller contract the source implements
+  plant.json       The motor model the closed-loop scenarios came from, when the design has one
   README.md        How to build and check it, and what nothing here has verified
   src/             Controller core in portable C11, and its configuration written from the contract
-  host/            Scenario replayer for this computer, its Makefile and the standard scenarios
+  host/            Scenario replayer for this computer, its Makefile, the standard scenarios and
+                   the encoder readings of each closed-loop run (plant-*.txt)
   pico/            Raspberry Pi Pico board support and its CMake project
   build/           Added by a build: build.json, the host traces and any cross-compiled binary
 
@@ -24,9 +26,9 @@ import tempfile
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 
-from . import control, control_replay
+from . import control, control_replay, plant
 
-FORMAT = 1
+FORMAT = 2  # 2 adds closed_loop: the motor-model runs the host check replays
 TEMPLATES = Path(__file__).with_name("firmware_templates")
 TARGETS = json.loads((TEMPLATES / "targets.json").read_text(encoding="utf-8"))["targets"]
 HOST_FLAGS = ("-std=c11", "-O2", "-Wall", "-Wextra", "-Wpedantic", "-Werror")
@@ -195,6 +197,10 @@ const mg_config mg_config_data = {{
     .settle = {config.settle},   /* policy.settle_ticks */
     .tolerance = {config.tolerance}, /* policy.tolerance_counts */
     .gain = {config.gain},     /* policy.gain_permille_per_count */
+    .tracking = {config.tracking}, /* policy.tracking_limit_counts, 0 when off */
+    .boost = {config.boost},    /* policy.stall_boost_permille */
+    .rest = {"true" if config.rest else "false"}, /* policy.rest_between_moves */
+    .start = {_ints(a.start for a in config.actuators)}, /* actuators[].start_permille */
     .control = {CONTROL_NAMES[config.control]}, /* driver {contract['driver']['part_number']} */
     .fault_stop = {STOP_NAMES[policy['fault_stop']]},
     .polarity = {_ints(a.polarity for a in config.actuators)}, /* -1 where the channel feeds crossed windings */
@@ -242,7 +248,25 @@ def scenario_text(scenario):
     return "\n".join(lines) + "\n"
 
 
-def _readme(contract, config, binding, scenarios):
+def recorded_text(case, readings):
+    """A closed-loop case as harness input: the readings the motor model delivered, tick by tick."""
+    lines = [f"ticks {case.ticks}"]
+    lines += [f"event {tick} {event}" for tick in sorted(case.events) for event in case.events[tick]]
+    lines += [f"counts {tick} " + " ".join("-" if v is None else str(v) for v in counts)
+              for tick, counts in enumerate(readings)]
+    return "\n".join(lines) + "\n"
+
+
+def closed_loop(contract, model):
+    """The motor-model runs the host build replays: [(case, Result)]. Empty when the plant is unresolved."""
+    if not model or model.get("status") != "resolved":
+        return []
+    config = control.load(contract)
+    return [(case, plant.run(config, model, case, built=plant._built(model, case)))
+            for case in plant.cases(config, model)]
+
+
+def _readme(contract, config, binding, scenarios, recorded=()):
     driver = contract["driver"]
     scheme = {"in_in": "IN/IN", "phase_enable": "PHASE/ENABLE"}[driver["control"]]
     board = f"a {binding['name']}" if binding else "a controller board Mango has no support files for yet"
@@ -272,6 +296,13 @@ make
 The trace equals `build/traces/nominal.csv`, which Mango checked byte for byte against the virtual
 controller (`mango control`). Scenarios: {", ".join(s.name for s in scenarios)}.
 """]
+    if recorded:
+        parts.append(f"""
+The `plant-*` scenarios replay the encoder readings Mango's motor model delivered when it ran this
+controller in closed loop ({", ".join(name for name in recorded)}). The C code must answer them
+exactly as the virtual controller did. `plant.json` holds the model; it is an estimate from published
+motor ratings, not a measurement.
+""")
     if binding:
         spec = TARGETS[binding["id"]]
         parts.append(f"""
@@ -304,10 +335,11 @@ The board prints each transition. A tick that starts late stops every motor with
     return "".join(parts)
 
 
-def generate(contract, binding):
+def generate(contract, binding, model=None):
     """Every generated file as {relative path: text}, including firmware.json. Pure.
 
-    Without a board binding the folder holds the portable controller and its host check only.
+    Without a board binding the folder holds the portable controller and its host check only. With a
+    resolved motor model (plant.json) the host check also replays each closed-loop case's readings.
     """
     config = control.load(contract)
     for move in config.program:
@@ -320,14 +352,19 @@ def generate(contract, binding):
     sha = _sha(text)
     header, source = _config_files(contract, config, sha)
     scenarios = control_replay.scenarios(config)
+    recorded = {f"plant-{case.name}": recorded_text(case, result.readings)
+                for case, result in closed_loop(contract, model)}
     files = {
         "controller.json": text,
         "src/mango_config.h": header,
         "src/mango_config.c": source,
         "host/Makefile": (TEMPLATES / "Makefile.in").read_text(encoding="utf-8")
         .replace("@CANDIDATE@", config.candidate).replace("@CFLAGS@", " ".join(HOST_FLAGS)),
-        "README.md": _readme(contract, config, binding, scenarios),
+        "README.md": _readme(contract, config, binding, scenarios, recorded),
     }
+    if recorded:
+        files["plant.json"] = plant.dumps(model)
+        files.update({f"host/scenarios/{name}.txt": text for name, text in recorded.items()})
     copied = COPIED
     if binding:
         files["pico/mango_board.h"] = _board_header(binding, config)
@@ -344,6 +381,7 @@ def generate(contract, binding):
         "target": binding,
         "host": {"standard": "C11", "flags": list(HOST_FLAGS)},
         "scenarios": [s.name for s in scenarios],
+        "closed_loop": {"plant_sha256": _sha(files["plant.json"]), "scenarios": list(recorded)} if recorded else None,
         "files": {path: _sha(files[path]) for path in sorted(files)},
     }
     files["firmware.json"] = json.dumps(record, indent=2, sort_keys=True) + "\n"

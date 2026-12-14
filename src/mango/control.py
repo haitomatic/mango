@@ -10,33 +10,54 @@ Conventions. Time counts integer ticks of `clock.tick_us` microseconds from powe
 Travel counts encoder counts, signed in each actuator's plan direction. A drive command is
 signed permille of full PWM: positive drives the motor's winding 1 high and winding 2 low.
 That is the datasheet "forward" row when OUT1 feeds winding 1; crossed windings invert it.
+
+Format 2 adds what a real gearmotor needs, found on the M4C motor model: each actuator's
+start_permille, the drive below which friction holds the motor still; policy.tracking_limit_counts,
+how far a wheel may stray from its setpoint before the controller stops; stall_boost_permille,
+extra drive that frees a wheel friction stops short of its target; and rest_between_moves, which
+lets the robot stop before the next move. Format 1 records still load, with all of them off, and
+run exactly as before.
 """
 
 import hashlib
 import json
+import math
 import re
 from dataclasses import dataclass
 from fractions import Fraction
 
 from . import drive, interfaces, skill_module
 
-FORMAT = 1
+FORMAT = 2
+FORMATS = (1, 2)  # Format 1 loads with friction compensation and the tracking limit off
 CONTROLS = interfaces.CONTROLS  # The two-input schemes the signal layer can encode
 STOPS = ("brake", "coast")
-# Default policy. Untuned: the M4C plant will exercise gain, settle and timeout together.
 TICK_US = 10_000
+# Default policy, tuned on the motor model across extra friction, inertia and yaw inertia for both
+# Doodle motors. Gain 10 was the only gain that never finished off the path; boost 40 and a 20-tick
+# timeout passed the most cases. The tracking limit is set per design: TRACKING_TICKS of the
+# program's fastest travel, and never under TRACKING_MIN counts.
 POLICY = {
-    "feedback_timeout_ticks": 10,
+    "feedback_timeout_ticks": 20,
     "settle_ticks": 20,
-    "tolerance_counts": 1,
+    "tolerance_counts": 2,
     "gain_permille_per_count": 10,
     "fault_stop": "brake",
+    "tracking_limit_counts": 0,
+    "stall_boost_permille": 40,
+    "rest_between_moves": True,
 }
+TRACKING_TICKS = 10
+TRACKING_MIN = 10
 MIN_TIMEOUT_COUNTS = 2  # A moving wheel must produce at least this many counts per timeout window
 _FIELDS = {"format_version", "source", "requirements", "target", "clock", "driver", "supply", "actuators",
            "program", "policy", "assumptions"}
 _ACTUATOR = {"id", "part", "channel", "polarity", "counts_per_rev", "no_load_counts_per_s", "rated_v", "control",
-             "feedback"}
+             "feedback", "start_permille"}
+_V1_ACTUATOR = _ACTUATOR - {"start_permille"}
+_V1_POLICY = POLICY.keys() - {"tracking_limit_counts", "stall_boost_permille", "rest_between_moves"}
+# What format 1 meant: the M4A policy, with none of the format 2 additions.
+_V1_DEFAULTS = {"tracking_limit_counts": 0, "stall_boost_permille": 0, "rest_between_moves": False}
 _CANDIDATE = re.compile(r"[0-9]{3,}-[0-9a-f]{12}")
 _SHA = re.compile(r"[0-9a-f]{64}")
 _PIN = re.compile(r"[A-Za-z0-9_-]{1,64}\.[A-Za-z0-9_-]{1,64}")
@@ -55,6 +76,7 @@ class Actuator:
     polarity: int  # +1 when OUT1 feeds winding 1, -1 when the windings are crossed
     control: tuple  # Controller pins for the channel's control_1 and control_2 roles
     feedback: tuple  # Controller pins for encoder A and B
+    start: int = 0  # Permille below which friction holds the motor still. 0 turns compensation off.
 
 
 @dataclass(frozen=True)
@@ -77,6 +99,9 @@ class Config:
     gain: int
     fault_stop: str
     candidate: str
+    tracking: int = 0  # Counts a wheel may trail or lead its setpoint while running. 0 turns it off.
+    boost: int = 0  # Stall boost per quiet tick after a move's time, permille. 0 turns it off.
+    rest: bool = False  # A move finishes only once no count changed that tick
 
 
 def _require(condition, message):
@@ -91,8 +116,10 @@ def _int(value, low=None):
 def load(data):
     """Validate a contract record and return the integer configuration the controller runs."""
     _require(isinstance(data, dict), "Expected a controller contract")
-    _require(data.get("format_version") == FORMAT and type(data.get("format_version")) is int,
-             f"Unsupported controller format {data.get('format_version')!r}. Mango reads format {FORMAT}.")
+    version = data.get("format_version")
+    _require(version in FORMATS and type(version) is int,
+             f"Unsupported controller format {version!r}. Mango reads formats {', '.join(map(str, FORMATS))}.")
+    fields, policy_fields = (_ACTUATOR, POLICY.keys()) if version == 2 else (_V1_ACTUATOR, _V1_POLICY)
     _require(data.keys() == _FIELDS, f"Unexpected controller fields {sorted(data.keys() ^ _FIELDS)}")
     source = data["source"]
     _require(isinstance(source, dict) and isinstance(source.get("candidate"), str)
@@ -116,8 +143,8 @@ def load(data):
     _require(isinstance(items, list) and items, "The contract needs at least one actuator")
     actuators, ids, channels, pins = [], set(), set(), {}
     for item in items:
-        _require(isinstance(item, dict) and item.keys() == _ACTUATOR,
-                 f"Each actuator needs exactly {sorted(_ACTUATOR)}")
+        _require(isinstance(item, dict) and item.keys() == fields,
+                 f"Each actuator needs exactly {sorted(fields)}")
         key = item["id"]
         _require(isinstance(key, str) and _ID.fullmatch(key), "Actuator IDs must be short identifiers")
         _require(key not in ids, f"Duplicate actuator {key}")
@@ -136,20 +163,29 @@ def load(data):
             for pin in group:
                 _require(pin not in pins, f"{pin} is used by both {pins.get(pin)} and {key} {role}")
                 pins[pin] = f"{key} {role}"
+        start = item.get("start_permille", 0)
+        _require(_int(start, 0) and start < 1000, f"{key} start_permille must be a whole number from 0 to 999")
         ids.add(key)
         channels.add(item["channel"])
         actuators.append(Actuator(key, item["part"], item["channel"], item["polarity"],
-                                  tuple(item["control"]), tuple(item["feedback"])))
+                                  tuple(item["control"]), tuple(item["feedback"]), start))
     owners = {pin.split(".")[0] for pin in pins}
     _require(len(owners) == 1, f"Control and feedback pins span {sorted(owners)}. Expected one controller.")
     order = [a.id for a in actuators]
 
     policy = data["policy"]
-    _require(isinstance(policy, dict) and policy.keys() == POLICY.keys(), f"policy needs exactly {sorted(POLICY)}")
+    _require(isinstance(policy, dict) and policy.keys() == policy_fields,
+             f"policy needs exactly {sorted(policy_fields)}")
     for name in ("feedback_timeout_ticks", "settle_ticks"):
         _require(_int(policy[name], 1), f"policy.{name} must be a positive whole number")
-    for name in ("tolerance_counts", "gain_permille_per_count"):
+    policy = {**_V1_DEFAULTS, **policy}
+    for name in ("tolerance_counts", "gain_permille_per_count", "tracking_limit_counts", "stall_boost_permille"):
         _require(_int(policy[name], 0), f"policy.{name} must be a whole number, zero or more")
+    tracking = policy["tracking_limit_counts"]
+    _require(not tracking or tracking > policy["tolerance_counts"],
+             "policy.tracking_limit_counts must be 0 (off) or above tolerance_counts")
+    _require(policy["stall_boost_permille"] <= 1000, "policy.stall_boost_permille must be at most 1000")
+    _require(type(policy["rest_between_moves"]) is bool, "policy.rest_between_moves must be true or false")
     _require(policy["fault_stop"] in STOPS, f"policy.fault_stop must be one of {list(STOPS)}")
     # TI SLVSB18H Table 4: with MODE high, ENABLE low brakes. No coast exists in PHASE/ENABLE mode.
     _require(not (control == "phase_enable" and policy["fault_stop"] == "coast"),
@@ -180,7 +216,8 @@ def load(data):
         program.append(Move(move["note"], move["ticks"], counts, duty))
     return Config(clock["tick_us"], control, tuple(actuators), tuple(program), policy["feedback_timeout_ticks"],
                   policy["settle_ticks"], policy["tolerance_counts"], policy["gain_permille_per_count"],
-                  policy["fault_stop"], source["candidate"])
+                  policy["fault_stop"], source["candidate"], tracking, policy["stall_boost_permille"],
+                  policy["rest_between_moves"])
 
 
 # ---- Derivation from a reviewed candidate ----------------------------------------------------------
@@ -217,6 +254,15 @@ def _value(record, name):
         return value["value"]
     low, high = value.get("min"), value.get("max")
     return None if low is None or high is None else (low + high) / 2
+
+
+def _friction(record):
+    """The duty share at which friction holds the motor: no-load over stall current, at rated voltage."""
+    free, stall = _value(record, "no_load_current"), _value(record, "stall_current")
+    if not free or not stall:
+        return None
+    _require(0 < free < stall, "A motor's no-load current must be positive and below its stall current")
+    return free / stall
 
 
 def derive(plan, records, netlist, slots, *, source, tick_us=TICK_US, policy=None):
@@ -297,6 +343,7 @@ def derive(plan, records, netlist, slots, *, source, tick_us=TICK_US, policy=Non
             "counts_per_rev": spec["counts_per_rev"],
             "no_load_counts_per_s": round(rpm / 60 * spec["counts_per_rev"], 6),
             "rated_v": _value(record, "voltage"), "control": control, "feedback": feedback,
+            "friction": _friction(record),
         })
 
     # The motor supply source sets how fast a full-duty command turns the wheel.
@@ -304,6 +351,17 @@ def derive(plan, records, netlist, slots, *, source, tick_us=TICK_US, policy=Non
     source_pin = (nets.get(rail) or [None])[0] if rail else None
     source_part = source_pin.split(".")[0] if source_pin and not source_pin.startswith(slot.id + ".") else None
     supply_v = _value(owners.get(source_part), "voltage") if source_part else None
+    uncompensated = []
+    for actuator in actuators:
+        share, rated = actuator.pop("friction"), actuator["rated_v"]
+        ratio = rated / supply_v if supply_v and rated else 1
+        actuator["start_permille"] = 0 if share is None else int(Fraction(share) * 1000 * Fraction(ratio)
+                                                                 + Fraction(1, 2))
+        _require(actuator["start_permille"] < 1000,
+                 f"{actuator['part']} needs {actuator['start_permille'] / 10:g}% duty to overcome its own friction "
+                 f"on this supply, so it cannot be driven.")
+        if share is None:
+            uncompensated.append(actuator["part"])
 
     program, clock, order = [], 0, [a["id"] for a in actuators]
     for index, command in enumerate(motion["commands"]):
@@ -331,13 +389,19 @@ def derive(plan, records, netlist, slots, *, source, tick_us=TICK_US, policy=Non
     assumptions = [
         "Positive counts drive winding 1 high and winding 2 low. The physical rotation sense and encoder "
         "phase order are unverified.",
-        "Feed-forward duty is the commanded speed over the no-load speed. Load, friction and acceleration "
-        "are not modelled.",
-        "Replay uses an ideal plant: each driven wheel reaches the requested count by the next tick.",
+        "Feed-forward duty is the commanded speed over the no-load speed. Friction compensation adds the duty "
+        "at which the motor's no-load current would flow at stall. Load and acceleration are left to feedback.",
+        "The ideal-plant replay moves each driven wheel to the requested count by the next tick.",
     ]
+    if uncompensated:
+        assumptions.append(f"{', '.join(uncompensated)} has no published no-load and stall current, so friction "
+                           "is not compensated.")
     if supply_v is None:
         assumptions.append("The motor supply has no recorded voltage. Duty assumes the motor's rated voltage, "
                            "so this run demonstrates control logic only.")
+    # Allow a wheel to trail its setpoint by TRACKING_TICKS of the program's fastest travel.
+    fastest = max(Fraction(abs(c), m["ticks"]) for m in program for c in m["counts"].values())
+    tracking = max(TRACKING_MIN, math.ceil(fastest * TRACKING_TICKS))
     contract = {
         "format_version": FORMAT,
         "source": source,
@@ -350,7 +414,7 @@ def derive(plan, records, netlist, slots, *, source, tick_us=TICK_US, policy=Non
         "supply": {"source": source_part, "motor_v": supply_v},
         "actuators": actuators,
         "program": program,
-        "policy": {**POLICY, **(policy or {})},
+        "policy": {**POLICY, "tracking_limit_counts": tracking, **(policy or {})},
         "assumptions": assumptions,
     }
     load(contract)

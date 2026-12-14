@@ -209,18 +209,23 @@ def host(files, work):
     if result.returncode:
         raise BuildError("The generated firmware did not compile for this computer.", diagnostics)
 
-    config = control.load(json.loads(files["controller.json"]))
+    contract = json.loads(files["controller.json"])
+    config = control.load(contract)
+    # The closed-loop runs are recomputed from plant.json: the compiled controller, given the readings
+    # the motor model delivered, must answer exactly as the virtual controller did inside that loop.
+    model = json.loads(files["plant.json"]) if "plant.json" in files else None
+    expected = [(s.name, control_replay.run(config, s)) for s in control_replay.scenarios(config)]
+    expected += [(f"plant-{case.name}", result.trace) for case, result in firmware.closed_loop(contract, model)]
     traces, scenarios = {}, []
-    for scenario in control_replay.scenarios(config):
+    for scenario, wanted in expected:
         run = _run([str(root / "mango-host")], cwd=root, seconds=REPLAY_SECONDS,
-                   stdin=files[f"host/scenarios/{scenario.name}.txt"])
-        expected = control_replay.run(config, scenario)
+                   stdin=files[f"host/scenarios/{scenario}.txt"])
         difference = None if run.returncode == 0 else {"tick": None, "field": "exit",
                                                        "expected": 0, "actual": run.returncode}
-        difference = difference or control_replay.diverge(expected, run.stdout)
-        name = f"build/traces/{scenario.name}.csv"
+        difference = difference or control_replay.diverge(wanted, run.stdout)
+        name = f"build/traces/{scenario}.csv"
         traces[name] = run.stdout
-        scenarios.append({"name": scenario.name, "result": "pass" if difference is None else "fail",
+        scenarios.append({"name": scenario, "result": "pass" if difference is None else "fail",
                           "trace": name, "trace_sha256": _sha(run.stdout.encode()), "divergence": difference,
                           "stderr": run.stderr.strip()})
     record["scenarios"] = scenarios
@@ -312,7 +317,7 @@ def build(files, *, board=False):
     return record, outputs
 
 
-def summary(contract, binding, record):
+def summary(contract, binding, record, model=None):
     """Plain lines for the terminal: what compiled, what matched, and what nothing here shows."""
     driver = contract["driver"]
     scheme = {"in_in": "IN/IN", "phase_enable": "PHASE/ENABLE"}[driver["control"]]
@@ -329,7 +334,11 @@ def summary(contract, binding, record):
             where = "its columns" if d["tick"] is None else f"tick {d['tick']} {d['field']}"
             lines.append(f"        {s['name']}: {where}, expected {d['expected']!r}, got {d['actual']!r}")
     else:
-        lines.append(f"  pass  Matches the virtual controller in all {len(scenarios)} scenarios, byte for byte")
+        loop = sum(s["name"].startswith("plant-") for s in scenarios)
+        extra = f", {loop} of them replaying the motor model's encoder readings" if loop else ""
+        lines.append(f"  pass  Matches the virtual controller in all {len(scenarios)} scenarios, byte for byte{extra}")
+    if model and model.get("status") != "resolved":
+        lines.append(f"  --    No motor-model replays. {model['reason']}")
     board = record["pico"]
     if board and board["result"] != "pass":
         lines.append(f"  FAIL  Not built for the {binding['name']}")

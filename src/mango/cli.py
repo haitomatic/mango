@@ -193,8 +193,11 @@ def firmware_command(opts, args):
         raise ValueError("Finish a valid build before generating its firmware.")
     if opts.out is not None:
         firmware.check_destination(opts.out)
+    from . import plant
+
     contract, binding = firmware.from_run(project, result.candidate)
-    files = firmware.generate(contract, binding)
+    model = plant.from_run(project, result.candidate, contract)
+    files = firmware.generate(contract, binding, model)
     try:
         record, outputs = firmware_build.build(files, board=opts.pico)
     except firmware_build.BuildError as exc:
@@ -207,7 +210,7 @@ def firmware_command(opts, args):
     except KeyboardInterrupt:
         say(nothing_saved("Stopped. Nothing was saved."))
         return 130
-    for line in firmware_build.summary(contract, binding, record):
+    for line in firmware_build.summary(contract, binding, record, model):
         say(line)
     if record["result"] != "pass":
         say(nothing_saved())
@@ -265,7 +268,7 @@ def main(argv=None):
             print(json.dumps(result, indent=2))
             return int(not all(result["checks"].values()))
         if action == "control":
-            from . import control, control_replay
+            from . import control, control_replay, plant
 
             project = locate(args[0])
             result = runner.snapshot(project)
@@ -273,15 +276,16 @@ def main(argv=None):
             if not result.candidate:
                 raise ValueError("Finish a valid build before running its controller.")
             contract = control.from_run(project, result.candidate)
-            report, traces = control_replay.replay(contract)
+            model = plant.from_run(project, result.candidate, contract)
+            report, traces = control_replay.replay(contract, model)
             if opts.out is not None:
-                control_replay.save(opts.out, contract, report, traces)
-            for line in control_replay.summary(contract, report):
+                control_replay.save(opts.out, contract, report, traces, model)
+            for line in control_replay.summary(contract, report, model):
                 say(line)
             if opts.out is not None:
-                say(f"Saved controller.json, controller-report.json and {len(traces)} traces in {opts.out}")
+                say(f"Saved controller.json, plant.json, controller-report.json and {len(traces)} traces in {opts.out}")
             else:
-                say("Add --out FOLDER to save the contract, report and traces.")
+                say("Add --out FOLDER to save the contract, motor model, report and traces.")
             return int(report["result"] != "pass")
         if action == "firmware":
             return firmware_command(opts, args)

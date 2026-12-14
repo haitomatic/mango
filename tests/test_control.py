@@ -20,7 +20,7 @@ from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 
 from mango import DOODLE, cli, control, control_replay, interfaces, reference_drive
-from mango.virtual_controller import Sample, bridge, initial, levels, ramp, step
+from mango.virtual_controller import Sample, bridge, compensate, initial, levels, ramp, step
 
 PINS = {"L": (["mcu.P1", "mcu.P2"], ["mcu.E1", "mcu.E2"]), "R": (["mcu.P3", "mcu.P4"], ["mcu.E3", "mcu.E4"])}
 
@@ -48,6 +48,16 @@ def tiny(control_scheme="in_in", **policy):
                    "gain_permille_per_count": 10, "fault_stop": "brake", **policy},
         "assumptions": [],
     }
+
+
+def tiny2(control_scheme="in_in", **policy):
+    """tiny() in format 2: L starts at 100 permille, R has no friction compensation."""
+    data = tiny(control_scheme, **{"feedback_timeout_ticks": 5, "settle_ticks": 4, "tolerance_counts": 1,
+                   "tracking_limit_counts": 3, "stall_boost_permille": 20, "rest_between_moves": True, **policy})
+    data["format_version"] = 2
+    for actuator, start in zip(data["actuators"], (100, 0)):
+        actuator["start_permille"] = start
+    return data
 
 
 HEADER = ("tick,state,move,events,fault,"
@@ -156,6 +166,69 @@ class TransitionTests(unittest.TestCase):
         for args, expected in cases:
             self.assertEqual(ramp(*args), expected, args)
 
+    def test_format_2_rules_by_hand(self):
+        # tiny2: tolerance 1, gain 10, boost 20, rest on, L start duty 100, R none. Worked from the rules:
+        # t1  L 100 feed-forward becomes 100 + (100 x 900 + 500) // 1000 = 190. R stays 100.
+        # t3  Both within tolerance with the move's time used, but the counts changed, so move 1 rests.
+        #     L's error 1 is inside tolerance with no feed-forward: compensation holds it at 0.
+        # t4  Nothing changed: move 2 starts. L -50 + 10 x 1 = -40 becomes -(100 + 36) = -136.
+        # t5  L -50 becomes -145. R 50 + 10 x 1 = 60.
+        # t6  The pivot's time is up and R is 2 short after two quiet ticks: boost 20, so 20 + 20 = 40.
+        # t7  A third quiet tick: boost 40, so 60. Five quiet ticks would be lost feedback.
+        # t8  R moves to within tolerance: boost back to 0, drive 10. Counts changed, so it rests.
+        # t9  Still: the program finishes.
+        config = control.load(tiny2())
+        rows = [((0, 0), (), "idle", (0, 0), ()), ((0, 0), ("start",), "running", (190, 100), ("start",)),
+                ((2, 2), (), "running", (190, 100), ()), ((3, 4), (), "running", (0, 0), ()),
+                ((3, 4), (), "running", (-136, 50), ("move:2",)), ((3, 4), (), "running", (-145, 60), ()),
+                ((3, 4), (), "running", (0, 40), ()), ((3, 4), (), "running", (0, 60), ()),
+                ((3, 5), (), "running", (0, 10), ()), ((3, 5), (), "done", (0, 0), ("done",))]
+        state = initial(config)
+        for tick, (counts, events, mode, drive, notes) in enumerate(rows):
+            state, out = step(state, tick, Sample(counts, events), config)
+            self.assertEqual((state.mode, out.drive, out.events), (mode, drive, notes), f"tick {tick}")
+        self.assertEqual(state.boost, (0, 0))
+        # A missing reading is not a change: with R silent at tick 9 the program still finishes.
+        state = initial(config)
+        for tick, (counts, events, *_ ) in enumerate(rows[:-1] + [((3, None), (), "", (), ())]):
+            state, out = step(state, tick, Sample(counts, events), config)
+        self.assertEqual((state.mode, out.events), ("done", ("done",)))
+
+    def test_tracking_limit_and_boost_sign(self):
+        config = control.load(tiny2())
+        # Both wheels stay at 0. At tick 3 the setpoint is 4, more than 3 counts away: L is named first,
+        # two ticks before five quiet ticks would report lost feedback.
+        state = initial(config)
+        for tick, counts in enumerate([(0, 0)] * 4):
+            state, out = step(state, tick, Sample(counts, ("start",) if tick == 1 else ()), config)
+        self.assertEqual((state.mode, state.fault, out.events), ("fault", "tracking:L", ("fault:tracking:L",)))
+        # With the limit off the same readings run on until the settle deadline.
+        loose = control.load(tiny2(tracking_limit_counts=0, feedback_timeout_ticks=9))
+        state = initial(loose)
+        for tick in range(4):
+            state, out = step(state, tick, Sample((0, 0), ("start",) if tick == 1 else ()), loose)
+        self.assertEqual(state.mode, "running")
+        # Both wheels stop 2 short at the end of move 1: one quiet tick gives a boost of 20, so
+        # 10 x 2 + 20 = 40. When they overshoot to 6 the boost is dropped, not carried past the target.
+        state = initial(config)
+        for tick, counts in enumerate([(0, 0), (0, 0), (2, 2), (2, 2)]):
+            state, out = step(state, tick, Sample(counts, ("start",) if tick == 1 else ()), config)
+        self.assertEqual((state.mode, state.boost, out.drive), ("running", (20, 20), (136, 40)))
+        state, out = step(state, 4, Sample((6, 6)), config)
+        self.assertEqual((state.boost, out.drive), ((0, 0), (-118, -20)))
+
+    def test_compensation_by_hand(self):
+        cases = [((0, 0, 0, 0, 1), 0), ((10, 0, 0, 0, 1), 10), ((10, 0, 1, 100, 1), 0), ((10, 0, 2, 100, 1), 109),
+                 ((-10, 0, -2, 100, 1), -109), ((5, 5, 0, 100, 1), 105), ((1000, 0, 90, 104, 2), 1000),
+                 ((1, 0, 5, 999, 0), 999), ((-1, 1, 0, 104, 2), -105)]
+        for args, expected in cases:
+            self.assertEqual(compensate(*args), expected, args)
+
+    def test_format_1_runs_without_the_new_rules(self):
+        config = control.load(tiny())
+        self.assertEqual((config.tracking, config.boost, config.rest, [a.start for a in config.actuators]),
+                         (0, 0, False, [0, 0]))
+
     def test_rejects_bad_samples_and_events(self):
         state = initial(self.config)
         for sample in (Sample((0,)), Sample((0, 1.5)), Sample((0, 0), ("jump",)), Sample((0, 0), ("start:now",))):
@@ -216,7 +289,8 @@ class ContractTests(unittest.TestCase):
 
     def test_invalid_records_are_rejected(self):
         cases = [
-            (lambda d: d.update(format_version=2), "Unsupported controller format"),
+            (lambda d: d.update(format_version=3), "Unsupported controller format"),
+            (lambda d: d.update(format_version=2), "Each actuator needs exactly"),
             (lambda d: d["driver"].update(control="pwm_dir"), "Unsupported control scheme"),
             (lambda d: d["actuators"][1].update(id="L"), "Duplicate actuator L"),
             (lambda d: d["actuators"][1].update(channel="a"), "channel a drives two actuators"),
@@ -238,6 +312,25 @@ class ContractTests(unittest.TestCase):
         for change, message in cases:
             with self.subTest(message):
                 self.rejects(change, message)
+
+    def test_invalid_format_2_records_are_rejected(self):
+        cases = [
+            (lambda d: d["actuators"][0].update(start_permille=1000), "start_permille must be a whole number"),
+            (lambda d: d["actuators"][0].update(start_permille=1.5), "start_permille must be a whole number"),
+            (lambda d: d["policy"].update(tracking_limit_counts=1), "tracking_limit_counts must be 0"),
+            (lambda d: d["policy"].update(tracking_limit_counts=-1), "tracking_limit_counts must be a whole"),
+            (lambda d: d["policy"].update(stall_boost_permille=1001), "stall_boost_permille must be at most"),
+            (lambda d: d["policy"].update(rest_between_moves=1), "rest_between_moves must be true or false"),
+            (lambda d: d["policy"].pop("rest_between_moves"), "policy needs exactly"),
+            (lambda d: d["actuators"][1].pop("start_permille"), "Each actuator needs exactly"),
+        ]
+        for change, message in cases:
+            with self.subTest(message):
+                data = tiny2()
+                change(data)
+                with self.assertRaisesRegex(control.ContractError, message):
+                    control.load(data)
+        control.load(tiny2(tracking_limit_counts=0, stall_boost_permille=0, rest_between_moves=False))
 
     def test_phase_enable_cannot_coast(self):
         control.load(tiny("in_in", fault_stop="coast"))
@@ -401,8 +494,9 @@ class RenamedProjectTests(unittest.TestCase):
                          [line.split(",")[:-4] for line in b.splitlines()[1:]])
 
 
-def fake_project(root, files, *, number="001"):
-    """A project with one hashed review run, enough for the run readers. No CAD."""
+def fake_project(root, files, *, number="001", run_files=None):
+    """A project with one hashed review run, enough for the run readers. No CAD. `run_files` are
+    written at the run's top level, as a build writes balance.json."""
     project = root / "robot"
     for name, text in files.items():
         (project / name).parent.mkdir(parents=True, exist_ok=True)
@@ -416,6 +510,8 @@ def fake_project(root, files, *, number="001"):
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(path, target)
     (run / "report.json").write_text(json.dumps({"format_version": 1, "status": "review", "checks": []}))
+    for name, text in (run_files or {}).items():
+        (run / name).write_text(text, encoding="utf-8")
     listing = json.dumps({p.relative_to(run).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
                           for p in sorted(run.rglob("*")) if p.is_file()}, indent=2).encode()
     (run / "manifest.json").write_bytes(listing)

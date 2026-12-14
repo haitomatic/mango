@@ -50,7 +50,7 @@ Mango updates the board placement, wiring and parts list, then checks the new de
 mango control doodle-power
 ```
 
-Mango works out how the controller drives each motor from the design's own parts and wiring, then runs it on a virtual clock: the full square, a reverse, a cancel, a fault and a silent wheel sensor. Each case gets one line, and `--out FOLDER` saves the step-by-step traces. It uses an ideal robot model, so real timing and loads still need testing.
+Mango works out how the controller drives each motor from the design's own parts and wiring, then runs it on a virtual clock: the full square, a reverse, a cancel, a fault and a silent wheel sensor. Doodle Power then drives a model of the robot built from its motors' published ratings and its CAD weight. The model draws the square heavier and with more friction, and stops when an encoder is reversed or a wheel jams. A separate check catches counts the encoders lose. Each case gets one line, and `--out FOLDER` saves the step-by-step traces. The model is an estimate, so real motors, timing and loads still need testing.
 
 ```sh
 mango firmware doodle-power --out firmware

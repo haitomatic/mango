@@ -166,22 +166,32 @@ mango control doodle-power
 mango control doodle-power --out control-files
 ```
 
-Mango reads the latest reviewed version and checks its files against the run record. From the saved plan, parts and wiring it works out which driver channel and pins move each wheel, how many encoder counts each move needs and how the board is controlled. Then it replays six short cases and prints one line for each:
+Mango reads the latest reviewed version and checks its files against the run record. From the saved plan, parts and wiring it works out which driver channel and pins move each wheel, how many encoder counts each move needs and how the board is controlled. Then it runs the controller twice over and prints one line per case:
 
 ```text
-Controller  002-7b77ded030cc  ·  2130 IN/IN  ·  10 ms clock
+Controller  001-582fa915c76a  ·  2130 IN/IN  ·  10 ms clock
+  On an ideal plant, which reaches each setpoint by the next tick
   pass  Starts idle with every motor stopped
   pass  Runs the plan: 8 moves in 8 s, every motor on target
   pass  Runs draw, stops, then reverses it
   pass  Cancel stops every motor at once
   pass  A fault stops every motor and holds until reset
-  pass  A silent motor sensor stops the robot within 100 ms
-Simulated with an ideal plant. Rotation sense, loads and real timing are unverified.
+  pass  A silent motor sensor stops the robot within 200 ms
+  On the motor model  ·  150 g robot, 6 V, published motor ratings  ·  repeated at half the step
+  pass  Runs the plan and traces the target: 0.53 mm from the path at worst
+  pass  Still traces the target with 4 times the robot's inertia: 0.43 mm from the path at worst
+  pass  Still traces the target with 50% more friction than the motor's ratings: 0.50 mm from the path at worst
+  pass  A reversed encoder stops the robot: caught after 90 ms, 5.1 mm from where it began
+  pass  A jammed wheel stops the robot: caught 170 ms after it jams
+  pass  The shape check catches 3 mm of travel the encoders missed: 3.48 mm off the path
+Simulated. Real friction, inertia, rotation sense and timing are unverified.
 ```
 
-With `--out`, the new folder holds `controller.json` (what the controller runs, tied to the version it came from), `controller-report.json` and a CSV trace per case. Each trace row is one 10 ms tick: the state, each motor's target, requested and measured counts, its drive command, the bridge output and the level of every controller pin. Swapping the 2130 for the 2135 changes only the pin columns. Swapping motors changes the counts.
+The first group checks the control logic against an ideal robot whose wheels go exactly where they are told. The second drives a model of the robot itself: its motors behave as their published ratings say, it weighs what the CAD says, and friction holds a wheel still until the motor overcomes it. The model draws the square and is then made heavier and stiffer. It also gets a backwards encoder, a jammed wheel and encoders that lose counts. A separate check compares the drawn path with the requested shape without asking the controller, so it catches the lost counts the controller cannot see. Each case runs again with a finer simulation step, and the larger error of the two is shown.
 
-Nothing is changed in the project and no device is touched. A design without motion commands, wiring or a supported driver is refused with one reason. Doodle Drive has no recorded motor supply voltage, so its replay demonstrates control logic only. The replay assumes each wheel reaches its requested count by the next tick. Slip, loads, timing and polarity on real hardware remain unverified. Details are in the [M4 notes](milestones/M4.md).
+With `--out`, the new folder holds `controller.json` (what the controller runs, tied to the version it came from), `plant.json` (the motor model and where each number came from), `controller-report.json` and a CSV trace per case. Each trace row is one 10 ms tick: the state, each motor's target, requested and measured counts, its drive command, the bridge output and the level of every controller pin. Motor-model cases add a second trace with the robot's position, heading and wheel speeds. Swapping the 2130 for the 2135 changes only the pin columns. Swapping motors changes the counts.
+
+Nothing is changed in the project and no device is touched. A design without motion commands, wiring or a supported driver is refused with one reason. Doodle Drive has no recorded motor supply voltage, so it skips the motor model and its replay demonstrates control logic only. The motor model is an estimate: it leaves out gearbox inertia and backlash, wheel slip and battery sag. Loads, timing and polarity on real hardware remain unverified. Details are in the [M4 notes](milestones/M4.md#m4c--closed-loop-on-a-motor-model).
 
 ## Generate firmware
 
@@ -192,12 +202,12 @@ mango firmware doodle-power
 mango firmware doodle-power --out firmware
 ```
 
-Mango writes the controller as readable C, compiles it for this computer and replays the same six cases through the compiled program. Every line of every trace must match the virtual controller exactly:
+Mango writes the controller as readable C, compiles it for this computer and replays the same cases through the compiled program. For the motor-model cases it feeds in the encoder readings the model produced. Every line of every trace must match the virtual controller exactly:
 
 ```text
 Firmware  001-582fa915c76a  ·  Raspberry Pi Pico (SC0915)  ·  2130 IN/IN  ·  10 ms clock
   pass  Compiles for this computer with no warnings  ·  Apple clang version 21.0.0 (clang-2100.4.1.1)
-  pass  Matches the virtual controller in all 6 scenarios, byte for byte
+  pass  Matches the virtual controller in all 12 scenarios, byte for byte, 6 of them replaying the motor model's encoder readings
   --    Not built for the Raspberry Pi Pico. Add --pico to cross-compile it.
 Nothing has run on a board. Rotation sense, encoder phase, loads and real timing are unverified.
 ```
@@ -221,7 +231,7 @@ A design whose controller is not a Raspberry Pi Pico, or whose pins the Pico can
 
 Plans, geometry, reports and sessions record a `format_version`. Plans are now format 3, which Mango 0.3.0 and earlier refuse. Format 1 and 2 plans still open unchanged. Mango reads projects made by 0.1.0 as they are. Before first saving one in the current format, it copies the original files to `.mango/legacy/`. A project written by a newer Mango is refused, unchanged, with a request to upgrade. A design request survives interruption at any point. Its validated reply is saved before any project file changes, the remaining repair attempts and original checks carry across restarts, and `mango resume` finishes an interrupted save without another model call.
 
-The CLI accepts text briefs. Geometry uses connected solids assembled from boxes, cylinders, cones and spheres, with rotations, additions and cuts. Printed parts still need slicing and fit checks. The motion replay is ideal. It cannot show wheel slip, motor load or balance, and the CAD checks cannot certify strength, electrical compatibility or real-world behavior. The [virtual controller](#run-the-controller-virtually) replays control logic against an ideal plant, and [generated firmware](#generate-firmware) is checked against it on this computer only. Mango does not order parts, operate hardware or flash firmware.
+The CLI accepts text briefs. Geometry uses connected solids assembled from boxes, cylinders, cones and spheres, with rotations, additions and cuts. Printed parts still need slicing and fit checks. The motion replay is ideal. It cannot show wheel slip, motor load or balance, and the CAD checks cannot certify strength, electrical compatibility or real-world behavior. The [virtual controller](#run-the-controller-virtually) replays control logic against an ideal plant and a motor model estimated from published ratings, and [generated firmware](#generate-firmware) is checked against it on this computer only. Mango does not order parts, operate hardware or flash firmware.
 
 ## Phase 0 skill and custom models
 

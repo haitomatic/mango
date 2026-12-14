@@ -120,6 +120,8 @@ static void report(int32_t tick, const mg_state *state, const mg_outputs *out) {
         printf(" fault feedback_lost:%s", mg_actuator_ids[state->fault_arg]);
     } else if (state->fault == MG_FAULT_TIMEOUT) {
         printf(" fault timeout:move_%ld", (long)state->fault_arg + 1);
+    } else if (state->fault == MG_FAULT_TRACKING) {
+        printf(" fault tracking:%s", mg_actuator_ids[state->fault_arg]);
     }
     printf("\n");
 }

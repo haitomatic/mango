@@ -8,13 +8,19 @@
  * 1. A missing reading keeps the last count. A driven actuator whose count did not change
  *    counts one quiet tick.
  * 2. At most one transition, highest first: fault > cancel > reset > start. A fault is
- *    requested by an event, or detected while running when an actuator stays quiet for
- *    `timeout` ticks or a move is still off target `settle` ticks after its time. Every other
- *    event that tick is ignored.
+ *    requested by an event, or detected while running, in this order: an actuator quiet for
+ *    `timeout` ticks, an actuator more than `tracking` counts from its setpoint, or a move
+ *    still off target `settle` ticks after its time. Every other event that tick is ignored.
  * 3. While running, a move ends once its ticks elapse and every actuator is within
- *    `tolerance`. The next move begins at the same tick.
- * 4. Running: drive = feed-forward duty + gain x tracking error, clamped to +/-1000.
- *    Any other state commands zero on every channel.
+ *    `tolerance` and, with `rest`, no count changed this tick. The next move begins then.
+ * 4. Running: drive = feed-forward duty + gain x tracking error + stall boost, clamped to
+ *    +/-1000. Any other state commands zero on every channel. The boost starts at zero with
+ *    each move; after the move's time, each quiet tick outside tolerance adds `boost` permille
+ *    toward the target. It returns to zero inside tolerance or when the error changes sign.
+ * 5. Friction compensation, where start[i] > 0: a nonzero command c becomes
+ *    sign(c) (start + |c| (1000 - start) / 1000), rounded half up. With no feed-forward and
+ *    the actuator within tolerance, the drive is zero.
+ * Zero tracking, boost and start, and rest false, give the M4A controller exactly.
  */
 #ifndef MANGO_CONTROLLER_H
 #define MANGO_CONTROLLER_H
@@ -27,7 +33,13 @@
 
 typedef enum { MG_IDLE, MG_RUNNING, MG_DONE, MG_CANCELLED, MG_FAULT } mg_mode;
 typedef enum { MG_EVENT_FAULT, MG_EVENT_CANCEL, MG_EVENT_RESET, MG_EVENT_START } mg_event_kind;
-typedef enum { MG_FAULT_NONE, MG_FAULT_REQUESTED, MG_FAULT_FEEDBACK_LOST, MG_FAULT_TIMEOUT } mg_fault_kind;
+typedef enum {
+    MG_FAULT_NONE,
+    MG_FAULT_REQUESTED,
+    MG_FAULT_FEEDBACK_LOST,
+    MG_FAULT_TIMEOUT,
+    MG_FAULT_TRACKING
+} mg_fault_kind;
 typedef enum { MG_NOTE_NONE, MG_NOTE_FAULT, MG_NOTE_CANCEL, MG_NOTE_RESET, MG_NOTE_START } mg_note;
 typedef enum { MG_IN_IN, MG_PHASE_ENABLE } mg_control;
 typedef enum { MG_STOP_BRAKE, MG_STOP_COAST } mg_stop;
@@ -49,9 +61,13 @@ typedef struct {
     int32_t settle;    /* Ticks a move may run late before it times out */
     int32_t tolerance; /* Counts */
     int32_t gain;      /* Permille per count of tracking error */
+    int32_t tracking;  /* Counts an actuator may stray from its setpoint. 0 turns the check off. */
+    int32_t boost;     /* Stall boost per quiet tick after a move's time, permille. 0 turns it off. */
+    bool rest;         /* A move ends only once no count changed that tick */
     mg_control control;
     mg_stop fault_stop;
     int32_t polarity[MG_MAX_ACTUATORS]; /* -1 when the channel's outputs feed crossed windings */
+    int32_t start[MG_MAX_ACTUATORS];    /* Permille below which friction holds the motor. 0: none. */
     const mg_move *program;
     int32_t moves;
 } mg_config;
@@ -65,6 +81,7 @@ typedef struct {
     int32_t last[MG_MAX_ACTUATORS];   /* Last reading */
     int32_t quiet[MG_MAX_ACTUATORS];
     bool driving[MG_MAX_ACTUATORS];   /* Driven during the previous tick */
+    int32_t boost[MG_MAX_ACTUATORS];  /* Stall boost, permille */
     mg_fault_kind fault;
     int32_t fault_arg; /* Reason code, actuator index or move index, by kind */
 } mg_state;
