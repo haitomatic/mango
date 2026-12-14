@@ -1,6 +1,14 @@
-# Mango
+<h1 align="center"><img src="docs/logo.svg" alt="" width="40" height="40" align="absmiddle"> Mango</h1>
 
-Describe a robot in plain words. Mango designs it in 3D, checks that the parts fit and that it moves the way you asked, and gives you the files to build it.
+<p align="center"><strong>Describe a robot. Build it.</strong></p>
+
+<p align="center">
+Mango turns a plain-language idea into a 3D robot design, checks that the parts fit and that it moves the way you asked, and gives you the files to build it.
+</p>
+
+<p align="center">
+<a href="#install">Install</a> · <a href="#try-it">Try it</a> · <a href="docs/GUIDE.md">User guide</a>
+</p>
 
 ![Mango asking “What should we build?” with a two-wheel robot above the prompt](docs/studio-start.png)
 
