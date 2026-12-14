@@ -30,6 +30,8 @@ class Scenario:
     events: dict  # tick -> events
     silent: tuple = ()  # (actuator index, first tick) whose readings stop arriving
     program: tuple | None = None  # Replaces the contract program when set
+    reversed: tuple = ()  # Actuator indexes whose encoder counts the wrong way
+    missed: tuple = ()  # (actuator index, first tick, counts) lost by the encoder from that tick on
 
 
 def scenarios(config):
@@ -69,6 +71,12 @@ def _shares(share):
     return " ".join(f"{name}:{value}" for name, value in share.items())
 
 
+def _reading(scenario, index, position, tick):
+    """What the encoder reports: the plant position, reversed or short of lost counts if the case says so."""
+    seen = -position if index in scenario.reversed else position
+    return seen - sum(n for i, start, n in scenario.missed if i == index and tick >= start)
+
+
 def run(config, scenario):
     """Replay one scenario. Returns the canonical CSV text."""
     if scenario.program is not None:
@@ -80,7 +88,8 @@ def run(config, scenario):
     writer = csv.writer(out, lineterminator="\n")
     writer.writerow(columns(config))
     for tick in range(scenario.ticks):
-        counts = tuple(None if tick >= silent.get(i, scenario.ticks) else p for i, p in enumerate(position))
+        counts = tuple(None if tick >= silent.get(i, scenario.ticks) else _reading(scenario, i, p, tick)
+                       for i, p in enumerate(position))
         state, result = step(state, tick, Sample(counts, scenario.events.get(tick, ())), config)
         row = [tick, state.mode, state.move + 1 if state.mode == "running" else "", " ".join(result.events),
                state.fault]

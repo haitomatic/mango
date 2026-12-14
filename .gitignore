@@ -12,3 +12,5 @@ __pycache__/
 /dist/
 *.egg-info/
 /.local-cad/
+# Local cross-compilers and SDKs for firmware builds
+/.local-tools/

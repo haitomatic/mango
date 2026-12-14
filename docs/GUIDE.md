@@ -114,6 +114,7 @@ Projects are saved under `./robots/` in the directory where you run Mango. Use `
 | Archive a specific reviewed candidate | `mango approve doodle CANDIDATE_ID` |
 | Drop an unfinished change request | `mango discard doodle` |
 | Replay the motor controller on a virtual clock | `mango control doodle-power --out control-files` |
+| Generate controller firmware and check it compiles | `mango firmware doodle-power --out firmware` |
 
 A result shows one finding and up to three actions. **Review** lists every check, the files and earlier runs, and is the only place **Approve** appears. An unfinished change shows as **pending** in `list`, `status` and `review`, and approval waits until it is finished or discarded. That way an earlier candidate cannot pass for the change. `review` also lists earlier runs and their IDs. Only one Mango process changes a project at a time. A second one stops with a conflict instead of waiting or overwriting.
 
@@ -182,6 +183,33 @@ With `--out`, the new folder holds `controller.json` (what the controller runs, 
 
 Nothing is changed in the project and no device is touched. A design without motion commands, wiring or a supported driver is refused with one reason. Doodle Drive has no recorded motor supply voltage, so its replay demonstrates control logic only. The replay assumes each wheel reaches its requested count by the next tick. Slip, loads, timing and polarity on real hardware remain unverified. Details are in the [M4 notes](milestones/M4.md).
 
+## Generate firmware
+
+The same design can become C firmware for its Raspberry Pi Pico:
+
+```sh
+mango firmware doodle-power
+mango firmware doodle-power --out firmware
+```
+
+Mango writes the controller as readable C, compiles it for this computer and replays the same six cases through the compiled program. Every line of every trace must match the virtual controller exactly:
+
+```text
+Firmware  001-582fa915c76a  ·  Raspberry Pi Pico (SC0915)  ·  2130 IN/IN  ·  10 ms clock
+  pass  Compiles for this computer with no warnings  ·  Apple clang version 21.0.0 (clang-2100.4.1.1)
+  pass  Matches the virtual controller in all 6 scenarios, byte for byte
+  --    Not built for the Raspberry Pi Pico. Add --pico to cross-compile it.
+Nothing has run on a board. Rotation sense, encoder phase, loads and real timing are unverified.
+```
+
+It needs a C compiler. On macOS run `xcode-select --install`; on Debian or Ubuntu install `build-essential`. The folder's `README.md` explains every file and how to rebuild it by hand. `src/mango_config.c` comes from the design, so change the design and regenerate rather than editing it.
+
+Add `--pico` to cross-compile for the board as well. That needs CMake, the Arm GNU Toolchain (arm-none-eabi) and Pico SDK 2.3.1 with its TinyUSB submodule. If anything is missing, Mango lists what to install and saves nothing. The build never downloads anything and makes `mango_firmware.elf`. Mango never flashes a board.
+
+Running the command again replaces the folder only when the new build passes. Mango refuses a folder with files it did not write or with edits it would lose. `mango firmware --verify firmware` reports any file that changed since Mango wrote it.
+
+A design whose controller is not a Raspberry Pi Pico, or whose pins the Pico cannot drive, is refused with one reason. For example, two control pins on the same PWM output.
+
 ## What Mango checks
 
 1. The provider returns a plan, a [geometry description](../src/mango/geometry.md) and a guide. Mango validates the response and uses a bundled Python model to build the geometry locally. Edit `plan.json` and `extras/geometry.json` to adjust parameters, component placement or features.
@@ -193,7 +221,7 @@ Nothing is changed in the project and no device is touched. A design without mot
 
 Plans, geometry, reports and sessions record a `format_version`. Plans are now format 3, which Mango 0.3.0 and earlier refuse. Format 1 and 2 plans still open unchanged. Mango reads projects made by 0.1.0 as they are. Before first saving one in the current format, it copies the original files to `.mango/legacy/`. A project written by a newer Mango is refused, unchanged, with a request to upgrade. A design request survives interruption at any point. Its validated reply is saved before any project file changes, the remaining repair attempts and original checks carry across restarts, and `mango resume` finishes an interrupted save without another model call.
 
-The CLI accepts text briefs. Geometry uses connected solids assembled from boxes, cylinders, cones and spheres, with rotations, additions and cuts. Printed parts still need slicing and fit checks. The motion replay is ideal. It cannot show wheel slip, motor load or balance, and the CAD checks cannot certify strength, electrical compatibility or real-world behavior. The [virtual controller](#run-the-controller-virtually) replays control logic against an ideal plant. Mango does not order parts, operate hardware or flash firmware.
+The CLI accepts text briefs. Geometry uses connected solids assembled from boxes, cylinders, cones and spheres, with rotations, additions and cuts. Printed parts still need slicing and fit checks. The motion replay is ideal. It cannot show wheel slip, motor load or balance, and the CAD checks cannot certify strength, electrical compatibility or real-world behavior. The [virtual controller](#run-the-controller-virtually) replays control logic against an ideal plant, and [generated firmware](#generate-firmware) is checked against it on this computer only. Mango does not order parts, operate hardware or flash firmware.
 
 ## Phase 0 skill and custom models
 

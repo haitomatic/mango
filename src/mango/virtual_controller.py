@@ -20,6 +20,7 @@ States: idle, running, done, cancelled, fault. Only start leaves idle. Only rese
 cancelled or fault, and returns to idle. A fault keeps its first reason until reset.
 """
 
+import re
 from dataclasses import dataclass
 
 EVENTS = ("fault", "cancel", "reset", "start")  # Highest priority first
@@ -33,6 +34,7 @@ TRUTH = {
     "phase_enable": {(0, 0): "brake", (1, 0): "brake", (0, 1): "forward", (1, 1): "reverse"},
 }
 FUNCTIONS = ("forward", "reverse", "brake", "coast")
+_REASON = re.compile(r"[A-Za-z0-9_-]{1,64}")
 
 
 @dataclass(frozen=True)
@@ -84,8 +86,9 @@ def _arrived(config, move, origin, base, last):
 
 def _events(sample):
     for event in sample.events:
-        name, _, reason = event.partition(":")
-        if name not in EVENTS or (reason and name != "fault"):
+        name, colon, reason = event.partition(":")
+        # A reason is a short identifier, so traces never need CSV quoting and firmware can store it.
+        if name not in EVENTS or (colon and (name != "fault" or not _REASON.fullmatch(reason))):
             raise ValueError(f"Unknown controller event {event!r}")
 
 

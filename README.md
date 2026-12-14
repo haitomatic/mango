@@ -52,6 +52,12 @@ mango control doodle-power
 
 Mango works out how the controller drives each motor from the design's own parts and wiring, then runs it on a virtual clock: the full square, a reverse, a cancel, a fault and a silent wheel sensor. Each case gets one line, and `--out FOLDER` saves the step-by-step traces. It uses an ideal robot model, so real timing and loads still need testing.
 
+```sh
+mango firmware doodle-power --out firmware
+```
+
+The same controller becomes readable C for the robot's Raspberry Pi Pico. Mango compiles it on your computer and checks that it behaves exactly like the virtual run. Add `--pico` to cross-compile for the board. Mango never flashes it.
+
 ## Save your design
 
 Open **Review → Approve design**, read the outstanding checks, then choose **Confirm approval → Save approved ZIP**. Mango verifies the files before download. Approval records your review of a digital prototype. Physical performance still needs testing.

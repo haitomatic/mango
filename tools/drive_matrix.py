@@ -1,4 +1,4 @@
-"""Local M3.2E and M4A acceptance check. Vendor models and resulting projects stay outside git."""
+"""Local M3.2E, M4A and M4B acceptance check. Vendor models and resulting projects stay outside git."""
 
 import argparse
 import asyncio
@@ -6,11 +6,12 @@ import csv
 import hashlib
 import json
 import math
+import tempfile
 from collections import Counter
 from itertools import product
 from pathlib import Path
 
-from mango import DOODLE, control, control_replay, reference_drive, runner, workflow
+from mango import DOODLE, control, control_replay, firmware, firmware_build, reference_drive, runner, workflow
 
 
 def require(condition, message):
@@ -199,7 +200,32 @@ def controller(project, candidate, board, power, draw, turn):
     pins = {pin for a in contract["actuators"] for pin in a["control"]}
     behaviour = json.dumps([{k: v for k, v in row.items() if k not in pins} for row in nominal])
     return dict(controller_scope=report["scope"], controller_contract=report["contract_sha256"][:12],
-                controller_motion=hashlib.sha256(behaviour.encode()).hexdigest()[:12])
+                controller_motion=hashlib.sha256(behaviour.encode()).hexdigest()[:12],
+                **compiled(project, candidate, contract, traces, nets))
+
+
+def compiled(project, candidate, contract, traces, nets):
+    """Generate the firmware, compile it for this computer and compare every trace with the replay."""
+    again, binding = firmware.from_run(project, candidate)
+    require(again == contract, "firmware contract")
+    for side, actuator in (("left", "left_drive"), ("right", "right_drive")):
+        gpio = [int(nets[f"{side}_control_{n}"][0].split(".GP")[1]) for n in (1, 2)]
+        require(binding["control_gpio"][actuator] == gpio, f"{side} firmware GPIO")
+    files = firmware.generate(contract, binding)
+    board = not firmware_build.pico_tools()[1]
+    with tempfile.TemporaryDirectory() as work:
+        host, outputs = firmware_build.host(files, Path(work))
+    require(host["result"] == "pass" and not host["diagnostics"], "firmware host build")
+    for name, text in traces.items():
+        require(outputs["build/" + name] == text, f"firmware {name}")
+    result = dict(firmware_core=hashlib.sha256(files["src/mango_controller.c"].encode()).hexdigest()[:12],
+                  firmware_host="pass", firmware_pico="not built")
+    if board:
+        record, _ = firmware_build.build(files, board=True)
+        require(record["result"] == "pass", f"firmware Pico build: {(record['pico'] or {}).get('error')}")
+        result["firmware_pico"] = (f"{record['pico']['memory']['flash_bytes']} B flash, "
+                                   f"image {record['pico']['image']['sha256'][:12]}")
+    return result
 
 
 def audit(project, motor, board, power):

@@ -1,0 +1,67 @@
+{
+  "format_version": 1,
+  "targets": {
+    "pico": {
+      "name": "Raspberry Pi Pico",
+      "part_numbers": ["SC0915"],
+      "chip": "RP2040",
+      "max_actuators": 4,
+      "gpio": {
+        "GP0": 0, "GP1": 1, "GP2": 2, "GP3": 3, "GP4": 4, "GP5": 5, "GP6": 6, "GP7": 7,
+        "GP8": 8, "GP9": 9, "GP10": 10, "GP11": 11, "GP12": 12, "GP13": 13, "GP14": 14, "GP15": 15,
+        "GP16": 16, "GP17": 17, "GP18": 18, "GP19": 19, "GP20": 20, "GP21": 21, "GP22": 22,
+        "GP26": 26, "GP27": 27, "GP28": 28
+      },
+      "pwm": {
+        "slices": 8,
+        "wrap": 999,
+        "frequency_hz": 20000,
+        "rule": "slice = (gpio >> 1) & 7, channel = gpio & 1 (A = 0, B = 1)"
+      },
+      "sdk": {
+        "name": "Raspberry Pi Pico SDK",
+        "version": "2.3.1",
+        "commit": "079c6f39023649b154152db30f1d781e884879bc",
+        "url": "https://github.com/raspberrypi/pico-sdk/releases/tag/2.3.1",
+        "board": "pico",
+        "platform": "rp2040",
+        "cmake_minimum": "3.15",
+        "submodules": {"lib/tinyusb": "86ad6e56c1700e85f1c5678607a762cfe3aa2f47"}
+      },
+      "toolchain": {
+        "name": "Arm GNU Toolchain, arm-none-eabi",
+        "recommended": "15.3.rel2",
+        "minimum_gcc": 6,
+        "url": "https://gitlab.arm.com/tooling/gnu-toolchains-for-arm",
+        "needs": "newlib, which Arm's toolchain includes. Homebrew's arm-none-eabi-gcc formula omits it; its gcc-arm-embedded cask includes it."
+      },
+      "serial": "USB CDC at any baud rate: s start, c cancel, r reset, f fault",
+      "sources": [
+        {
+          "id": "pico",
+          "title": "Raspberry Pi Pico datasheet",
+          "url": "https://datasheets.raspberrypi.com/pico/pico-datasheet.pdf",
+          "facts": "Section 4.2: GPIO0 to GPIO22 and GPIO26 to GPIO28 reach the header. Section 2.1: GPIO23 to GPIO25 and GPIO29 are used on the board. Appendix A: SC0915 is the Raspberry Pi Pico."
+        },
+        {
+          "id": "rp2040",
+          "title": "RP2040 datasheet",
+          "url": "https://datasheets.raspberrypi.com/rp2040/rp2040-datasheet.pdf",
+          "facts": "Section 4.5.2 Table 536: GPIO n drives PWM slice (n >> 1) & 7, channel n & 1. Section 4.5.2.6: f_PWM = f_sys / ((TOP + 1) x divider). Section 2.15.3.1: clk_sys is nominally 125 MHz."
+        },
+        {
+          "id": "pico-sdk",
+          "title": "Raspberry Pi Pico SDK 2.3.1",
+          "url": "https://github.com/raspberrypi/pico-sdk/tree/2.3.1",
+          "facts": "Boards default to rp2040 and pico. Without pico_add_extra_outputs the build makes an ELF and never fetches picotool. pico_stdio_usb needs the lib/tinyusb submodule."
+        },
+        {
+          "id": "drv8835",
+          "title": "TI DRV8835 SLVSB18H",
+          "url": "https://www.ti.com/lit/ds/symlink/drv8835.pdf",
+          "facts": "Section 6.3: externally applied PWM frequency 0 to 250 kHz."
+        }
+      ]
+    }
+  }
+}
