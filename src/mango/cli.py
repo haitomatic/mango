@@ -30,6 +30,7 @@ Projects
   mango bom PROJECT               Review costs or use --compare OTHER for a substitution
   mango drive PROJECT             Compare a reference drive with the export
   mango control PROJECT           Replay the controller on a virtual clock
+  mango firmware PROJECT          Generate controller firmware and check it compiles
   mango list                      List projects under ./robots
   mango review PROJECT            Inspect checks and review files
   mango open PROJECT              Open the interactive 3D view
@@ -48,6 +49,7 @@ COMMANDS = {
     "bom": 1,
     "drive": 1,
     "control": 1,
+    "firmware": 1,
     "demo": 0,
     "providers": 0,
     "login": 1,
@@ -81,7 +83,9 @@ def arguments(argv):
     parser.add_argument("--driver", choices=("2130", "2135"), help="Pololu driver for a new drive demo")
     parser.add_argument("--motor", help="Pololu motor number for a new drive demo (5133 or 5135)")
     parser.add_argument("--compare", help="second project for a BOM comparison")
-    parser.add_argument("--out", type=Path, help="new folder for the controller contract, report and traces")
+    parser.add_argument("--out", type=Path, help="folder for the controller or firmware files")
+    parser.add_argument("--pico", action="store_true", help="also cross-compile firmware for the Raspberry Pi Pico")
+    parser.add_argument("--verify", action="store_true", help="check a saved firmware folder against its records")
     parser.add_argument("--power", action="store_true", help="include regulator.step in the drive demo")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--doodle", action="store_true", help="try Doodle in Studio without signing in")
@@ -111,8 +115,12 @@ def arguments(argv):
         parser.error("--motor requires a new demo with --cad-dir")
     if opts.compare is not None and opts.action != "bom":
         parser.error("--compare is only used with bom")
-    if opts.out is not None and opts.action != "control":
-        parser.error("--out is only used with control")
+    if opts.out is not None and opts.action not in ("control", "firmware"):
+        parser.error("--out is only used with control or firmware")
+    if (opts.pico or opts.verify) and opts.action != "firmware":
+        parser.error("--pico and --verify are only used with firmware")
+    if opts.verify and (opts.pico or opts.out is not None):
+        parser.error("--verify checks a saved folder. Leave out --pico and --out.")
     if opts.power and (not new_demo or not opts.cad_dir):
         parser.error("--power requires local CAD for a new demo")
     return opts
@@ -152,6 +160,68 @@ def tolerate_console():
     for stream in (sys.stdout, sys.stderr):
         if callable(getattr(stream, "reconfigure", None)):
             stream.reconfigure(errors="replace")
+
+
+def firmware_command(opts, args):
+    from . import firmware, firmware_build
+
+    def nothing_saved(prefix="Nothing was saved."):
+        if opts.out is not None and Path(opts.out).exists():
+            return f"{prefix} {opts.out} is unchanged."
+        return prefix
+
+    if opts.verify:
+        folder = Path(args[0]).expanduser()
+        findings = firmware.verify(folder)
+        for problem in findings["problems"]:
+            say(f"  FAIL  {problem}")
+        for key, label in (("changed", "Changed since Mango wrote it"), ("missing", "Missing")):
+            for path in findings[key]:
+                say(f"  FAIL  {label}: {path}")
+        for path in findings["extra"]:
+            say(f"  note  Not from Mango: {path}")
+        if findings["built"]:
+            say(f"  note  {len(findings['built'])} files from a local build (host/mango-host, pico/build/)")
+        bad = findings["problems"] or findings["changed"] or findings["missing"]
+        if not bad:
+            say(f"  pass  Every file matches firmware.json{' and build/build.json' if (folder / 'build/build.json').exists() else ''}")
+        return int(bool(bad))
+    project = locate(args[0])
+    result = runner.snapshot(project)
+    unfinished(result)
+    if not result.candidate:
+        raise ValueError("Finish a valid build before generating its firmware.")
+    if opts.out is not None:
+        firmware.check_destination(opts.out)
+    contract, binding = firmware.from_run(project, result.candidate)
+    files = firmware.generate(contract, binding)
+    try:
+        record, outputs = firmware_build.build(files, board=opts.pico)
+    except firmware_build.BuildError as exc:
+        say(f"Mango  ·  {exc}")
+        details = exc.details.strip().splitlines()
+        for line in details[-40:]:
+            say(f"    {line}")
+        say(nothing_saved())
+        return 1
+    except KeyboardInterrupt:
+        say(nothing_saved("Stopped. Nothing was saved."))
+        return 130
+    for line in firmware_build.summary(contract, binding, record):
+        say(line)
+    if record["result"] != "pass":
+        say(nothing_saved())
+        return 1
+    if opts.out is None:
+        say("Add --out FOLDER to save the source and build evidence.")
+        return 0
+    try:
+        firmware.save(opts.out, files, outputs)
+    except KeyboardInterrupt:
+        say(nothing_saved("Stopped. Nothing was saved."))
+        return 130
+    say(f"Saved the source, README and build evidence in {opts.out}")
+    return 0
 
 
 def main(argv=None):
@@ -213,6 +283,8 @@ def main(argv=None):
             else:
                 say("Add --out FOLDER to save the contract, report and traces.")
             return int(report["result"] != "pass")
+        if action == "firmware":
+            return firmware_command(opts, args)
         if action == "providers":
             found = providers.installed()
             for key, name in providers.PROVIDERS.items():

@@ -1,0 +1,46 @@
+# Raspberry Pi Pico build of the Mango controller for candidate @CANDIDATE@.
+#
+#   cmake -S . -B build -DPICO_SDK_PATH=/path/to/pico-sdk
+#   cmake --build build
+#
+# Needs CMake @CMAKE_MINIMUM@ or later, Python 3, the Arm GNU Toolchain (arm-none-eabi) and
+# Pico SDK @SDK_VERSION@ with its lib/tinyusb submodule. The build makes mango_firmware.elf.
+# It does not call pico_add_extra_outputs, so it never downloads picotool and makes no UF2.
+cmake_minimum_required(VERSION @CMAKE_MINIMUM@)
+
+if(NOT PICO_SDK_PATH AND DEFINED ENV{PICO_SDK_PATH})
+    set(PICO_SDK_PATH $ENV{PICO_SDK_PATH})
+endif()
+if(NOT PICO_SDK_PATH OR NOT EXISTS "${PICO_SDK_PATH}/pico_sdk_init.cmake")
+    message(FATAL_ERROR "Set PICO_SDK_PATH to a Raspberry Pi Pico SDK @SDK_VERSION@ folder.")
+endif()
+set(PICO_PLATFORM @PLATFORM@)
+set(PICO_BOARD @BOARD@)
+set(PICO_NO_PICOTOOL 1)
+include("${PICO_SDK_PATH}/pico_sdk_init.cmake")
+if(NOT PICO_SDK_VERSION_STRING STREQUAL "@SDK_VERSION@")
+    message(WARNING "Mango checked this project with Pico SDK @SDK_VERSION@, not ${PICO_SDK_VERSION_STRING}.")
+endif()
+
+project(mango_firmware C CXX ASM)
+set(CMAKE_C_STANDARD 11)
+pico_sdk_init()
+
+set(MANGO_SOURCES main.c ../src/mango_controller.c ../src/mango_config.c)
+add_executable(mango_firmware ${MANGO_SOURCES})
+target_include_directories(mango_firmware PRIVATE ../src .)
+target_link_libraries(mango_firmware pico_stdlib hardware_pwm hardware_clocks hardware_sync)
+pico_enable_stdio_usb(mango_firmware 1)
+pico_enable_stdio_uart(mango_firmware 0)
+# Warnings are errors in Mango's sources only. SDK sources compile into the same target.
+set_source_files_properties(${MANGO_SOURCES} PROPERTIES COMPILE_OPTIONS "-Wall;-Wextra;-Werror")
+# Keep machine paths out of the binary, so it is the same wherever it is built.
+get_filename_component(MANGO_ROOT "${CMAKE_CURRENT_LIST_DIR}/.." REALPATH)
+get_filename_component(MANGO_SDK "${PICO_SDK_PATH}" REALPATH)
+get_filename_component(MANGO_BUILD "${CMAKE_BINARY_DIR}" REALPATH)
+get_filename_component(MANGO_TOOLCHAIN "${CMAKE_C_COMPILER}" DIRECTORY)
+get_filename_component(MANGO_TOOLCHAIN "${MANGO_TOOLCHAIN}/.." REALPATH)
+foreach(MANGO_MAP "${MANGO_ROOT}=mango" "${MANGO_SDK}=pico-sdk" "${PICO_SDK_PATH}=pico-sdk"
+                  "${MANGO_BUILD}=build" "${CMAKE_BINARY_DIR}=build" "${MANGO_TOOLCHAIN}=toolchain")
+    target_compile_options(mango_firmware PRIVATE "-ffile-prefix-map=${MANGO_MAP}")
+endforeach()

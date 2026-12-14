@@ -1,0 +1,18 @@
+# Host build of the Mango controller for candidate @CANDIDATE@: a scenario replayer for this computer.
+#
+#   make
+#   ./mango-host < scenarios/nominal.txt
+#
+# The trace it prints matches the virtual controller trace for the same scenario, byte for byte.
+CC ?= cc
+CFLAGS ?= @CFLAGS@
+SOURCES = ../src/mango_controller.c ../src/mango_config.c harness.c
+HEADERS = ../src/mango_controller.h ../src/mango_config.h
+
+mango-host: $(SOURCES) $(HEADERS)
+	$(CC) $(CFLAGS) -I../src -o $@ $(SOURCES)
+
+clean:
+	rm -f mango-host
+
+.PHONY: clean
