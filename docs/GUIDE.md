@@ -94,6 +94,47 @@ Approval records your design decision. Any manual checks remain open. A folder o
 
 If another tab changes the design, refresh and review the current version before confirming again. If a download fails verification, keep the original archive for investigation. Check the version with `mango status PROJECT` and rebuild from trusted inputs when needed. Never replace the files inside an approved ZIP.
 
+## Review without Studio
+
+After approval, choose **Save offline review** in Studio or run the following command from your terminal.
+
+```sh
+mango offline doodle --out doodle-review.html
+```
+
+Open the HTML file in a browser. It contains the 3D model, dimensions, recorded motion, requirements, parts, checks and version details available for this design. Choose a part to isolate it. Choose **Dimensions** to switch between views. Expand a requirement to see the checks behind it. Older designs may lack part dimensions, playback or controller studies.
+
+Export needs the current approved project and its ZIP. Mango checks the archive against the recorded version before creating the page. Use a new filename outside the project’s run, source and release folders. Viewing the saved page requires no server or internet connection.
+
+Keep the approved ZIP as your engineering record. The HTML is a separate copy for review and can be edited after export. Check **Version and sources** for redistribution restrictions before sharing. The page can contain model geometry, prices, saved reference measurements and controller traces.
+
+## Check a ZIP on another computer
+
+Save the version ID from Review separately when you approve a design. Give the reviewer that ID through a trusted channel. With Mango installed, the reviewer can run either command from any folder. Replace the example filename and ID with your own.
+
+```sh
+mango verify v001.zip 001-f93eb71a35e3
+mango replay v001.zip 001-f93eb71a35e3
+```
+
+**Verify** checks the manifest against the expected version ID, hashes every listed file and checks the approval record and evidence bindings. A version ID contains a shortened manifest hash. It cannot authenticate who approved the design.
+
+**Replay** runs verification first. It then regenerates available motion and controller traces from the saved inputs using the installed Mango engines. It compares the CSV bytes and controller report against the archive. Mango reads the ZIP in place without extracting files or executing archived code. CAD and compiled firmware checks remain recorded results. Manual checks stay open.
+
+Redirect output to a file for JSON. Exit code 0 means verification succeeded or all available studies matched. Replay returns 2 when the verified design has no supported studies. A rejected archive or replay mismatch returns 1. Check each study’s status when you need a specific result.
+
+When replay finds a different value, the terminal shows the file, the first changed field and both values. Motion samples and controller ticks start at zero. CSV line numbers start at one and include the header. A line ending or formatting difference also fails the byte comparison. In JSON, look under `replay.difference` and compare `replay.runtime` across computers. An integrity failure stops the command before simulation.
+
+### Checking portability from a checkout
+
+Run the same ZIPs with their independently saved IDs on each computer. This example tests Doodle. Repeat the `--archive` option in the same command for Doodle Power with profile `power` and an inspection cart without simulation with profile `none`.
+
+```sh
+python tools/smoke.py --archive v001.zip 001-f93eb71a35e3 motion
+```
+
+The tool uses uv to install the wheel outside the checkout and runs the commands in an empty folder. Set `UV_OFFLINE=1` with cached dependencies for a fully offline run. Compare archive hashes, study results and runtime versions in the resulting `smoke-report.json`. The temporary test folder retains copies of your designs.
+
 ## Try Doodle
 
 **No account needed for the demo.** Run `mango demo` or press **Ctrl+D** in the workspace. Doodle is a small drawing robot with two wheels and a marker. The first CAD build may take a minute. The result leads with how closely the marker followed the square and the check that most needs you, with up to three actions. Select **Open 3D**, then drag to orbit, scroll to zoom, or open **Parts** and hide the deck to inspect the motors.
@@ -101,6 +142,10 @@ If another tab changes the design, refresh and review the current version before
 **Try Doodle in your browser** with `mango studio --doodle`. Select **Try Doodle**. You can stop the build and resume it later. For an existing project, `mango studio doodle` opens the saved model for review.
 
 **Review** explains what passed and what still needs checking. Choose **Technical details** for individual checks and measurements. **Files** lists downloads. Escape steps back one level. Stop the server with Ctrl+C.
+
+Choose **Review → Dimensions** for the whole robot or **Explore parts → Left wheel → Dimensions** for one part. Switch between **Top**, **Front** and **Right**. On Doodle, the wheel is 8 mm wide from above and 40 mm across from the right. Press Escape to return to the same 3D view.
+
+Dimensions show the outer limits in millimetres along the assembly axes. Mango measures the solids read back from the STEP file. These values describe the model, so they may differ from an earlier reference image. Older builds may show only assembly dimensions. Rebuild to enable part drawings. When either version lacks solid measurements, the comparison labels its values as mesh estimates.
 
 Select **Explore parts** and choose **Left wheel**. Open **View tools** and choose **Explode** to see how the wheel fits onto its motor. **Reset view** in the same menu restores the assembly, and **Back** returns to the result.
 

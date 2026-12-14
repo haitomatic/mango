@@ -22,7 +22,7 @@ mango = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(mango)
 
 import build123d as cad
-from mango import cli, runner
+from mango import cli, runner, studio
 from plan import motion as motion_spec
 from plan import validate
 from synthesize import synthesize
@@ -64,6 +64,30 @@ class PlanTests(unittest.TestCase):
                 self.assertEqual(result.returncode == 0, success, result.stderr)
 
 
+class FlagBenchmarkTests(unittest.TestCase):
+    def test_approved_sweep_without_project(self):
+        from tools import benchmark
+
+        work = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        project = work / "flag"
+        shutil.copytree(ROOT / "tests/fixtures/hinged-flag", project)
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(mango.build(project), 0)
+            candidate = mango.token(project / "runs/001")
+            mango.approve(project, candidate)
+        path = work / "flag.zip"
+        shutil.move(project / "releases/v001.zip", path)
+        shutil.rmtree(project)
+        result = benchmark.evaluate(path, candidate, "hinged-flag-v1")
+        self.assertEqual(result["status"], "matched", result)
+        self.assertEqual(result["manual_checks"], 1)
+        arc = result["measured"]["arc"]
+        self.assertEqual(arc["samples"], 101)
+        self.assertLess(arc["max_tip_error_mm"], 0.000001)
+        for value, expected in zip(arc["endpoint_mm"], (60, 0, 12)):
+            self.assertAlmostEqual(value, expected)
+
+
 class ReviewTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -97,6 +121,79 @@ class ReviewTests(unittest.TestCase):
         mesh = cad.import_stl(self.run / "print/deck.stl")
         self.assertAlmostEqual(mesh.bounding_box().min.Z, 0, places=5)
         self.assertTrue((self.run / "preview.html").stat().st_size > 0)
+
+    def test_detached_archive_replay(self):
+        from mango import archive
+
+        mango.approve(self.project, self.candidate)
+        path = self.project.parent / "detached.zip"
+        shutil.move(self.project / "releases/v001.zip", path)
+        shutil.rmtree(self.project)
+        result = archive.inspect(path, self.candidate, replay=True)
+        self.assertEqual(result["replay"]["motion"]["status"], "matched")
+        self.assertEqual(result["replay"]["controller"]["status"], "unavailable")
+        with self.assertRaisesRegex(ValueError, "expected version"):
+            archive.inspect(path, "001-000000000000")
+        with patch.object(archive, "MAX_MEMBER", 1), self.assertRaisesRegex(ValueError, "limits"):
+            archive.inspect(path, self.candidate)
+        with zipfile.ZipFile(path) as bundle:
+            members = {name: bundle.read(name) for name in bundle.namelist()}
+
+        def write(files):
+            with zipfile.ZipFile(path, "w") as bundle:
+                for name, data in files.items():
+                    bundle.writestr(name, data)
+
+        for name, reason in (("../file", "Unsafe"), ("BOM.CSV", "Duplicate")):
+            write({**members, name: b""})
+            with self.assertRaisesRegex(ValueError, reason):
+                archive.inspect(path, self.candidate)
+        write({**members, "BOM.csv": b"changed"})
+        with self.assertRaisesRegex(ValueError, "BOM.csv"):
+            archive.inspect(path, self.candidate)
+
+        def reseal():
+            hashes = {name: mango.digest(data) for name, data in members.items()
+                      if name not in ("manifest.json", "approval.json")}
+            members["manifest.json"] = json.dumps(hashes).encode()
+            version = "001-" + mango.digest(members["manifest.json"])[:12]
+            receipt = json.loads(members["approval.json"])
+            members["approval.json"] = json.dumps({**receipt, "candidate": version}).encode()
+            write(members)
+            return version
+
+        from tools import benchmark
+
+        self.assertEqual(benchmark.evaluate(path, reseal())["status"], "matched")
+        original_report = members["report.json"]
+        report = json.loads(original_report)
+        next(row for row in report["checks"] if row["id"] == "width")["value"] = 120
+        members["report.json"] = json.dumps(report).encode()
+        original_bom = members["BOM.csv"]
+        members["BOM.csv"] = b"".join(line for line in original_bom.splitlines(True)
+                                      if not line.startswith(b"marker,"))
+        version = reseal()
+        self.assertEqual(archive.inspect(path, version, replay=True)["replay"]["status"], "matched")
+        scored = benchmark.evaluate(path, version)
+        self.assertEqual(scored["status"], "blocked")
+        self.assertIn("width missing or outside limits", scored["issues"])
+        self.assertTrue(any("width report disagrees with STEP" in issue for issue in scored["issues"]))
+        self.assertIn("part or BOM entry missing or duplicated: marker", scored["issues"])
+        members["report.json"], members["BOM.csv"] = original_report, original_bom
+
+        members["source/model.py"] = b"raise AssertionError('never execute')"
+        archive.inspect(path, reseal(), replay=True)
+        # Numeric playback still agrees, but the recomputed CSV must match byte for byte.
+        members["trace.csv"] = members["trace.csv"].replace(b"0.000000,", b"0.0000000,", 1)
+        version = reseal()
+        archive.inspect(path, version)
+        with self.assertRaisesRegex(ValueError, "Motion replay differs") as error:
+            archive.inspect(path, version, replay=True)
+        self.assertEqual(error.exception.details["sample"], 0)
+        self.assertEqual(error.exception.details["field"], "time_s")
+        del members["trace.csv"]
+        with self.assertRaisesRegex(ValueError, "Incomplete motion"):
+            archive.inspect(path, reseal())
 
     def test_approve_exactly_once(self):
         with self.assertRaises(ValueError):
@@ -317,6 +414,21 @@ class ReviewTests(unittest.TestCase):
         )
         # Studio still reads the model from the one tag older builds used.
         self.assertEqual(preview.count('<script type="application/json" id="model">'), 1)
+
+    def test_drawing_dimensions_match_reimported_step(self):
+        data = json.loads(studio.artifact(self.run, "dimensions", self.candidate))
+        self.assertEqual(data["candidate"], self.candidate)
+        assembly = cad.import_step(self.run / "assembly.step")
+        for measured, expected in zip(data["size"], assembly.bounding_box().size, strict=True):
+            self.assertAlmostEqual(measured, expected, places=3)
+        for part in assembly.children:
+            box = part.bounding_box()
+            drawing = data["parts"][part.label]
+            for measured, expected in zip(drawing["size"], box.size, strict=True):
+                self.assertAlmostEqual(measured, expected, places=5)
+            center = box.center() - assembly.bounding_box().center()
+            for measured, expected in zip(drawing["center"], center, strict=True):
+                self.assertAlmostEqual(measured, expected, places=5)
 
     def test_preview_records_its_frame(self):
         # Meshes are centred for viewing. origin_mm maps them back to the plan's coordinates.

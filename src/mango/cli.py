@@ -28,6 +28,9 @@ Projects
   mango studio --design ID        Reopen a browser design
   mango studio --cad-dir PATH     Try Doodle with local vendor CAD
   mango studio PROJECT            Open the read-only local 3D workspace
+  mango verify ARCHIVE ID         Check an approved ZIP against the reviewed version
+  mango replay ARCHIVE ID         Recompute recorded motion and controller traces
+  mango offline PROJECT --out review.html  Save the approved design for offline review
   mango bom PROJECT               Review costs or use --compare OTHER for a substitution
   mango drive PROJECT             Compare a reference drive with the export
   mango control PROJECT           Replay the controller on a virtual clock
@@ -48,6 +51,9 @@ PROJECT can be a folder path or a name under ./robots.
 COMMANDS = {
     "reference": 1,
     "studio": 1,
+    "offline": 1,
+    "verify": 2,
+    "replay": 2,
     "bom": 1,
     "drive": 1,
     "control": 1,
@@ -85,7 +91,7 @@ def arguments(argv):
     parser.add_argument("--driver", choices=("2130", "2135"), help="Pololu driver for a new drive demo")
     parser.add_argument("--motor", help="Pololu motor number for a new drive demo (5133 or 5135)")
     parser.add_argument("--compare", help="second project for a BOM comparison")
-    parser.add_argument("--out", type=Path, help="controller or firmware folder, or a new reference JSON file")
+    parser.add_argument("--out", type=Path, help="controller or firmware folder, or a new reference JSON or review HTML file")
     parser.add_argument("--width", help="full image width with units, e.g. 120mm")
     parser.add_argument("--meaning", help="confirm what the reference represents")
     parser.add_argument("--pico", action="store_true", help="also cross-compile firmware for the Raspberry Pi Pico")
@@ -121,8 +127,10 @@ def arguments(argv):
         parser.error("--compare is only used with bom")
     if (opts.width is not None or opts.meaning is not None) and opts.action != "reference":
         parser.error("--width and --meaning require reference")
-    if opts.out is not None and opts.action not in ("control", "firmware", "reference"):
-        parser.error("--out requires control, firmware or reference")
+    if opts.out is not None and opts.action not in ("control", "firmware", "reference", "offline"):
+        parser.error("--out requires control, firmware, reference or offline")
+    if opts.action == "offline" and not opts.out:
+        parser.error("Use mango offline PROJECT --out review.html")
     if (opts.pico or opts.verify) and opts.action != "firmware":
         parser.error("--pico and --verify are only used with firmware")
     if opts.verify and (opts.pico or opts.out is not None):
@@ -239,6 +247,39 @@ def main(argv=None):
     action, args = opts.action, opts.args
     interactive = not opts.plain and sys.stdin.isatty() and sys.stdout.isatty()
     try:
+        if action in ("verify", "replay"):
+            from . import archive
+
+            from . import replay_diff
+
+            try:
+                result = archive.inspect(Path(args[0]).expanduser(), args[1], replay=action == "replay")
+            except replay_diff.Mismatch as exc:
+                if interactive:
+                    raise
+                print(json.dumps({"candidate": args[1], "integrity": "verified", "replay": {
+                    "status": "mismatch", "difference": exc.details, "runtime": replay_diff.runtime(),
+                }}, indent=2))
+                return 1
+            replay = result.get("replay")
+            if interactive:
+                say(f"Verified {result['candidate']} · {result['files']} files · {result['manual_checks']} open checks")
+                if replay:
+                    motion, controller = replay["motion"], replay["controller"]
+                    say(f"Motion matched · {motion['samples']} samples" if motion["status"] == "matched"
+                        else "No recorded motion")
+                    say(f"Controller matched · {controller['scenarios']} scenarios · {controller['motor_cases']} motor cases"
+                        if controller["status"] == "matched" else "No controller replay available")
+                    say("CAD and compiled firmware were not rerun.")
+            else:
+                print(json.dumps(result, indent=2))
+            return 2 if replay and replay["status"] == "unavailable" else 0
+        if action == "offline":
+            from . import offline
+
+            offline.export(locate(args[0]), opts.out)
+            say(f"Saved offline review to {opts.out}")
+            return 0
         if action == "reference":
             from .reference import describe, inspect
 

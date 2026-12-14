@@ -3,6 +3,7 @@
 
     python tools/smoke.py                 Build the sdist and wheel from this checkout, then test them
     python tools/smoke.py --dist DIR      Test an existing wheel and sdist instead
+    python tools/smoke.py --archive ZIP ID motion   Replay a supplied approval instead of building Doodle
     python tools/smoke.py --quick         Skip the failure, recovery and approval pass
 
 Needs Python 3.11+ and uv. The wheel is installed with uv.lock as constraints unless --unlocked
@@ -38,10 +39,14 @@ REPO = Path(__file__).resolve().parents[1]
 # a packaging change that drops a resource must fail here rather than redefine "complete".
 WHEEL_REQUIRED = (
     "mango/__init__.py",
+    "mango/archive.py",
+    "mango/replay_diff.py",
+    "mango/archive_replay.py",
     "mango/bom.py",
     "mango/cli.py",
     "mango/control.py",
     "mango/control_replay.py",
+    "mango/dimensions.py",
     "mango/doodle_interfaces.json",
     "mango/drive.py",
     "mango/drive.json",
@@ -59,6 +64,7 @@ WHEEL_REQUIRED = (
     "mango/contract.md",
     "mango/geometry.md",
     "mango/geometry.py",
+    "mango/offline.py",
     "mango/plant.py",
     "mango/playback.py",
     "mango/providers.py",
@@ -66,7 +72,11 @@ WHEEL_REQUIRED = (
     "mango/runner.py",
     "mango/studio.tcss",
     "mango/studio.py",
+    "mango/web/dimensions.js",
     "mango/web/index.html",
+    "mango/web/offline.html",
+    "mango/web/offline.js",
+    "mango/web/motion.js",
     "mango/web/studio.js",
     "mango/web/viewport.js",
     "mango/web/studio.css",
@@ -245,7 +255,7 @@ class Smoke:
 
     # ---- process helpers -------------------------------------------------------------------
 
-    def command(self, name, args, *, cwd, env=None, success=True, timeout=900, encoding="utf-8"):
+    def command(self, name, args, *, cwd, env=None, success=True, timeout=900, encoding="utf-8", exit_code=None):
         self.count += 1
         log = self.logs / f"{self.count:02d}-{name}.log"
         started = time.monotonic()
@@ -265,8 +275,9 @@ class Smoke:
         seconds = round(time.monotonic() - started, 1)
         header = f"$ {' '.join(map(str, args))}\n# cwd {cwd}\n# exit {done.returncode} in {seconds} s\n\n"
         log.write_text(header + output, encoding="utf-8")
-        if (done.returncode == 0) != success:
-            wanted = "success" if success else "a nonzero exit"
+        matched = (done.returncode == 0) == success if exit_code is None else done.returncode == exit_code
+        if not matched:
+            wanted = str(exit_code) if exit_code is not None else ("success" if success else "a nonzero exit")
             tail = "\n".join(output.strip().splitlines()[-12:])
             raise Failure(f"{name} exited {done.returncode}, expected {wanted}. See {log}\n{tail}")
         return output
@@ -310,7 +321,7 @@ class Smoke:
 
     # ---- steps -------------------------------------------------------------------------------
 
-    def run(self, dist):
+    def run(self, dist, archives=()):
         expect(self.uv, "Install uv and put it on PATH")
         self.facts["host"] = {
             "system": platform.system(),
@@ -325,6 +336,10 @@ class Smoke:
         self.step("install outside checkout", self.install)
         self.step("no provider reachable", self.providers)
         self.step("packaged resources", self.resources)
+        if archives:
+            for path, candidate, profile in archives:
+                self.step(f"replay {candidate}", lambda: self.detached(Path(path), candidate, profile))
+            return
         self.step("offline demo", self.demo)
         self.step("demo artifacts", self.artifacts)
         self.step("status and review", self.review)
@@ -333,6 +348,7 @@ class Smoke:
             self.step("failed build is kept", self.failed_build)
             self.step("rebuild gives a new candidate", self.rebuild)
             self.step("approval and archive", self.approve)
+            self.step("detached replay", self.detached)
 
     def distributions(self, dist):
         if dist is None:
@@ -546,6 +562,34 @@ class Smoke:
         self.facts["candidates"] = [self.first, self.second]
         return self.second
 
+    def detached(self, source=None, candidate=None, profile="motion"):
+        if source is None:
+            source, candidate = self.project / "releases/v003.zip", self.second
+        expect(source.is_file(), f"Missing archive {source}")
+        records = self.facts.setdefault("detached", [])
+        folder = self.root / f"Empty workspace {len(records)}"
+        folder.mkdir()
+        path = self.root / f"Approved design {len(records)}.zip"
+        shutil.copyfile(source, path)
+        for action in ("verify", "replay"):
+            code = 2 if action == "replay" and profile == "none" else 0
+            output = self.command("detached-" + action, [self.exe, "--plain", action, path, candidate],
+                                  cwd=folder, env=self.sandbox(), exit_code=code)
+            try:
+                result = json.loads(output)
+            except ValueError as exc:
+                raise Failure(f"Invalid {action} JSON: {exc}") from exc
+            expect(result["candidate"] == candidate and result["integrity"] == "verified", "Wrong approval")
+            expect(not list(folder.iterdir()), "Detached check wrote workspace files")
+        replay = result["replay"]
+        for study, required in (("motion", profile != "none"), ("controller", profile == "power")):
+            status = "matched" if required else "unavailable"
+            expect(replay[study]["status"] == status, f"Expected {study} to be {status}")
+        if profile == "power":
+            expect(replay["controller"]["traces"] == 18, "Expected 18 Power traces")
+        records.append({"candidate": candidate, "profile": profile, "sha256": sha256(path), **replay})
+        return f"{candidate} · {profile} · {replay['status']}"
+
     def approve(self):
         releases = self.project / "releases"
         stale = self.mango("approve-old-id", "approve", "doodle", self.first, success=False)
@@ -590,7 +634,11 @@ def main(argv=None):
     parser.add_argument(
         "--unlocked", action="store_true", help="resolve dependencies instead of using uv.lock"
     )
+    parser.add_argument("--archive", nargs=3, action="append", default=[], metavar=("ZIP", "ID", "PROFILE"),
+                        help="repeat for each approved archive (motion, power or none), skipping CAD builds")
     args = parser.parse_args(argv)
+    if any(profile not in ("motion", "power", "none") for _, _, profile in args.archive):
+        parser.error("Archive profile must be motion, power or none")
     for stream in (sys.stdout, sys.stderr):  # CI logs are read as UTF-8 whatever the system uses
         if callable(getattr(stream, "reconfigure", None)):
             stream.reconfigure(encoding="utf-8", errors="replace")
@@ -605,7 +653,7 @@ def main(argv=None):
     smoke = Smoke(root, args.python, args.quick, args.unlocked)
     started = time.monotonic()
     try:
-        smoke.run(args.dist)
+        smoke.run(args.dist, args.archive)
         outcome = "pass"
     except Failure as exc:
         outcome = "fail"
@@ -614,7 +662,7 @@ def main(argv=None):
         "outcome": outcome,
         "finished": datetime.now(UTC).isoformat(timespec="seconds"),
         "seconds": round(time.monotonic() - started, 1),
-        "mode": "quick" if args.quick else "full",
+        "mode": "archives" if args.archive else ("quick" if args.quick else "full"),
         **smoke.facts,
         "steps": smoke.steps,
     }
