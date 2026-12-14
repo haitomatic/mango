@@ -44,6 +44,14 @@ With [manufacturer CAD files](docs/milestones/M3.2.md#change-motor-drivers-in-st
 
 Mango updates the board placement, wiring and parts list, then checks the new design against the original goal. You can compare the fit in 3D and download the wiring.
 
+## Run its controller
+
+```sh
+mango control doodle-power
+```
+
+Mango works out how the controller drives each motor from the design's own parts and wiring, then runs it on a virtual clock: the full square, a reverse, a cancel, a fault and a silent wheel sensor. Each case gets one line, and `--out FOLDER` saves the step-by-step traces. It uses an ideal robot model, so real timing and loads still need testing.
+
 ## Save your design
 
 Open **Review → Approve design**, read the outstanding checks, then choose **Confirm approval → Save approved ZIP**. Mango verifies the files before download. Approval records your review of a digital prototype. Physical performance still needs testing.

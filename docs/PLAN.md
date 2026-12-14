@@ -1,8 +1,8 @@
 # Mango development plan and engineering handoff
 
-**Handoff · 13 December 2026 · base `ad847cc` · M3.2D-1 merged · M3.2D-2 and M3.2E verified locally · M4 next**
+**Handoff · 13 December 2026 · base `300f77c` · M3.2 merged in #39 · M4A implemented on `m4a-virtual-controller` · M4B next**
 
-Mango 0.3.0 uses plan format 3. M1 through M3.1 are implemented. M3.2 component work continues alongside the browser workspace. Managed Studio projects support prompt creation, conversational revisions and part comparison. Studio replays a saved run's motion, opens failed builds from a hash-checked record, shows a motion failure at the exact pose where it first occurred and corrects that failure for the part it names. **The six [W3.2](#w32-motion-playback-and-failure-inspection) steps are implemented. The unified first visit and direct part comparison are merged. W4 now supports approval and verified ZIP downloads in managed Studio sessions.** Firmware execution and the desktop app remain future work.
+Mango 0.3.0 uses plan format 3. M1 through M3.1 are implemented. M3.2 component work continues alongside the browser workspace. Managed Studio projects support prompt creation, conversational revisions and part comparison. Studio replays a saved run's motion, opens failed builds from a hash-checked record, shows a motion failure at the exact pose where it first occurred and corrects that failure for the part it names. **The six [W3.2](#w32-motion-playback-and-failure-inspection) steps are implemented. The unified first visit and direct part comparison are merged. W4 now supports approval and verified ZIP downloads in managed Studio sessions.** **M4A adds a deterministic virtual controller.** `mango control PROJECT` derives a controller contract from a reviewed candidate and replays nominal, reverse, cancel, fault and lost-feedback cases on an integer clock against an ideal plant. Generated firmware, compilation, a physical plant model and the desktop app remain future work.
 
 ## 1. Start here
 
@@ -16,7 +16,8 @@ Read [Mango and Makeable](PRODUCT.md) for the public product comparison, evidenc
 
 | Priority | Implementation and acceptance |
 | --- | --- |
-| Next · [M4 controller replay](#m4a-first-delivery) | Build the smallest offline test that converts a reviewed motion plan into timed controller outputs. Demonstrate a normal run and a reproducible fault before adding compiler or UI work. |
+| Next · [M4B firmware](#m4b-through-m4d) | Generate editable source from `controller.json` for a host build first. It must reproduce the M4A traces byte for byte, compared with `control_replay.diverge`. Investigate the Pico toolchain in its official documentation before choosing the cross-compile target. |
+| Implemented · [M4A controller replay](#m4a-first-delivery) | `mango control PROJECT [--out DIR]` replays six cases from a reviewed candidate's plan, parts and wiring. All eight real-CAD Doodle builds pass. A driver swap changes only pin levels, a motor swap only counts. The plant is ideal. See [M4 notes](milestones/M4.md). |
 | Verified locally · [Component changes](#m32d-studio-and-prompt-created-projects) | The inspection cart can swap and undo a declared driver. All [eight Doodle builds](milestones/M3.2.md#local-drive-matrix) reached review. Peak ideal path error was 0.192025 mm against 1 mm allowed. Live generation and first-time usability remain open. |
 | P0 · Recovery | Local changes distinguish a queued stop from a saved checkpoint, isolate drafts by workspace and refresh the terminal provider list. Verify an immediate stop on create and resume, a normal pause after planning starts, blocked browser storage, a removed recent project and malformed session data. Never submit a replacement request automatically. |
 | P0 · Playback | [Motion math](../src/mango/web/motion.js) is independent of the DOM. Its camera bounds handle large point counts without argument spreading. The failures list skips unrelated review context. Profile time and peak memory on long runs separately from CAD time. Recheck changed artifacts before displaying or accepting them. |
@@ -47,6 +48,7 @@ For quick local regression checks run `node --test tests/motion.test.mjs` with N
 | Doodle studies | Doodle Drive adds proposed wiring. Doodle Power adds supply, motion energy, cost and balance studies. | Require local vendor CAD. The powered fixture has 27 passing checks and 16 manual items. Stability remains unresolved. Results depend on the selected fixture. |
 | Provider integration | Codex, Claude Code and Gemini CLI adapters use native sign-in and subprocesses. A live Codex timer design reached review. | Claude and Gemini were tested with simulated responses and installed command options. Live generation is still unverified for those two. PATH discovery does not prove authentication. |
 | Engineering | Validated JSON becomes local build123d geometry. The verifier reimports STEP, checks solids, interference and designated measurements, and produces a report. | Motion replay checks the ideal trajectory during builds. Component estimates, electrical interfaces and loaded behavior still require independent evidence. |
+| Virtual controller (M4A) | `mango control PROJECT` derives `controller.json` from the latest candidate and replays startup, the plan, a reverse, cancel, an injected fault and a silent encoder on a 10 ms integer clock. Traces record state, targets, counts, drive, bridge output and pin levels. | Ideal plant, untuned policy, unverified polarity. One driver with IN/IN or PHASE/ENABLE control and catalog encoder motors. Output goes to a chosen folder and is not yet part of the run manifest. |
 | Release | A reviewed ID and matching file hashes allow a versioned ZIP. | A design approval leaves physical checks open. No automatic purchasing, fabrication, firmware upload or hardware operation exists. |
 
 ### Browser handoff
@@ -224,6 +226,7 @@ The terminal and skill share one build pipeline. Keep engineering decisions in t
 | Browser review and local session | [Studio service](../src/mango/studio.py), [browser client](../src/mango/web/), [shared renderer](../.agents/skills/mango/scripts/raster.js) | [Studio tests](../tests/test_web_studio.py), portable preview, [studio_check.py](../tools/studio_check.py) and [usability acceptance](#usability-acceptance) |
 | Result state, leading finding, summary facts and actions | [decision.py](../.agents/skills/mango/scripts/decision.py), `summarize` in [runner.py](../src/mango/runner.py) | [Decision tests](../tests/test_decision.py), terminal and Studio wording |
 | Commands, flags, project lookup | [cli.py](../src/mango/cli.py) | [CLI tests](../tests/test_cli.py), redirected stdin and exit codes |
+| Controller contract, transitions, driver signals and replay | [control.py](../src/mango/control.py), [virtual_controller.py](../src/mango/virtual_controller.py), [control_replay.py](../src/mango/control_replay.py) | [Controller tests](../tests/test_control.py) with hand-written traces, [drive_matrix.py](../tools/drive_matrix.py) on real CAD |
 | Screens, progress, keyboard shortcuts | [ui.py](../src/mango/ui.py), [studio.tcss](../src/mango/studio.tcss) | [Terminal tests](../tests/test_studio.py), real terminal |
 | Provider launch, login, timeout, cancellation | [providers.py](../src/mango/providers.py) | [Adapter tests](../tests/test_providers.py) |
 | Prompt contract, file writes, repair and resume | [workflow.py](../src/mango/workflow.py), [provider contract](../src/mango/contract.md) | [Workflow](../tests/test_workflow.py) and [integrity](../tests/test_integrity.py) tests, [project contract](../.agents/skills/mango/references/project.md) |
@@ -525,6 +528,12 @@ Start in [reference_drive.py](../src/mango/reference_drive.py), [the matrix audi
 - Save a small trace fixture with tick, state, requested travel, observed counts, logical outputs and fault reason. Write expected rows by hand for startup, forward, stop, reverse, pivot, cancellation, missing feedback and reset. Compare the first differing field and tick. Replay twice in fresh processes and compare canonical trace bytes.
 - Start with the 5133/2130 Power case. Check 143 draw and 233 pivot counts, then the 5135 case at 246 and 401. Switch drivers without changing requested travel. Assert the resolved control roles change. A Drive run with unknown supply may demonstrate logic only. Record that limitation in the result.
 
+**Status · implemented on branch `m4a-virtual-controller`.** See [M4 notes](milestones/M4.md) for the contract, rules, trace columns and evidence. [control.py](../src/mango/control.py) derives and validates `controller.json` format 1 from a candidate verified against its manifest. [virtual_controller.py](../src/mango/virtual_controller.py) holds the pure `step` and the driver signal layer, with the TI truth tables cited. [control_replay.py](../src/mango/control_replay.py) runs six standard cases against an ideal plant, checks the saved traces and reports the first divergence. `mango control PROJECT [--out DIR]` prints one plain line per case. Motor catalog records now declare terminal roles, so encoder and winding pins are found by role rather than Doodle's names.
+
+- All eight [real-CAD matrix](milestones/M4.md#evidence) builds pass every case. Counts are 143/233 for the 5133 and 246/401 for the 5135. The 2130 runs IN/IN, the 2135 PHASE/ENABLE. Within each motor and profile, swapping the driver leaves every trace column except pin levels identical.
+- Hand-written traces cover startup, forward, pivot, stop, fault priority over cancel, a refused start, reset with a simultaneous start, lost feedback and a settle timeout. A renamed robot with remapped GPIO derives the same behavior. Two fresh processes give identical bytes.
+- Still open: the plant is ideal and the policy untuned. Rotation sense and encoder phase order are unverified. Drive lacks a motor-supply voltage, so its runs show logic only. Traces are not yet bound to the run manifest, which is M4D.
+
 #### M4B through M4D
 
 | Step | Implementation | Review evidence |
@@ -572,6 +581,7 @@ Revisit manufacturing only after the software release gates above, separate user
 | Every change | Run the affected test module, then the complete offline suite. Add a test reproducing each repaired defect. | Test counts, durations, failures and skips |
 | Contract or prompt change | Replay fixed valid, malformed, incomplete and contradictory responses. Include a response that attempts to change limits or supply code. | Parsed fields, rejection reasons, call counts and unchanged source hashes |
 | CAD or verifier change | Rebuild Doodle. Test touching bodies, volume overlap, a missed cut, rotated print orientation, duplicate instance labels, invalid topology and a changed print bed. | STEP measurements, failed check IDs, print meshes and before/after reports |
+| Controller change | Run `test_control.py`. Update hand-written traces only from the written rules, never by copying new output. Then rerun the real-CAD matrix with `--verify-only` on existing builds. | First divergence for any changed trace, contract digests and the cross-driver comparison |
 | Terminal change | Use Textual pilot tests and a real terminal at 80 × 24 and 60 × 18. Test keyboard-only operation, resize, no color, cancellation, restore, failed provider login and approval cancellation. Repeat a build with redirected stdout. | Screen captures, exit codes, evidence of terminal restoration and no orphan process |
 | User journey or control change | Compare the supported states against the [interaction table](#the-shortest-useful-path). Test keyboard, touch, focus return, stale data and access to evidence. | Before and after task paths, screenshots, timings and unresolved misunderstandings |
 | Preview change | Open offline at desktop and phone widths. Orbit, pan, zoom, reset, hide parts and restore them. Try long names and literal HTML-like labels. | Screenshots, matching part counts and no unexpected network requests |
@@ -638,8 +648,8 @@ First task for the next contributor
 
 ### First assignments
 
-1. **Control software** owns [M4A](#m4a-first-delivery). Deliver the input contract, transition function and two reproducible traces first.
-2. **Verification** runs the commands below from the repository root. The M3.2E baseline is 267 Python tests and seven JavaScript tests. Repeat the [local CAD matrix](milestones/M3.2.md#reproduce-locally) after catalog, placement, wiring or motion changes. Report missing vendor inputs as a skip.
+1. **Control software** owns [M4B](#m4b-through-m4d). Start from the [M4A handoff](milestones/M4.md#handoff-to-m4b). Generate a host build from `controller.json`, replay the six standard scenarios through it and require `diverge` to return nothing. Keep the integer contract unchanged unless a format version increase is justified.
+2. **Verification** runs the commands below from the repository root. The M4A baseline is 296 Python tests and seven JavaScript tests. Repeat the [local CAD matrix](milestones/M3.2.md#reproduce-locally) after catalog, placement, wiring or motion changes. Report missing vendor inputs as a skip.
 3. **Studio** repeats the inspection cart swap with a first-time reviewer. Ask them to identify what changed and return to the earlier design. Record help needed and keep the live provider trial separate from scripted evidence.
 4. **CAD and electronics** collect documented connector positions and mounting holes. Until then keep those checks unresolved. The 2130 has no spare clearance above the specified minimum.
 

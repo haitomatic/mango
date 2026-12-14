@@ -29,6 +29,7 @@ Projects
   mango studio PROJECT            Open the read-only local 3D workspace
   mango bom PROJECT               Review costs or use --compare OTHER for a substitution
   mango drive PROJECT             Compare a reference drive with the export
+  mango control PROJECT           Replay the controller on a virtual clock
   mango list                      List projects under ./robots
   mango review PROJECT            Inspect checks and review files
   mango open PROJECT              Open the interactive 3D view
@@ -46,6 +47,7 @@ COMMANDS = {
     "studio": 1,
     "bom": 1,
     "drive": 1,
+    "control": 1,
     "demo": 0,
     "providers": 0,
     "login": 1,
@@ -79,6 +81,7 @@ def arguments(argv):
     parser.add_argument("--driver", choices=("2130", "2135"), help="Pololu driver for a new drive demo")
     parser.add_argument("--motor", help="Pololu motor number for a new drive demo (5133 or 5135)")
     parser.add_argument("--compare", help="second project for a BOM comparison")
+    parser.add_argument("--out", type=Path, help="new folder for the controller contract, report and traces")
     parser.add_argument("--power", action="store_true", help="include regulator.step in the drive demo")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--doodle", action="store_true", help="try Doodle in Studio without signing in")
@@ -108,6 +111,8 @@ def arguments(argv):
         parser.error("--motor requires a new demo with --cad-dir")
     if opts.compare is not None and opts.action != "bom":
         parser.error("--compare is only used with bom")
+    if opts.out is not None and opts.action != "control":
+        parser.error("--out is only used with control")
     if opts.power and (not new_demo or not opts.cad_dir):
         parser.error("--power requires local CAD for a new demo")
     return opts
@@ -189,6 +194,25 @@ def main(argv=None):
             result = study(locate(args[0]), opts.cad_dir)
             print(json.dumps(result, indent=2))
             return int(not all(result["checks"].values()))
+        if action == "control":
+            from . import control, control_replay
+
+            project = locate(args[0])
+            result = runner.snapshot(project)
+            unfinished(result)
+            if not result.candidate:
+                raise ValueError("Finish a valid build before running its controller.")
+            contract = control.from_run(project, result.candidate)
+            report, traces = control_replay.replay(contract)
+            if opts.out is not None:
+                control_replay.save(opts.out, contract, report, traces)
+            for line in control_replay.summary(contract, report):
+                say(line)
+            if opts.out is not None:
+                say(f"Saved controller.json, controller-report.json and {len(traces)} traces in {opts.out}")
+            else:
+                say("Add --out FOLDER to save the contract, report and traces.")
+            return int(report["result"] != "pass")
         if action == "providers":
             found = providers.installed()
             for key, name in providers.PROVIDERS.items():
