@@ -8,13 +8,24 @@ Order within one tick
 1. Read the sample. A missing reading (None) keeps the last value.
 2. A driven actuator whose count did not change counts one quiet tick. Any change resets it.
 3. Apply at most one transition, highest first: fault > cancel > reset > start. A fault is
-   requested by an event or detected while running: feedback lost on any actuator, or a move
-   still off target `settle` ticks after its time elapsed. Every other event at that tick is recorded as ignored,
-   so a reset and a start at the same tick leave the controller idle, waiting for a later start.
-4. While running, advance the program. A move ends once its ticks have elapsed and every
-   actuator is within tolerance of its target. The next move begins at that same tick.
-5. Compute outputs. Running: feed-forward duty plus gain times the tracking error, clamped
-   to ±1000 permille. Any other state commands zero on every channel.
+   requested by an event or detected while running, checked in this order: feedback lost on
+   any actuator, an actuator more than `tracking` counts from its setpoint, or a move still off
+   target `settle` ticks after its time elapsed. Every other event at that tick is recorded
+   as ignored, so a reset and a start at the same tick leave the controller idle, waiting for a
+   later start.
+4. While running, advance the program. A move finishes once its ticks have elapsed and every
+   actuator is within tolerance of its target and, with `rest`, no count changed this tick.
+   The next move begins at that same tick.
+5. Compute outputs. Running: feed-forward duty plus gain times the tracking error, plus the
+   stall boost, clamped to ±1000 permille. Any other state commands zero on every channel.
+   The stall boost starts at zero with each move. After the move's time, each quiet tick of an
+   actuator outside tolerance adds `boost` permille toward its target. It returns to zero
+   inside tolerance or once the error changes sign.
+6. Friction compensation, for an actuator with a start duty s > 0: a nonzero command c becomes
+   sign(c) (s + |c| (1000 - s) / 1000), rounded half up, so the smallest command still turns the
+   motor. With no feed-forward and the actuator within tolerance, it holds still instead.
+
+Format 1 contracts have no start duty, tracking limit, boost or rest, and run as they always did.
 
 States: idle, running, done, cancelled, fault. Only start leaves idle. Only reset leaves done,
 cancelled or fault, and returns to idle. A fault keeps its first reason until reset.
@@ -54,6 +65,7 @@ class State:
     quiet: tuple  # Driven ticks without a count change, per actuator
     driving: tuple  # Whether each actuator was driven during the previous tick
     fault: str
+    boost: tuple = ()  # Stall boost per actuator in permille, while running
 
 
 @dataclass(frozen=True)
@@ -70,7 +82,7 @@ def initial(config, counts=None):
     n = len(config.actuators)
     counts = tuple(counts) if counts is not None else (0,) * n
     zero = (0,) * n
-    return State("idle", -1, 0, zero, counts, counts, zero, (False,) * n, "")
+    return State("idle", -1, 0, zero, counts, counts, zero, (False,) * n, "", zero)
 
 
 def ramp(counts, elapsed, ticks):
@@ -82,6 +94,10 @@ def ramp(counts, elapsed, ticks):
 def _arrived(config, move, origin, base, last):
     return all(abs(o + b + c - seen) <= config.tolerance
                for o, b, c, seen in zip(origin, base, move.counts, last))
+
+
+def _finished(config, move, origin, base, last, moved):
+    return _arrived(config, move, origin, base, last) and not (config.rest and moved)
 
 
 def _events(sample):
@@ -101,14 +117,20 @@ def step(state, tick, sample, config):
     last = tuple(old if new is None else new for old, new in zip(state.last, sample.counts))
     quiet = tuple(q + 1 if was and (new is None or new == old) else 0
                   for q, was, new, old in zip(state.quiet, state.driving, sample.counts, state.last))
+    moved = any(new is not None and new != old for new, old in zip(sample.counts, state.last))
     mode, fault, move, begun, base, origin = state.mode, state.fault, state.move, state.begun, state.base, state.origin
 
     detected = ""
     if mode == "running":
         lost = next((a.id for a, q in zip(config.actuators, quiet) if q >= config.timeout), None)
         current = config.program[move]
+        now = min(tick - begun, current.ticks)
+        behind = config.tracking and next(
+            (a.id for a, o, b, c, seen in zip(config.actuators, origin, base, current.counts, last)
+             if abs(o + b + ramp(c, now, current.ticks) - seen) > config.tracking), None)
         late = tick - begun - current.ticks >= config.settle and not _arrived(config, current, origin, base, last)
-        detected = f"feedback_lost:{lost}" if lost else f"timeout:move_{move + 1}" if late else ""
+        detected = (f"feedback_lost:{lost}" if lost else f"tracking:{behind}" if behind else
+                    f"timeout:move_{move + 1}" if late else "")
     pending = list(sample.events)
     accepted, notes = None, []
     requested = next((e for e in pending if e.partition(":")[0] == "fault"), None)
@@ -139,7 +161,7 @@ def step(state, tick, sample, config):
             elapsed = tick - begun
             if elapsed < current.ticks:
                 break
-            if not _arrived(config, current, origin, base, last):
+            if not _finished(config, current, origin, base, last, moved):
                 break
             base = tuple(b + c for b, c in zip(base, current.counts))
             move, begun = move + 1, tick
@@ -151,7 +173,7 @@ def step(state, tick, sample, config):
 
     if mode != "running":
         stopped = State(mode, -1 if mode == "idle" else move, begun, base, origin, last, (0,) * n,
-                        (False,) * n, fault)
+                        (False,) * n, fault, (0,) * n)
         stop = config.fault_stop if mode == "fault" else "brake"
         return stopped, Outputs((0,) * n, stop, None, None, tuple(notes))
 
@@ -159,6 +181,7 @@ def step(state, tick, sample, config):
     elapsed = tick - begun
     now = min(elapsed, current.ticks)
     drive, setpoint, target = [], [], []
+    boost = list(state.boost) if elapsed and state.boost else [0] * n  # Each move starts without boost
     for i in range(n):
         travel = current.counts[i]
         start = origin[i] + base[i]
@@ -167,12 +190,29 @@ def step(state, tick, sample, config):
         forward = 0
         if elapsed < current.ticks and travel:
             forward = current.duty[i] if travel > 0 else -current.duty[i]
-        drive.append(max(-1000, min(1000, forward + config.gain * error)))
+        if abs(error) <= config.tolerance or (boost[i] and (boost[i] > 0) != (error > 0)):
+            boost[i] = 0
+        elif config.boost and quiet[i] and not forward:
+            boost[i] = max(-1000, min(1000, boost[i] + (config.boost if error > 0 else -config.boost)))
+        drive.append(compensate(max(-1000, min(1000, forward + config.gain * error + boost[i])), forward, error,
+                                config.actuators[i].start, config.tolerance))
         setpoint.append(ahead)
         target.append(start + travel)
     driving = tuple(d != 0 for d in drive)
-    after = State(mode, move, begun, base, origin, last, quiet, driving, fault)
+    after = State(mode, move, begun, base, origin, last, quiet, driving, fault, tuple(boost))
     return after, Outputs(tuple(drive), "brake", tuple(setpoint), tuple(target), tuple(notes))
+
+
+def compensate(command, forward, error, start, tolerance):
+    """Lift a nonzero command above the duty at which friction holds the motor (rule 6)."""
+    if not start:
+        return command
+    if not forward and abs(error) <= tolerance:
+        return 0
+    if not command:
+        return 0
+    size = start + (abs(command) * (1000 - start) + 500) // 1000
+    return size if command > 0 else -size
 
 
 def levels(control, drive, stop):

@@ -1,4 +1,4 @@
-"""Exercise CLI integration with the actual Phase 0 helper in disposable projects."""
+"""Exercise CLI integration with the bundled design helper in disposable projects."""
 
 import asyncio
 import json

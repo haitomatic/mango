@@ -1,4 +1,4 @@
-"""M2.1: the motion section of a plan. Validation only. test_mango compares it with real solids."""
+"""The motion section of a plan. Validation only. test_mango compares it with real solids."""
 
 import copy
 import json

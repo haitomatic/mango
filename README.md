@@ -1,67 +1,79 @@
 # Mango
 
-Design a robot in your browser. Describe what it should do, explore the 3D model, then ask for changes and see how it moves in simulation.
+Describe a robot in plain words. Mango designs it in 3D, checks that the parts fit and that it moves the way you asked, and gives you the files to build it.
 
-[Quick start](#try-doodle) · [User guide](docs/GUIDE.md) · [Roadmap](docs/PLAN.md)
+![Mango asking “What should we build?” with a two-wheel robot above the prompt](docs/studio-start.png)
 
-![Mango Studio with the prompt “Design a two-wheel robot that draws a 50 mm square.”](docs/studio-start.png)
+Mango runs on your own computer, on macOS or Linux.
 
-## Try Doodle
+## Install
 
-Doodle is a two-wheel drawing robot you can try without an account. Install [uv](https://docs.astral.sh/uv/), then run this from the repository folder.
+1. Install [uv](https://docs.astral.sh/uv/), which installs Python apps:
+
+   ```sh
+   curl -LsSf https://astral.sh/uv/install.sh | sh
+   ```
+
+2. Install Mango:
+
+   ```sh
+   uv tool install --python 3.12 git+https://github.com/keivalya/mango
+   ```
+
+   This downloads about 500 MB, mostly the 3D modelling engine. If your terminal then says `mango: command not found`, open a new terminal window or run `uv tool update-shell`.
+
+## Try it
 
 ```sh
-uv run --python 3.12 mango studio
+mango studio
 ```
 
-The first run downloads dependencies and opens Studio in your browser.
+Mango opens in your browser. Choose **Try Doodle**, a small robot that draws a square. You don't need an account.
 
-1. Choose **Try Doodle** and drag the robot to look around.
-2. Open **Review → Play motion** to watch the pen trace a square.
-3. Pause anywhere to see how far the pen is from the requested path.
+1. Wait for the first build, which takes about a minute. Then drag the robot to look around.
+2. Open **Review → Play motion** to watch it draw.
+3. Pause anywhere to see how far the marker is from the square it was asked to draw.
 
-![Doodle Power tracing a square in Studio, with the simulated path in orange and the pen 0.19 mm from its target](docs/studio-path.png)
+![Doodle at the third corner of its square, with the marker 0.08 mm from the requested path](docs/studio-path.png)
+
+To stop, press **Ctrl+C** in the terminal. To come back later, use the `Reopen with` command Mango printed when it started.
 
 ## Design your own robot
 
-[Sign in to Codex, Claude Code or Gemini CLI](docs/GUIDE.md#make-your-own-robot) on your computer. Your chosen provider receives your prompt and relevant project details.
-
-Choose **Back to design** and describe your goal.
+Mango drafts designs with an AI coding assistant you already use: Codex, Claude Code or Gemini CLI. Install one and [sign in](docs/GUIDE.md#make-your-own-robot), then run `mango studio` and describe your robot:
 
 > Make a two-wheel drawing robot with a pen at the center.
 
-Ask for a change in the same conversation.
+Ask for changes in the same box:
 
 > Make the base 80 mm wide. Keep the pen centered.
 
-Select a part in 3D and choose **Change this part** for a focused edit. Use **Compare** to switch between versions from the same angle.
+Your request and the design files go to the assistant you chose. Building, checking and saving happen on your computer.
 
-## Swap a component
+## What you get
 
-With [manufacturer CAD files](docs/milestones/M3.2.md#change-motor-drivers-in-studio), Doodle Drive and Doodle Power let you try different motors and driver boards. Select the driver board or a motor on the model to see what each alternative would change before rebuilding. After the rebuild, **Compare** shows what moved and **Undo change** goes back.
+Every version of a design is saved with:
 
-![Studio previews a smaller Pololu 2135 driver, its placement, wiring changes and outstanding checks](docs/studio-driver.png)
+- a 3D model, and printable parts for 3D printing
+- a parts list
+- for a robot that moves, a replay of its motion measured against what you asked for
+- every check, with what passed and what still needs a person to look at it
 
-Mango updates the board placement, wiring and parts list, then checks the new design against the original goal. You can compare the fit in 3D and download the wiring.
+When a version looks right, open **Review → Approve design** to save it as a ZIP.
 
-## Run its controller
+Mango checks designs on a computer only. Test real parts before you rely on them. Mango never orders parts or controls hardware.
+
+## Learn more
+
+The [user guide](docs/GUIDE.md) covers the terminal commands, swapping motors and driver boards, running the robot's controller in simulation and generating its firmware.
+
+Update Mango with `uv tool upgrade mango-robotics`. Remove it with `uv tool uninstall mango-robotics`.
+
+## Contribute
 
 ```sh
-mango control doodle-power
+git clone https://github.com/keivalya/mango
+cd mango
+uv sync --python 3.12
+uv run python tools/parallel_tests.py
 ```
-
-Mango works out how the controller drives each motor from the design's own parts and wiring, then runs it on a virtual clock: the full square, a reverse, a cancel, a fault and a silent wheel sensor. Each case gets one line, and `--out FOLDER` saves the step-by-step traces. It uses an ideal robot model, so real timing and loads still need testing.
-
-```sh
-mango firmware doodle-power --out firmware
-```
-
-The same controller becomes readable C for the robot's Raspberry Pi Pico. Mango compiles it on your computer and checks that it behaves exactly like the virtual run. Add `--pico` to cross-compile for the board. Mango never flashes it.
-
-## Save your design
-
-Open **Review → Approve design**, read the outstanding checks, then choose **Confirm approval → Save approved ZIP**. Mango verifies the files before download. Approval records your review of a digital prototype. Physical performance still needs testing.
-
-Keep the reopen command printed in your terminal. Press **Ctrl+C** to stop Studio.
-
-[Terminal workflow](docs/GUIDE.md#work-on-a-project) · [Studio controls](docs/milestones/M3.3.md) · [What Mango checks](docs/GUIDE.md#what-mango-checks)

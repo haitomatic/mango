@@ -1,10 +1,11 @@
 """Replay a controller contract on the virtual clock and check what it did.
 
 An ideal plant stands in for the robot: a driven actuator reaches the requested count by
-the next tick and a stopped one stays put. That isolates controller logic from physics,
-which M4C adds as a separate plant. Each scenario writes one canonical CSV trace. Its checks
-read the saved trace and the contract record, and decode the saved pin levels through the
-datasheet truth tables, so they do not reuse the controller's own encoding.
+the next tick and a stopped one stays put. That isolates controller logic from physics, and
+stays as the oracle for it. Each scenario writes one canonical CSV trace. Its checks read the
+saved trace and the contract record, and decode the saved pin levels through the datasheet
+truth tables, so they do not reuse the controller's own encoding. When the design has a motor
+model (plant.py), the report adds the closed-loop cases.
 """
 
 import csv
@@ -18,7 +19,7 @@ from . import control
 from .control import Move
 from .virtual_controller import Sample, bridge, initial, signals, step
 
-FORMAT = 1
+FORMAT = 2  # Format 2 adds the closed-loop section
 WAIT_TICKS = 10  # Pause between the forward and reverse halves of the reverse scenario
 
 
@@ -45,12 +46,13 @@ def scenarios(config):
     back = Move(f"reverse {first.note}", first.ticks, tuple(-c for c in first.counts), first.duty)
     pause = Move("wait", WAIT_TICKS, (0,) * len(first.counts), (0,) * len(first.counts))
     quiet_ms = config.timeout * config.tick_us / 1000
+    rest = config.rest  # Waiting to stand still can add a tick to each move
     return [
         Scenario("startup", "Starts idle with every motor stopped", 3, {}),
         Scenario("nominal", f"Runs the plan: {len(config.program)} moves in {seconds:g} s, every motor on target",
-                 1 + total + 2, {1: ("start",)}),
-        Scenario("reverse", f"Runs {first.note}, stops, then reverses it", 1 + 2 * first.ticks + WAIT_TICKS + 2,
-                 {1: ("start",)}, program=(first, pause, back)),
+                 1 + total + 2 + rest * len(config.program), {1: ("start",)}),
+        Scenario("reverse", f"Runs {first.note}, stops, then reverses it",
+                 1 + 2 * first.ticks + WAIT_TICKS + 2 + rest * 3, {1: ("start",)}, program=(first, pause, back)),
         Scenario("cancel", "Cancel stops every motor at once", mid + 5, {1: ("start",), mid: ("cancel",)}),
         Scenario("fault", "A fault stops every motor and holds until reset", mid + 9,
                  {1: ("start",), mid: ("fault:injected",), mid + 3: ("start",), mid + 6: ("reset",)}),
@@ -77,6 +79,23 @@ def _reading(scenario, index, position, tick):
     return seen - sum(n for i, start, n in scenario.missed if i == index and tick >= start)
 
 
+def row(config, tick, state, result, counts):
+    """One trace row: the controller's state, outputs and pin levels after `tick`."""
+    values = [tick, state.mode, state.move + 1 if state.mode == "running" else "", " ".join(result.events),
+              state.fault]
+    pins = {}
+    for i, (levels, share) in enumerate(signals(config, result)):
+        pins.update(levels)
+        values += [
+            "" if result.target is None else result.target[i],
+            "" if result.setpoint is None else result.setpoint[i],
+            "" if counts[i] is None else counts[i],
+            result.drive[i],
+            _shares(share),
+        ]
+    return values + [pins[pin] for a in config.actuators for pin in a.control]
+
+
 def run(config, scenario):
     """Replay one scenario. Returns the canonical CSV text."""
     if scenario.program is not None:
@@ -91,20 +110,7 @@ def run(config, scenario):
         counts = tuple(None if tick >= silent.get(i, scenario.ticks) else _reading(scenario, i, p, tick)
                        for i, p in enumerate(position))
         state, result = step(state, tick, Sample(counts, scenario.events.get(tick, ())), config)
-        row = [tick, state.mode, state.move + 1 if state.mode == "running" else "", " ".join(result.events),
-               state.fault]
-        pins = {}
-        for i, (levels, share) in enumerate(signals(config, result)):
-            pins.update(levels)
-            row += [
-                "" if result.target is None else result.target[i],
-                "" if result.setpoint is None else result.setpoint[i],
-                "" if counts[i] is None else counts[i],
-                result.drive[i],
-                _shares(share),
-            ]
-        row += [pins[pin] for a in config.actuators for pin in a.control]
-        writer.writerow(row)
+        writer.writerow(row(config, tick, state, result, counts))
         # Ideal plant: a driven actuator reaches its setpoint by the next tick.
         position = tuple(s if d else p for p, s, d in
                          zip(position, result.setpoint or position, result.drive))
@@ -182,20 +188,27 @@ def check(contract, scenario, text):
     if scenario.name == "startup":
         add("idle", set(states) == {"idle"}, f"States {sorted(set(states))}")
     elif scenario.name in ("nominal", "reverse"):
-        expected_end = 1 + sum(m["ticks"] for m in program)
+        # Waiting for the robot to stand still before the next move can add a tick to each move.
+        low = 1 + sum(m["ticks"] for m in program)
+        high = low + (len(program) if contract["policy"].get("rest_between_moves") else 0)
         done = next((int(r["tick"]) for r in rows if r["state"] == "done"), None)
-        add("finished", done == expected_end, f"Done at tick {done}, expected {expected_end}")
+        add("finished", done is not None and low <= done <= high,
+            f"Done at tick {done}, expected {low}" + (f" to {high}" if high > low else ""))
         want = [sum(m["counts"][k] for m in program) for k in ids]
         got = _travel(contract, rows)
         add("travel", got == want, f"Net counts {got}, expected {want}")
-        wrong = []
+        wrong, began = [], {}
         for r in rows:
             if r["state"] == "running":
-                move = program[int(r["move"]) - 1]
+                number = int(r["move"])
+                began.setdefault(number, int(r["tick"]))
+                move = program[number - 1]
+                ramping = int(r["tick"]) - began[number] < move["ticks"]
                 for k in ids:
                     sign = (move["counts"][k] > 0) - (move["counts"][k] < 0)
                     drive = int(r[f"{k}.drive"])
-                    if (drive > 0) - (drive < 0) != sign:
+                    shown = (drive > 0) - (drive < 0)
+                    if shown != sign and (ramping or shown):
                         wrong.append(f"tick {r['tick']} {k}")
         add("direction", not wrong, wrong[0] + " drives against its move" if wrong else
             "Each motor drives in the direction of its move, and only while it moves.")
@@ -215,18 +228,24 @@ def check(contract, scenario, text):
         add("start_refused", "ignored:start" in rows[retry]["events"].split(), "Start is ignored during a fault")
         add("reset", {r["state"] for r in rows[reset:]} == {"idle"}, "Reset returns to idle and waits for start")
     elif scenario.name == "feedback":
+        # The feedback timeout catches the silence by this tick. The tracking limit may catch it sooner.
         index, silent = scenario.silent[0]
         expected = silent + contract["policy"]["feedback_timeout_ticks"] - 1
         first = next((r for r in rows if r["state"] == "fault"), None)
-        reason = f"feedback_lost:{ids[index]}"
-        add("detected", first is not None and int(first["tick"]) == expected and first["fault"] == reason,
-            f"Expected {reason} at tick {expected}, got "
+        reasons = [f"feedback_lost:{ids[index]}"]
+        if contract["policy"].get("tracking_limit_counts"):
+            reasons.append(f"tracking:{ids[index]}")
+        caught = first is not None and first["fault"] in reasons and (
+            int(first["tick"]) == expected if first["fault"] == reasons[0] else int(first["tick"]) <= expected)
+        add("detected", caught,
+            f"Expected {' or '.join(reasons)} by tick {expected}, got "
             f"{(first['fault'] + ' at tick ' + first['tick']) if first else 'no fault'}")
     return findings
 
 
-def replay(contract):
-    """Run every standard scenario. Returns the report and the traces it names."""
+def replay(contract, plant=None):
+    """Run every standard scenario, and the closed-loop cases when a plant record is given.
+    Returns the report and the traces it names."""
     config = control.load(contract)
     traces, results = {}, []
     for scenario in scenarios(config):
@@ -249,42 +268,63 @@ def replay(contract):
             "checks": [{"id": key, "result": "pass" if ok else "fail", "detail": detail}
                        for key, ok, detail in findings],
         })
+    from . import plant as plants
+
+    closed, closed_traces = plants.study(contract, plant or {"status": "unresolved",
+                                                              "reason": "No motor model was given."})
+    traces.update(closed_traces)
     report = {
         "format_version": FORMAT,
         "candidate": config.candidate,
         "contract_sha256": hashlib.sha256(control.dumps(contract).encode()).hexdigest(),
         "plant": "ideal",
         "scope": "logic" if contract["supply"]["motor_v"] is None else "logic and feed-forward duty",
-        "result": "pass" if all(r["result"] == "pass" for r in results) else "fail",
+        "result": "pass" if all(r["result"] == "pass" for r in results) and closed.get("result") != "fail"
+        else "fail",
         "scenarios": results,
+        "closed_loop": closed,
         "assumptions": contract["assumptions"],
     }
+    if plant and plant.get("status") == "resolved":
+        report["closed_loop"]["plant_sha256"] = hashlib.sha256(plants.dumps(plant).encode()).hexdigest()
+        report["closed_loop"]["assumptions"] = plant["assumptions"]
     return report, traces
 
 
-def save(out, contract, report, traces):
-    """Write the contract, report and traces into a new or empty directory."""
+def save(out, contract, report, traces, plant=None):
+    """Write the contract, report, traces and any plant record into a new or empty directory."""
+    from . import plant as plants
+
     out = Path(out)
     if out.exists() and (not out.is_dir() or any(out.iterdir())):
         raise ValueError(f"{out} already has files. Choose a new folder.")
     (out / "traces").mkdir(parents=True, exist_ok=True)
     (out / "controller.json").write_text(control.dumps(contract), encoding="utf-8")
+    if plant is not None:
+        (out / "plant.json").write_text(plants.dumps(plant), encoding="utf-8")
     for name, text in traces.items():
         (out / name).write_text(text, encoding="utf-8")
     (out / "controller-report.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
 
 
-def summary(contract, report):
+def summary(contract, report, plant=None):
     """Plain lines for the terminal: one per scenario, then what the replay cannot show."""
+    from . import plant as plants
+
     driver = contract["driver"]
     scheme = {"in_in": "IN/IN", "phase_enable": "PHASE/ENABLE"}[driver["control"]]
     tick_ms = contract["clock"]["tick_us"] / 1000
-    lines = [f"Controller  {report['candidate']}  ·  {driver['part_number']} {scheme}  ·  {tick_ms:g} ms clock"]
+    lines = [f"Controller  {report['candidate']}  ·  {driver['part_number']} {scheme}  ·  {tick_ms:g} ms clock",
+             "  On an ideal plant, which reaches each setpoint by the next tick"]
     for result in report["scenarios"]:
         mark = "pass" if result["result"] == "pass" else "FAIL"
         lines.append(f"  {mark}  {result['title']}")
         lines.extend(f"        {c['detail']}" for c in result["checks"] if c["result"] == "fail")
-    lines.append("Simulated with an ideal plant. Rotation sense, loads and real timing are unverified.")
+    lines.extend(plants.lines(plant, report["closed_loop"]))
+    if report["closed_loop"]["status"] == "run":
+        lines.append("Simulated. Real friction, inertia, rotation sense and timing are unverified.")
+    else:
+        lines.append("Simulated with an ideal plant. Rotation sense, loads and real timing are unverified.")
     if contract["supply"]["motor_v"] is None:
         lines.append("The motor supply has no recorded voltage, so this shows control logic only.")
     return lines

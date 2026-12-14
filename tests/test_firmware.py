@@ -1,4 +1,4 @@
-"""M4B firmware generation: C source, host parity with the virtual controller, board binding,
+"""Firmware generation: C source, host parity with the virtual controller, board binding,
 safe saving and missing-dependency messages.
 
 The hand-written traces come from test_control (worked out from the rules and the TI truth
@@ -22,9 +22,11 @@ from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest import mock
 
-from test_control import FAULT, NOMINAL, SILENT, derive, doodle, fake_project, renamed, scenario, tiny
+from test_control import FAULT, NOMINAL, SILENT, derive, doodle, fake_project, renamed, scenario, tiny, tiny2
+from test_plant import doodle_plant
 
-from mango import cli, control, control_replay, firmware, firmware_build, reference_drive
+from mango import cli, control, control_replay, firmware, firmware_build, plant, reference_drive
+from mango.virtual_controller import Sample, initial, step
 
 COMPILER = firmware_build.host_compiler()
 needs_compiler = unittest.skipIf(COMPILER is None, "no C compiler on this computer")
@@ -39,6 +41,22 @@ def _sha(data):
 
 def pico_records(number="SC0915", instance="controller"):
     return {"components": [{"id": "controller", "parts": [instance], "part_number": number}]}
+
+
+def recorded(config, readings, events=None):
+    """The virtual controller's trace for recorded readings, as the harness prints it."""
+    out = io.StringIO()
+    out.write(",".join(control_replay.columns(config)) + "\n")
+    state = initial(config)
+    for tick, counts in enumerate(readings):
+        state, result = step(state, tick, Sample(tuple(counts), (events or {}).get(tick, ())), config)
+        out.write(",".join(str(v) for v in control_replay.row(config, tick, state, result, counts)) + "\n")
+    return out.getvalue()
+
+
+def counts_text(readings, events=None):
+    case = plant.Case("r", "", len(readings), {t: tuple(e) for t, e in (events or {}).items()}, "draw")
+    return firmware.recorded_text(case, readings)
 
 
 class Harness:
@@ -67,6 +85,12 @@ class Harness:
             raise AssertionError(result.stderr)
         return result.stdout
 
+    def readings(self, readings, events=None):
+        result = self.run(counts_text(readings, events))
+        if result.returncode:
+            raise AssertionError(result.stderr)
+        return result.stdout
+
 
 @needs_compiler
 class HostParityTests(unittest.TestCase):
@@ -88,7 +112,8 @@ class HostParityTests(unittest.TestCase):
         # Seeded: events of every kind at random ticks, duplicates, reasons and lost readings.
         names = ("start", "cancel", "reset", "fault", "fault:x", "fault:stall_2")
         contracts = {"in_in": tiny(), "coast": tiny(fault_stop="coast"), "phase": tiny("phase_enable"),
-                     "doodle": derive(*doodle("5135", True, "2135"))}
+                     "doodle": derive(*doodle("5135", True, "2135")), "format_2": tiny2(),
+                     "format_2_off": tiny2(tracking_limit_counts=0, stall_boost_permille=0, rest_between_moves=False)}
         crossed = tiny()
         crossed["actuators"][1]["polarity"] = -1
         contracts["crossed"] = crossed
@@ -126,22 +151,118 @@ class HostParityTests(unittest.TestCase):
                             self.assertEqual(text, expected[name.replace("build/", "")])
 
     def test_reversed_and_missed_encoder_counts(self):
-        # The ideal plant parks a wheel at its setpoint, so these end in feedback_lost here. M4C's
-        # physical plant gives them realistic outcomes. Here they check the C code on wrong readings,
-        # including the drive clamp at full scale.
+        # The ideal plant parks a wheel at its setpoint, so these are wrong readings for the C code
+        # rather than realistic outcomes; the motor model's cases below give those. A reversed encoder
+        # trips the tracking limit at once. With the limit off it runs to the drive clamp at full scale.
         contract = derive(*doodle("5135", True, "2135"))
         host = self.harness(contract)
-        for case in (control_replay.Scenario("reversed", "", 160, {1: ("start",)}, reversed=(0,)),
-                     control_replay.Scenario("missed", "", 160, {1: ("start",)}, missed=((1, 40, 7), (1, 60, -2)))):
+        for case, reason in ((control_replay.Scenario("reversed", "", 160, {1: ("start",)}, reversed=(0,)),
+                              "tracking:left_drive"),
+                             (control_replay.Scenario("missed", "", 160, {1: ("start",)},
+                                                      missed=((1, 40, 7), (1, 60, -2))), "feedback_lost:right_drive")):
             with self.subTest(case=case.name):
                 trace = host.replay(case)
                 self.assertEqual(trace, control_replay.run(host.config, case))
-                rows = control_replay.read(trace)
-                fault = next(r for r in rows if r["state"] == "fault")
-                self.assertTrue(fault["fault"].startswith("feedback_lost:"), fault)
-        drives = {int(r["left_drive.drive"]) for r in control_replay.read(host.replay(
-            control_replay.Scenario("reversed", "", 160, {1: ("start",)}, reversed=(0,))))}
-        self.assertIn(1000, drives)
+                fault = next(r for r in control_replay.read(trace) if r["state"] == "fault")
+                self.assertEqual(fault["fault"], reason)
+        contract["policy"]["tracking_limit_counts"] = 0
+        host = self.harness(contract, "untracked")
+        case = control_replay.Scenario("reversed", "", 160, {1: ("start",)}, reversed=(0,))
+        trace = host.replay(case)
+        self.assertEqual(trace, control_replay.run(host.config, case))
+        self.assertIn(1000, {int(r["left_drive.drive"]) for r in control_replay.read(trace)})
+
+    def test_format_2_hand_trace_from_recorded_readings(self):
+        # The readings of test_control's worked format 2 example, replayed through counts lines.
+        host = self.harness(tiny2())
+        readings = [(0, 0), (0, 0), (2, 2), (3, 4), (3, 4), (3, 4), (3, 4), (3, 4), (3, 5), (3, 5)]
+        trace = host.readings(readings, {1: ("start",)})
+        self.assertEqual(trace, recorded(host.config, readings, {1: ("start",)}))
+        drives = [(int(r["L.drive"]), int(r["R.drive"])) for r in control_replay.read(trace)]
+        self.assertEqual(drives, [(0, 0), (190, 100), (190, 100), (0, 0), (-136, 50), (-145, 60), (0, 40),
+                                  (0, 60), (0, 10), (0, 0)])
+        self.assertEqual(control_replay.read(trace)[-1]["state"], "done")
+        # A missing reading is not a change, so the rest rule still lets the program finish.
+        gap = readings[:-1] + [(3, None)]
+        trace = host.readings(gap, {1: ("start",)})
+        self.assertEqual(trace, recorded(host.config, gap, {1: ("start",)}))
+        self.assertEqual(control_replay.read(trace)[-1]["state"], "done")
+
+    def test_randomized_recorded_readings_match_the_virtual_controller(self):
+        # Seeded random walks with gaps: stalls, overshoots and lost readings exercise the tracking
+        # limit, stall boost, rest and friction compensation on both sides.
+        crossed = tiny2()
+        crossed["actuators"][1]["polarity"] = -1
+        contracts = {"format_2": tiny2(), "phase": tiny2("phase_enable"), "crossed": crossed,
+                     "loose": tiny2(tracking_limit_counts=0, feedback_timeout_ticks=9, stall_boost_permille=300),
+                     "doodle": derive(*doodle("5133", True, "2130"))}
+        rng = random.Random(4100)
+        names = ("start", "cancel", "reset", "fault")
+        for key, contract in contracts.items():
+            host = self.harness(contract, key)
+            for trial in range(25):
+                ticks, position, readings = rng.randrange(1, 80), [0, 0], []
+                for _ in range(ticks):
+                    position = [p + rng.choice((0, 0, 0, 1, 2, 3, -1)) for p in position]
+                    readings.append(tuple(None if rng.random() < 0.05 else p for p in position))
+                events = {1: ["start"]}
+                for _ in range(rng.randrange(0, 4)):
+                    events.setdefault(rng.randrange(ticks), []).append(rng.choice(names))
+                with self.subTest(contract=key, trial=trial):
+                    self.assertEqual(host.readings(readings, events), recorded(host.config, readings, events))
+        # Readings from the motor model with random gaps and one-count jitter pass through arrival,
+        # rest and the stall boost hundreds of times per run.
+        contract, _, model = doodle_plant()
+        config = control.load(contract)
+        base = plant.run(config, model, plant.cases(config, model)[0]).readings
+        host = self.harness(contract, "loop")
+        for trial in range(4):
+            readings = [tuple(None if rng.random() < 0.05 else v + rng.choice((0, 0, 0, 1, -1)) for v in counts)
+                        for counts in base]
+            with self.subTest(contract="motor model", trial=trial):
+                self.assertEqual(host.readings(readings, {1: ["start"]}), recorded(config, readings, {1: ["start"]}))
+
+    def test_counts_lines_are_checked(self):
+        host = self.harness(tiny2())
+        for text, message in (("ticks 2\ncounts 0 0 0\ncounts 2 0 0\n", "in order"),
+                              ("ticks 2\ncounts 0 0 0\n", "one per tick"),
+                              ("ticks 1\ncounts 0 0 0\nsilent 0 0\n", "no silent"),
+                              ("ticks 1\nreversed 1\ncounts 0 0 0\n", "no silent"),
+                              ("ticks 1\ncounts 0 0 x\n", "a whole count or -"),
+                              ("ticks 1\ncounts 0 0\n", "")):
+            with self.subTest(text=text):
+                result = host.run(text)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(message, result.stderr)
+        self.assertEqual(host.readings([(None, None)]), recorded(host.config, [(None, None)]))
+
+    def test_closed_loop_readings_replay_on_the_c_controller(self):
+        # Every motor-model case, replayed through the compiled controller, gives the trace the
+        # virtual controller produced inside the loop, byte for byte.
+        for motor, board in (("5133", "2130"), ("5135", "2135")):
+            with self.subTest(motor=motor, board=board):
+                contract, records, model = doodle_plant(motor, board)
+                files = firmware.generate(contract, firmware.bind(contract, records), model)
+                names = [f"plant-{c.name}" for c in plant.cases(control.load(contract), model)]
+                self.assertEqual(json.loads(files["firmware.json"])["closed_loop"],
+                                 {"plant_sha256": _sha(files["plant.json"].encode()), "scenarios": names})
+                self.assertTrue(all(f"host/scenarios/{n}.txt" in files for n in names))
+                record, traces = firmware_build.host(files, self.root / f"loop{motor}")
+                self.assertEqual(record["result"], "pass", record)
+                self.assertEqual(len(record["scenarios"]), 6 + len(names))
+                _, expected = plant.study(contract, model)
+                for name in names:
+                    self.assertEqual(traces[f"build/traces/{name}.csv"], expected[f"traces/{name}.csv"])
+                tampered = dict(files)
+                tampered["host/scenarios/plant-nominal.txt"] = files["host/scenarios/plant-nominal.txt"].replace(
+                    "counts 40 ", "counts 40 1", 1)
+                record, _ = firmware_build.host(tampered, self.root / f"tampered{motor}")
+                self.assertEqual(record["result"], "fail")
+        contract, records, model = doodle_plant()
+        model = {"format_version": 1, "status": "unresolved", "reason": "No load"}
+        files = firmware.generate(contract, None, model)
+        self.assertNotIn("plant.json", files)
+        self.assertIsNone(json.loads(files["firmware.json"])["closed_loop"])
 
     def test_renamed_project_and_timeout(self):
         plan, records, netlist, slots = renamed()
@@ -450,11 +571,20 @@ class GccWarningTests(unittest.TestCase):
         for path, text in firmware.generate(contract, None).items():
             (root / path).parent.mkdir(parents=True, exist_ok=True)
             (root / path).write_text(text)
+        (root / "empty.c").write_text("typedef int empty;\n")
+
+        def compile_(source):
+            return subprocess.run([GCC, *firmware.HOST_FLAGS, "-Isrc", "-c", source, "-o", os.devnull],
+                                  cwd=root, capture_output=True, text=True)
+
+        # What the toolchain says about an empty file is about the toolchain, for example Homebrew GCC's
+        # assembler on a newer macOS. Anything beyond it is about Mango's source.
+        baseline = compile_("empty.c")
+        self.assertEqual(baseline.returncode, 0, baseline.stderr)
         for source in ("src/mango_controller.c", "src/mango_config.c", "host/harness.c"):
             with self.subTest(source=source):
-                result = subprocess.run([GCC, *firmware.HOST_FLAGS, "-Isrc", "-c", source, "-o", os.devnull],
-                                        cwd=root, capture_output=True, text=True)
-                self.assertEqual((result.returncode, result.stderr), (0, ""))
+                result = compile_(source)
+                self.assertEqual((result.returncode, result.stderr), (0, baseline.stderr))
 
 
 @unittest.skipUnless(PICO_READY and COMPILER, "needs CMake, the Arm GNU Toolchain and Pico SDK 2.3.1")

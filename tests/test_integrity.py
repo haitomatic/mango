@@ -1,4 +1,4 @@
-"""M1.2 exit tests: formats, a 0.1.0 project, interruptions, racing writers and pending requests."""
+"""Project integrity: formats, a 0.1.0 project, interruptions, racing writers and pending requests."""
 
 import asyncio
 import contextlib
