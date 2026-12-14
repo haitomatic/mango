@@ -79,6 +79,10 @@ def derived(value):
 def canonical(name, data):
     if name.endswith(".step"):
         return step(data)
+    if name == "verification/index.json":
+        index = json.loads(data)
+        index.pop("run")  # The version number is local. Input identity and verdicts must match.
+        return index
     if name == "report.json":
         report = json.loads(data)
         report.pop("attempt", None)  # The job ID

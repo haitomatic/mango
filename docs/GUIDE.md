@@ -186,6 +186,8 @@ A fault test deliberately introduces a problem. A successful stop is an expected
 
 New builds of supported wired robots save their controller checks in the design version and its approved ZIP. Open `verification/index.json` to see what ran. The `control/` folder contains the controller, motor model, report and traces. The `firmware/` folder contains generated source and, when a local C compiler is available, the host build report and replay results.
 
+Each rebuild records its own checks. If you undo a part change, the restored design gets a new version and needs its own approval. You can still open earlier versions in **Review → History** and play the motion saved with each one.
+
 A missing motor model or compiler leaves a partial result for review. A failed check prevents approval. These checks run on your computer and never flash a board. Editing or removing recorded files invalidates the version. Rebuild to generate a fresh set. Older designs keep their existing motion review.
 
 ## Run the controller virtually

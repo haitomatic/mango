@@ -80,11 +80,10 @@ def verify_evidence(run: Path, hashes: dict) -> None:
     actual = {p.relative_to(run).as_posix(): _digest(p) for p in _files(folder)}
     if not expected or actual != expected:
         raise ValueError("Controller evidence changed. Rebuild before replay.")
-    from .verification import INPUTS
+    from .verification import INPUTS, check_binding
 
     inputs = {name: hashes[name] for name in INPUTS if name in hashes}
-    if _read(folder / "inputs.json") != inputs or _read(folder / "index.json").get("run") != run.name:
-        raise ValueError("Controller evidence belongs to a different design version.")
+    check_binding(run, hashes)
     for name, digest in inputs.items():
         path = run / name
         if (any((run / parent).is_symlink() for parent in path.relative_to(run).parents)
@@ -102,6 +101,10 @@ def _candidate(project: Path, latest: Path) -> str:
     if artifacts != recorded:
         names = sorted(k for k in artifacts.keys() | recorded.keys() if artifacts.get(k) != recorded.get(k))
         raise EvidenceChanged("Candidate contents changed. Rebuild before approval.", names)
+    if "verification/index.json" in recorded:
+        from .verification import check_binding
+
+        check_binding(latest, recorded)
     inputs = ["intent.txt", "plan.json", "model.py", "guide.md"]
     for optional in ("components.json", "extras"):
         if (project / optional).exists() or (project / optional).is_symlink():

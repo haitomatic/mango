@@ -58,7 +58,7 @@ _V1_ACTUATOR = _ACTUATOR - {"start_permille"}
 _V1_POLICY = POLICY.keys() - {"tracking_limit_counts", "stall_boost_permille", "rest_between_moves"}
 # What format 1 meant: the first policy, with none of the format 2 additions.
 _V1_DEFAULTS = {"tracking_limit_counts": 0, "stall_boost_permille": 0, "rest_between_moves": False}
-_CANDIDATE = re.compile(r"[0-9]{3,}-[0-9a-f]{12}")
+_CANDIDATE = re.compile(r"(?:[0-9]{3,}|inputs)-[0-9a-f]{12}")
 _SHA = re.compile(r"[0-9a-f]{64}")
 _PIN = re.compile(r"[A-Za-z0-9_-]{1,64}\.[A-Za-z0-9_-]{1,64}")
 _ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
@@ -124,6 +124,10 @@ def load(data):
     source = data["source"]
     _require(isinstance(source, dict) and isinstance(source.get("candidate"), str)
              and _CANDIDATE.fullmatch(source["candidate"]), "The contract needs its source candidate ID")
+    if source["candidate"].startswith("inputs-"):
+        digest = source.get("manifest_sha256")
+        _require(isinstance(digest, str) and _SHA.fullmatch(digest)
+                 and source["candidate"] == "inputs-" + digest[:12], "Controller input fingerprint mismatch")
     clock = data["clock"]
     _require(isinstance(clock, dict) and clock.keys() == {"tick_us"} and _int(clock["tick_us"], 1),
              "clock.tick_us must be a positive whole number of microseconds")

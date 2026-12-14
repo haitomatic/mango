@@ -294,7 +294,7 @@ def refuse_newer(project):
     format_version(plan, "plan.json", PLAN_FORMAT)
 
 
-def verify_controller(run):
+def verification_module():
     """Use the adjacent package in a checkout or wheel. Standalone skills remain usable."""
     if SCRIPTS.parent.name == "skill" and SCRIPTS.parent.parent.name == "mango":
         root = SCRIPTS.parents[2]
@@ -310,7 +310,7 @@ def verify_controller(run):
         from mango import verification
     finally:
         sys.path.pop(0)
-    return verification.stage(run)
+    return verification
 
 
 def build(project):
@@ -421,7 +421,8 @@ def build(project):
                 "detail": motion_energy.get("reason", "Review assumed motion loads and usable capacity in energy.json."),
             })
         if electrical and simulation and not any(row["status"] == "fail" for row in checks):
-            evidence = verify_controller(run)
+            verification = verification_module()
+            evidence = verification.stage(run) if verification else None
             if evidence and evidence["result"] != "pass":
                 require(all(row["id"] != "controller_verification" for row in checks),
                         "Rename the controller_verification check")
@@ -517,6 +518,10 @@ def inspect_candidate(project):
         expected == manifest(run, (p for p in files(run) if p != listing)),
         "Candidate contents changed. Rebuild before approval.",
     )
+    if "verification/index.json" in expected:
+        verification = verification_module()
+        require(verification is not None, "Open this design with Mango to verify its controller.")
+        verification.check_binding(run, expected)
     require(
         manifest(project, inputs(project)) == manifest(run / "source", files(run / "source")),
         "Design changed. Rebuild before approval.",
