@@ -1,5 +1,5 @@
 import { driverView, motorView, offerChange, partRequests } from "./drive.js";
-import { releaseAction } from "./release.js";
+import { doodleQuestions, releaseAction } from "./release.js";
 import { at, locate, outline, poses, same, sample, scene, tracked } from "./motion.js";
 import { viewport } from "./viewport.js";
 
@@ -19,6 +19,7 @@ import { viewport } from "./viewport.js";
  * findings:Finding[],checks:Row[],candidate:string,run:string}} Decision */
 /** @typedef {{id:string,candidate:string,approved:boolean,current:boolean}} Run */
 /** @typedef {{candidate:string,history:Run[],intent:string,assumptions?:string[],downloads:string[],requirements:{id:string,text:string}[],
+ * verification?:{result:string,plant?:string,firmware?:string},
  * drive?:{number:string,nets:number,counts:number,forward:number,quantity:number,driver?:string,pins?:string[][]},
  * decision:Decision,balance?:Balance,costs?:{lines:Cost[],known_subtotal_cents:number|null,basis:string,unpriced:string[]},
  * energy?:{duration_s:number,peak_rpm:number,energy_wh:number[]|null,repeat_runtime_h:number[]|null,auxiliary_a:number|null},
@@ -549,17 +550,10 @@ function reviewView() {
       node("h3", overview(), block);
       if (info.motion) button("Play motion", block, play, "primary").dataset.action = "motion";
       if (demo) {
-        const notes = {
-          running_fit: "Can both wheels spin freely?",
-          retention: "Does the pen stay in place?",
-          trace: "Does the drawing match the square on paper?",
-        };
-        const open = info.decision.checks.filter(row => row.status === "manual");
-        if (open.length) {
+        const questions = doodleQuestions(info);
+        if (questions.length) {
           node("h3", "Still to check in real life", block);
           const list = node("ul", "", block);
-          const questions = new Set(open.map(row => notes[row.id] ||
-            (row.id.startsWith("component_") ? "Do the parts match the ones in the design?" : "See the remaining checks in Technical details.")));
           for (const question of questions) node("li", question, list);
         }
       } else if (info.decision.finding) {

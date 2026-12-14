@@ -63,6 +63,10 @@ After updating a specific part, choose **Compare** beside **Conversation**. For 
 
 ![Reviewing a version with the 3D model still visible](studio-approval.png)
 
+Doodle groups the remaining physical checks into a few questions. Open **Technical details → Checks** for individual results.
+
+For designs with a controller study, Studio shows which checks ran before you approve. If the motor model or compiler was unavailable, you can still save the design with those checks open. A failed check or changed file blocks approval. Rebuild and review the new version. The ZIP includes the results in `approval.json` and the supporting files in `verification/`. Older projects without a study keep their original review flow.
+
 Approval records your design decision. Any manual checks remain open. A folder opened with `mango studio PROJECT` stays read-only. Use the managed reopen command or the terminal approval command for that project.
 
 If another tab changes the design, refresh and review the current version before confirming again. If a download fails verification, keep the original archive for investigation. Check the version with `mango status PROJECT` and rebuild from trusted inputs when needed. Never replace the files inside an approved ZIP.

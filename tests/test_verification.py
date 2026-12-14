@@ -6,6 +6,11 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from zipfile import ZipFile
+
+from mango import studio_release
+from mango.jobs import Conflict
+from test_verification_history import seal
 from unittest.mock import patch
 
 from mango import SKILL, control, firmware, reference_drive, runner, studio, verification
@@ -74,3 +79,51 @@ class EvidenceTests(unittest.TestCase):
         self.assertEqual(result["plant"], "unresolved")
         self.assertEqual(result["firmware"]["result"], "unavailable")
         self.assertTrue((self.run / "verification/control/controller-report.json").is_file())
+
+        seal(self.run)
+        candidate = runner.snapshot(self.project_dir).candidate
+        review = json.loads(studio.artifact(self.run, "summary", candidate))
+        self.assertEqual(review["verification"], verification.summary(result))
+        subprocess.run([sys.executable, str(SKILL / "scripts/mango.py"), "approve",
+                        str(self.project_dir), candidate], capture_output=True, check=True)
+        approved = runner.snapshot(self.project_dir)
+        studio_release.verified_bundle(approved)
+        with ZipFile(approved.archive) as archive:
+            files = {name: archive.read(name) for name in archive.namelist()}
+        receipt = json.loads(files["approval.json"])
+        self.assertEqual(receipt["verification"], review["verification"])
+        receipt["verification"]["result"] = "pass"
+        files["approval.json"] = json.dumps(receipt)
+        with ZipFile(approved.archive, "w") as archive:
+            for name, data in files.items():
+                archive.writestr(name, data)
+        with self.assertRaises(Conflict):
+            studio_release.verified_bundle(approved)
+        self.assertEqual(runner.snapshot(self.project_dir).status, "stale")
+
+    def test_resealed_incomplete_studies_cannot_pass(self):
+        self.project(True)
+        with patch("mango.firmware_build.host_compiler", return_value=None):
+            index = verification.stage(self.run)
+        folder = self.run / "verification"
+        path = folder / "index.json"
+        path.write_text(json.dumps({**index, "result": "pass"}))
+        with self.assertRaisesRegex(ValueError, "disagree"):
+            verification.review(self.run, seal(self.run))
+        path.write_text(json.dumps(index))
+        (folder / "firmware/firmware.json").unlink()
+        with self.assertRaisesRegex(ValueError, "Missing firmware metadata"):
+            verification.review(self.run, seal(self.run))
+        candidate = "001-" + hashlib.sha256(self.listing.read_bytes()).hexdigest()[:12]
+        review = json.loads(studio.artifact(self.run, "summary", candidate))
+        self.assertFalse(review["decision"]["approval"]["allowed"])
+        self.assertNotIn("verification", review)
+        path.unlink()
+        with self.assertRaisesRegex(ValueError, "Missing controller checks"):
+            verification.review(self.run, seal(self.run))
+
+    def test_legacy_receipts(self):
+        verification.check_receipt({}, None)
+        verification.check_receipt({}, {"format_version": 1})
+        with self.assertRaises(ValueError):
+            verification.check_receipt({}, {"format_version": 2, "result": "unavailable", "input_id": "x"})

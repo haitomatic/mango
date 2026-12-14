@@ -46,11 +46,60 @@ function control(section, label, onClick) {
   section.append(button, status);
 }
 
+export function verificationNote(study) {
+  if (!study) return "";
+  if (study.result === "pass") return "Motor simulation and controller software checks passed.";
+  if (study.result !== "partial") return "The controller still needs review.";
+  if (study.plant !== "resolved") {
+    return study.firmware === "pass"
+      ? "Controller software passed. Motor behavior still needs checking."
+      : "Only the controller logic was checked.";
+  }
+  return "Motor simulation passed. The controller software couldn’t be compiled and checked.";
+}
+
+export function manualChecks(summary) {
+  return summary.decision.checks.filter(row =>
+    row.status === "manual" && !(summary.verification && row.id === "controller_verification"));
+}
+
+export function doodleQuestions(summary) {
+  const power = "Can the robot finish the drawing without losing power or overheating?";
+  const drawing = "Does the pen stay in place and draw the square on paper?";
+  const fit = "Do the parts fit and both wheels turn freely?";
+  const questions = new Map([
+    ["running_fit", fit],
+    ["retention", drawing],
+    ["trace", drawing],
+    ["static_balance", "Does the robot stay balanced with all parts installed?"],
+    ["motion_energy", power],
+    ["electrical_sweep", power],
+    ["electrical_motor_supply", power],
+    ["electrical_system_supply", power],
+    ["electrical_capacity", power],
+    ["electrical_load", power],
+  ]);
+  const prompts = manualChecks(summary).map(row => {
+    if (row.id.startsWith("component_")) return fit;
+    return questions.get(row.id) || row.detail || row.requirement_text || "Review the remaining checks in Technical details.";
+  });
+  return [...new Set(prompts)];
+}
+
+function showVerification(section, summary) {
+  const text = verificationNote(summary.verification);
+  if (!text) return;
+  const note = document.createElement("p");
+  note.textContent = text;
+  section.append(note);
+}
+
 function approved(section, summary) {
   const { candidate, decision } = summary;
   const heading = document.createElement("h3");
   heading.textContent = decision.revision;
   section.append(heading);
+  showVerification(section, summary);
   control(section, "Save approved ZIP", async status => {
     const response = await requestRelease("bundle", candidate);
     if (!response.ok || response.headers.get("Content-Type") !== "application/zip") {
@@ -76,7 +125,8 @@ function confirmation(body, summary, refresh) {
     <p>Save a fixed version of the design. Physical performance remains unverified.</p>`;
   section.querySelector("h3").textContent = summary.name || "Design";
   body.append(section);
-  const open = decision.checks.filter(row => row.status === "manual");
+  showVerification(section, summary);
+  const open = manualChecks(summary);
   list(section, "Still to check", open.map(row => row.detail || row.requirement_text || row.id));
   list(section, "Assumptions", summary.assumptions ?? []);
   const identity = document.createElement("details");
@@ -86,7 +136,7 @@ function confirmation(body, summary, refresh) {
   control(section, "Confirm approval", async status => {
     const response = await requestRelease("approve", candidate);
     if (!response.ok) {
-      status.textContent = "Approval blocked. Check the latest version and its files.";
+      status.textContent = "This version couldn’t be verified. Refresh review to see what changed.";
       const retry = document.createElement("button");
       retry.textContent = "Refresh review";
       retry.onclick = () => location.reload();
@@ -107,6 +157,7 @@ export function releaseAction(body, summary, open, refresh) {
   if (summary.decision.state === "approved") {
     approved(section, summary);
   } else if (open && summary.decision.approval.allowed) {
+    if (summary.verification?.result !== "pass") showVerification(section, summary);
     const review = document.createElement("button");
     review.textContent = "Approve design";
     review.className = "wide";

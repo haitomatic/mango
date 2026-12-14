@@ -503,7 +503,7 @@ def token(run):
     return run.name + "-" + digest((run / "manifest.json").read_bytes())[:12]
 
 
-def inspect_candidate(project):
+def inspect_candidate(project, receipt=None):
     number = latest(project)
     require(number, "Build a candidate first")
     run = project / "runs" / f"{number:03d}"
@@ -518,10 +518,12 @@ def inspect_candidate(project):
         expected == manifest(run, (p for p in files(run) if p != listing)),
         "Candidate contents changed. Rebuild before approval.",
     )
-    if "verification/index.json" in expected:
+    if any(key.startswith("verification/") for key in expected):
         verification = verification_module()
         require(verification is not None, "Open this design with Mango to verify its controller.")
-        verification.check_binding(run, expected)
+        outcome = verification.review(run, expected)
+        if receipt is not None:
+            receipt["verification"] = outcome
     require(
         manifest(project, inputs(project)) == manifest(run / "source", files(run / "source")),
         "Design changed. Rebuild before approval.",
@@ -530,7 +532,8 @@ def inspect_candidate(project):
 
 
 def approve(project, candidate):
-    run = inspect_candidate(project)
+    receipt = {}
+    run = inspect_candidate(project, receipt)
     listing = (run / "manifest.json").read_bytes()
     require(
         candidate == run.name + "-" + digest(listing)[:12],
@@ -543,11 +546,11 @@ def approve(project, candidate):
     already = f"Run {run.name} is already approved at {archive}. Approval happens once per run."
     if archive.exists() or archive.is_symlink():
         raise FileExistsError(already)
-    receipt = {
+    receipt.update({
         "candidate": candidate,
         "approved_at": datetime.now(UTC).isoformat(),
         "scope": "Design review only. Manual checks remain open.",
-    }
+    })
     with TemporaryDirectory(dir=releases) as staging:
         staged = Path(staging) / archive.name
         with ZipFile(staged, "x", compression=ZIP_DEFLATED) as out:

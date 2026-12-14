@@ -12,7 +12,7 @@ must keep its geometry and colour. The approved ZIP after the driver change must
 geometry and wiring that matches its netlist.
 
 DIR for --cad-dir holds the manufacturer CAD files listed in docs/GUIDE.md. Projects, timings and
-parity.json are written under --out. The exit status is non-zero when a check fails.
+parity.json are written under --out. Use --compact to discard each fresh reference after comparison. The exit status is non-zero when a check fails.
 """
 
 import argparse
@@ -23,6 +23,7 @@ import io
 import json
 import re
 import sys
+import tempfile
 import time
 import zipfile
 from pathlib import Path
@@ -97,14 +98,40 @@ def canonical(name, data):
 
 
 def files(run):
-    return {p.relative_to(run).as_posix(): p.read_bytes() for p in runner._files(run)}
+    return {p.relative_to(run).as_posix(): p for p in runner._files(run)}
 
 
 def compare(run, fresh):
     """Names of files that differ beyond timestamps, IDs and colour-style order."""
     a, b = files(run), files(fresh)
-    return sorted(name for name in a.keys() | b.keys()
-                  if name not in a or name not in b or canonical(name, a[name]) != canonical(name, b[name]))
+    differs = a.keys() ^ b.keys()
+    for name in a.keys() & b.keys():
+        # Most inputs are byte-identical. Skip expensive STEP parsing in that case.
+        if runner._digest(a[name]) == runner._digest(b[name]):
+            continue
+        if canonical(name, a[name].read_bytes()) != canonical(name, b[name].read_bytes()):
+            differs.add(name)
+    return sorted(differs)
+
+
+def check_history(project, steps, check):
+    """A repeated selection restores the same inputs under a new version."""
+    inputs = {}
+    candidates = set()
+    for item in steps:
+        run = project / "runs" / item["run"]
+        index = json.loads((run / "verification/index.json").read_bytes())
+        identity = index["input_id"]
+        selection = tuple(item["selection"])
+        item["input_id"] = identity
+        check(f"run {run.name} controller checks passed", index["result"] == "pass")
+        check(f"run {run.name} has a new version", item["candidate"] and item["candidate"] not in candidates)
+        candidates.add(item["candidate"])
+        if selection in inputs:
+            check(f"run {run.name} restored the original inputs", identity == inputs[selection], identity)
+        else:
+            check(f"run {run.name} changed the inputs", identity not in inputs.values(), identity)
+            inputs[selection] = identity
 
 
 class Check:
@@ -120,11 +147,18 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--cad-dir", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--compact", action="store_true", help="Keep only one fresh reference at a time")
     args = parser.parse_args(argv)
     out, cad = args.out.resolve(), args.cad_dir.resolve()
     out.mkdir(parents=True, exist_ok=True)
     check, steps = Check(), []
     electronics = skill_module("electronics")
+
+    def checkpoint():
+        record = {"steps": steps, "checks": check.rows}
+        temp = out / "parity.json.tmp"
+        temp.write_text(json.dumps(record, indent=2) + "\n")
+        temp.replace(out / "parity.json")
 
     with managed(root=out / "studio", cad_dir=cad, power=True) as trial:
         project = trial.project
@@ -148,6 +182,11 @@ def main(argv=None):
             steps.append({"step": label, "job": job, "run": event.run, "state": event.state, "seconds": seconds,
                           "selection": selection})
             check(f"{label}: run {event.run} completed in {seconds} s", event.state == "completed", event.message)
+            if event.state != "completed":
+                checkpoint()
+                raise RuntimeError(f"{label} failed: {event.message}")
+            steps[-1]["candidate"] = runner.snapshot(project).candidate
+            checkpoint()
             return job
 
         print("== Change and undo through the Studio job service", flush=True)
@@ -155,7 +194,8 @@ def main(argv=None):
         driver = step_("change driver", {"driver": "2135"}, ("5133", "2135"))
         candidate = runner.snapshot(project).candidate
         studio_release.release(trial, {"candidate": candidate}, download=False)
-        bundle = zipfile.ZipFile(io.BytesIO(studio_release.release(trial, {"candidate": candidate}, download=True)))
+        original = studio_release.release(trial, {"candidate": candidate}, download=True)
+        bundle = zipfile.ZipFile(io.BytesIO(original))
         motor = step_("change motors", {"motor": "5135"}, ("5135", "2135"))
         step_("undo motors", {"undo": motor}, ("5133", "2135"))
         step_("undo driver", {"undo": driver}, ("5133", "2130"))
@@ -177,11 +217,28 @@ def main(argv=None):
         check("the approval stays with its run after both undos",
               runner.approved_archive(project, candidate.split("-")[0], candidate) == archive)
 
+        restored = runner.snapshot(project)
+        check("undo requires fresh approval", restored.archive is None and restored.candidate != candidate)
+        body = {"candidate": restored.candidate}
+        studio_release.release(trial, body, download=False)
+        data = studio_release.release(trial, body, download=True)
+        with zipfile.ZipFile(io.BytesIO(data)) as restored_zip:
+            receipt = json.loads(restored_zip.read("approval.json"))
+            check("restored approval matches its run", receipt["candidate"] == restored.candidate)
+            check("restored controller checks passed", receipt["verification"]["result"] == "pass")
+        check("previous ZIP is unchanged", archive.read_bytes() == original)
+        bundle.close()
+        checkpoint()
+
         print("== Stop a change while the CAD helper runs, then resume", flush=True)
         before = sorted(p.name for p in (project / "runs").iterdir())
         job = submit("jobs", {"driver": "2135", "base": Doodle().candidate(project)})
         staging = project / "runs" / ".staging"
+        deadline = time.monotonic() + 120
         while not staging.exists():
+            if time.monotonic() > deadline or trial.call(trial.jobs.status, job).state in {
+                    "completed", "failed", "interrupted"}:
+                raise RuntimeError("Build did not reach CAD staging in time")
             time.sleep(0.2)
         time.sleep(15)  # Well into generation
         submit(f"jobs/{job}/stop", {})
@@ -194,21 +251,31 @@ def main(argv=None):
                       "seconds": round(time.monotonic() - started, 1), "selection": ("5133", "2135")})
         check(f"resumed into run {resumed.run}", resumed.state == "completed" and not staging.exists(), resumed.message)
 
+    steps[-1]["candidate"] = runner.snapshot(project).candidate
+    checkpoint()
+    if resumed.state != "completed":
+        raise RuntimeError(f"Resume failed: {resumed.message}")
+    check_history(project, steps, check)
+    checkpoint()
     print("== Fresh builds with the same selections", flush=True)
-    fresh = {}
     for selection in sorted({tuple(s["selection"]) for s in steps}):
         motor, board = selection
-        folder = workflow.demo(out / "fresh" / f"{motor}-{board}", cad, power=True, motor=motor, board=board)
-        started = time.monotonic()
-        asyncio.run(runner.run(folder))
-        fresh[selection] = folder / "runs" / "001"
-        print(f"  built {motor} with {board} in {time.monotonic() - started:.0f} s", flush=True)
-    for item in steps:
-        differs = compare(project / "runs" / item["run"], fresh[tuple(item["selection"])])
-        item["differs"] = differs
-        check(f"{item['step']} (run {item['run']}) equals a fresh build", not differs, ", ".join(differs))
-
-    (out / "parity.json").write_text(json.dumps({"steps": steps, "checks": check.rows}, indent=2) + "\n")
+        with tempfile.TemporaryDirectory(dir=out) as scratch:
+            root = Path(scratch) if args.compact else out / "fresh"
+            folder = workflow.demo(root / f"{motor}-{board}", cad, power=True, motor=motor, board=board)
+            started = time.monotonic()
+            asyncio.run(runner.run(folder))
+            fresh = runner.snapshot(folder)
+            if not fresh.candidate:
+                raise RuntimeError(f"Reference build failed: {fresh.error}")
+            print(f"  built {motor} with {board} in {time.monotonic() - started:.0f} s", flush=True)
+            for item in steps:
+                if tuple(item["selection"]) != selection:
+                    continue
+                differs = compare(project / "runs" / item["run"], fresh.run)
+                item.update(differs=differs, reference=fresh.candidate)
+                check(f"{item['step']} (run {item['run']}) equals a fresh build", not differs, ", ".join(differs))
+            checkpoint()
     failed = [row for row in check.rows if not row["ok"]]
     print(f"{len(check.rows) - len(failed)} of {len(check.rows)} checks pass. See {out / 'parity.json'}")
     return 1 if failed else 0

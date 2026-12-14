@@ -69,7 +69,7 @@ def _digest(path: Path) -> str:
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def verify_evidence(run: Path, hashes: dict) -> None:
+def verify_evidence(run: Path, hashes: dict) -> dict | None:
     """Check the recorded verification subtree without trusting manifest paths."""
     folder = run / "verification"
     expected = {k: v for k, v in hashes.items() if k.startswith("verification/")}
@@ -83,12 +83,13 @@ def verify_evidence(run: Path, hashes: dict) -> None:
     from .verification import INPUTS, check_binding
 
     inputs = {name: hashes[name] for name in INPUTS if name in hashes}
-    check_binding(run, hashes)
+    index = check_binding(run, hashes)
     for name, digest in inputs.items():
         path = run / name
         if (any((run / parent).is_symlink() for parent in path.relative_to(run).parents)
                 or path.is_symlink() or not path.is_file() or _digest(path) != digest):
             raise ValueError(f"Controller input changed: {name}")
+    return index
 
 
 def _candidate(project: Path, latest: Path) -> str:
@@ -101,10 +102,10 @@ def _candidate(project: Path, latest: Path) -> str:
     if artifacts != recorded:
         names = sorted(k for k in artifacts.keys() | recorded.keys() if artifacts.get(k) != recorded.get(k))
         raise EvidenceChanged("Candidate contents changed. Rebuild before approval.", names)
-    if "verification/index.json" in recorded:
-        from .verification import check_binding
+    if any(key.startswith("verification/") for key in recorded):
+        from .verification import review
 
-        check_binding(latest, recorded)
+        review(latest, recorded)
     inputs = ["intent.txt", "plan.json", "model.py", "guide.md"]
     for optional in ("components.json", "extras"):
         if (project / optional).exists() or (project / optional).is_symlink():
@@ -245,6 +246,12 @@ def approved_archive(project: Path, number: str, candidate: str) -> Path | None:
             raise EvidenceChanged(
                 "Release belongs to a different candidate. Rebuild.", [f"releases/{archive.name}"]
             )
+        from .verification import check_receipt
+
+        index = project / "runs" / number / "verification/index.json"
+        if index.parent.is_symlink() or index.is_symlink():
+            raise ValueError("Invalid controller checks")
+        check_receipt(receipt, _read(index) if index.exists() else None)
         return archive
     return None
 

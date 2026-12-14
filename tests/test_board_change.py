@@ -99,6 +99,9 @@ class BoardChangeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(generate.await_count, 1)
         self.assertEqual(compare(third.run, first.run), [])
         self.assertIsNone(third.archive)
+        restored = await workflow.approve(project, third.candidate, emit=lambda _: None)
+        with ZipFile(io.BytesIO(studio_release.verified_bundle(restored))) as archive:
+            self.assertEqual(json.loads(archive.read("approval.json"))["candidate"], third.candidate)
         self.assertEqual(approved.archive.read_bytes(), bundle)
         with self.assertRaises(Conflict):
             jobs.submit(Command("p", "again", "undo", base=third.candidate, target=job))

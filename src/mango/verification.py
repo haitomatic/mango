@@ -16,11 +16,68 @@ LOAD = "source/extras/motion-load.json"
 INPUTS = (PLAN, PARTS, NETS, SLOTS, LOAD, "balance.json")
 
 
+def _result(controller, model, compiled):
+    if "fail" in (controller, compiled):
+        return "fail"
+    if controller == compiled == "pass" and model == "resolved":
+        return "pass"
+    return "partial"
+
+
+def summary(index):
+    """Only portable outcomes belong in the browser and approval record."""
+    fields = {"input_id": index["input_id"], "result": index["result"]}
+    if index["result"] != "unavailable":
+        fields.update(controller=index["controller"], plant=index["plant"], firmware=index["firmware"]["result"])
+    return fields
+
+
+def check_receipt(receipt, index):
+    # Version 1 approvals predate the verification field.
+    if index is None:
+        valid = "verification" not in receipt
+    elif index["format_version"] == 1 and "verification" not in receipt:
+        return
+    else:
+        valid = receipt.get("verification") == summary(index)
+    if not valid:
+        raise ValueError("Approval does not match the recorded controller checks.")
+
+
+def review(run, hashes):
+    index = check_binding(run, hashes)
+    if index["result"] == "fail":
+        raise ValueError("Controller checks failed. Review this version before approval.")
+    return summary(index)
+
+
 def check_binding(run, hashes):
     try:
-        _check_binding(run, hashes)
+        return _check_binding(run, hashes)
     except (KeyError, AttributeError, TypeError) as exc:
         raise ValueError("Incomplete controller evidence. Rebuild this version.") from exc
+
+
+def _cases_result(cases):
+    if not cases or any(case["result"] not in ("pass", "fail") for case in cases):
+        raise ValueError("Incomplete controller scenarios.")
+    return "pass" if all(case["result"] == "pass" for case in cases) else "fail"
+
+
+def _check_results(index, report, model, compiled):
+    loop = report["closed_loop"]
+    controller = _cases_result(report["scenarios"])
+    if model == "resolved":
+        if loop["status"] != "run" or loop["result"] != _cases_result(loop["cases"]):
+            raise ValueError("Motor results disagree with the recorded cases.")
+        if loop["result"] == "fail":
+            controller = "fail"
+    elif model != "unresolved" or loop["status"] != "skipped" or loop["cases"]:
+        raise ValueError("Motor study does not match the model.")
+    if (controller != report["result"] or controller != index["controller"]
+            or model != index["plant"] or compiled not in ("pass", "fail", "unavailable")
+            or index["result"] != _result(controller, model, compiled)):
+        raise ValueError("Controller results disagree with the recorded checks.")
 
 
 def _check_binding(run, hashes):
@@ -35,7 +92,11 @@ def _check_binding(run, hashes):
         return json.loads((folder / name).read_bytes())
 
     inputs = {name: hashes[name] for name in INPUTS if name in hashes}
+    if "verification/index.json" not in hashes:
+        raise ValueError("Missing controller checks.")
     index = read("index.json")
+    if index["format_version"] not in (1, 2):
+        raise ValueError("Unsupported controller evidence version.")
     digest = hashes["verification/inputs.json"]
     identity = index.get("input_id")
     if (index.get("run") != run.name or read("inputs.json") != inputs
@@ -44,7 +105,7 @@ def _check_binding(run, hashes):
     if index.get("result") == "unavailable":
         if any(k.startswith(("verification/control/", "verification/firmware/")) for k in hashes):
             raise ValueError("Unexpected controller files for an unavailable study.")
-        return
+        return index
     expected = {"candidate": identity, "manifest_sha256": digest, "files": inputs}
     for name in ("controller.json", "plant.json"):
         path = "control/" + name
@@ -65,8 +126,14 @@ def _check_binding(run, hashes):
             if key in case and hashes.get("verification/control/" + case[key]) != case[key + "_sha256"]:
                 raise ValueError("Trace differs from its recorded study.")
     prefix = "verification/firmware/"
-    if index["firmware"]["result"] != "unavailable" and prefix + "build/build.json" not in hashes:
-        raise ValueError("Missing firmware build report.")
+    compiled = index["firmware"]["result"]
+    model = read("control/plant.json")["status"]
+    _check_results(index, report, model, compiled)
+    built = prefix + "build/build.json" in hashes
+    if built != (compiled != "unavailable"):
+        raise ValueError("Firmware build report does not match the recorded checks.")
+    if any(key.startswith(prefix) for key in hashes) and prefix + "firmware.json" not in hashes:
+        raise ValueError("Missing firmware metadata.")
     for record, field, source in (
         ("firmware.json", "contract_sha256", "verification/control/controller.json"),
         ("build/build.json", "firmware_sha256", prefix + "firmware.json"),
@@ -74,11 +141,17 @@ def _check_binding(run, hashes):
         if prefix + record not in hashes:
             continue
         metadata = read("firmware/" + record)
+        if record == "build/build.json":
+            host = metadata["host"]
+            if metadata["result"] != compiled or (compiled == "pass" and (
+                    host["result"] != "pass" or _cases_result(host["scenarios"]) != "pass")):
+                raise ValueError("Firmware result differs from its build.")
         if metadata[field] != hashes[source]:
             raise ValueError("Firmware build belongs to a different design version.")
         for path, sha in metadata["files"].items():
             if hashes.get(prefix + path) != sha:
                 raise ValueError("Firmware differs from its recorded build.")
+    return index
 
 
 def _firmware(out, contract, records, model):
@@ -122,7 +195,7 @@ def stage(run):
     out = run / "verification"
     out.mkdir()
     (out / "inputs.json").write_bytes(listing)
-    index = {"format_version": 1, "run": run.name, "input_id": source["candidate"]}
+    index = {"format_version": 2, "run": run.name, "input_id": source["candidate"]}
     try:
         contract = control.derive(plan, data.get(PARTS), data[NETS], interfaces.bind(slots, plan), source=source)
     except control.ContractError as exc:
@@ -133,13 +206,7 @@ def stage(run):
         report, traces = control_replay.replay(contract, model)
         control_replay.save(out / "control", contract, report, traces, model)
         compiled = _firmware(out / "firmware", contract, data[PARTS], model)
-        results = (report["result"], compiled["result"])
-        if "fail" in results:
-            result = "fail"
-        elif results == ("pass", "pass") and model["status"] == "resolved":
-            result = "pass"
-        else:
-            result = "partial"
+        result = _result(report["result"], model["status"], compiled["result"])
         index.update(result=result, controller=report["result"], plant=model["status"], firmware=compiled)
     (out / "index.json").write_text(json.dumps(index, indent=2) + "\n", encoding="utf-8")
     return index

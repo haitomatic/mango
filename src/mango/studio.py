@@ -97,6 +97,17 @@ def artifact(run, name, identity, context=None, history=None, failed=None, attem
         "geometry": "preview.html" in hashes,
     }
     missing, studies = [], {}
+    if not attempt and any(key.startswith("verification/") for key in hashes):
+        from . import verification
+
+        try:
+            index = runner.verify_evidence(run, hashes)
+            if index["result"] == "fail":
+                missing.append("controller checks")
+            else:
+                summary["verification"] = verification.summary(index)
+        except (ValueError, OSError):
+            missing.append("controller checks")
     plan = optional(run, "source/plan.json", hashes, missing) or {}
     for key in runner.STUDIES:
         found = optional(run, key + ".json", hashes, missing)
@@ -143,7 +154,10 @@ def artifact(run, name, identity, context=None, history=None, failed=None, attem
     }
     if attempt:
         state.update(attempt=True, geometry=summary["geometry"])
-    state["missing"] = missing + state.get("missing", [])
+    if "controller checks" in missing:
+        state["missing"] = ["controller checks"]
+    else:
+        state["missing"] = missing + state.get("missing", [])
     summary["decision"] = runner.decision.decide(state, plan, studies, runner.decision.BROWSER)
     return encode(summary)
 

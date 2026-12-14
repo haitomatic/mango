@@ -9,7 +9,7 @@ import zlib
 from datetime import datetime
 from zipfile import BadZipFile, ZipFile
 
-from . import runner, workflow
+from . import runner, verification, workflow
 from .jobs import Conflict
 
 
@@ -42,6 +42,11 @@ def verified_bundle(result):
             with bundle.open(name) as member:
                 if hashlib.file_digest(member, "sha256").hexdigest() != digest:
                     raise Conflict("Archived file changed")
+        try:
+            name = "verification/index.json"
+            verification.check_receipt(receipt, json.loads(bundle.read(name)) if name in hashes else None)
+        except (KeyError, TypeError, ValueError) as exc:
+            raise Conflict("Controller checks differ from approval") from exc
     return data
 
 
