@@ -1,6 +1,6 @@
 # Mango development plan and engineering handoff
 
-**Handoff · 13 December 2026 · main `5d807e3` · W4 and Doodle driver changes merged**
+**Handoff · 13 December 2026 · main `3462e3e` · M3.2C merged · M3.2D in progress**
 
 Mango 0.3.0 uses plan format 3. M1 through M3.1 are implemented. M3.2 component work continues alongside the browser workspace. Managed Studio projects support prompt creation, conversational revisions and part comparison. Studio replays a saved run's motion, opens failed builds from a hash-checked record, shows a motion failure at the exact pose where it first occurred and corrects that failure for the part it names. **The six [W3.2](#w32-motion-playback-and-failure-inspection) steps are implemented. The unified first visit and direct part comparison are merged. W4 now supports approval and verified ZIP downloads in managed Studio sessions.** Firmware execution and the desktop app remain future work.
 
@@ -16,7 +16,7 @@ Read [Mango and Makeable](PRODUCT.md) for the public product comparison, evidenc
 
 | Priority | Implementation and acceptance |
 | --- | --- |
-| Next · [Project-defined component changes](#m32a-project-interfaces) | M3.2A reproduces both Doodle boards from a declared slot with unchanged generated files. [M3.2B](#m32b-compatibility-and-placement) checks a proposed board against the reviewed run before rebuilding. [M3.2C](#m32c-rebuild-and-recovery) changes and undoes parts with every run matching a fresh build. Next, prove the resolver on a second design and offer undo on success (M3.2D). |
+| Next · [Project-defined component changes](#m32a-project-interfaces) | M3.2A reproduces both Doodle boards from a declared slot with unchanged generated files. [M3.2B](#m32b-compatibility-and-placement) checks a proposed board against the reviewed run before rebuilding. [M3.2C](#m32c-rebuild-and-recovery) changes and undoes parts with every run matching a fresh build. [M3.2D](#m32d-studio-and-prompt-created-projects) changes, compares and undoes parts from the model in Studio. Next, run the first-time reviewer session and prove the resolver on a second, prompt-created design. |
 | P0 · Recovery | Local changes distinguish a queued stop from a saved checkpoint, isolate drafts by workspace and refresh the terminal provider list. Verify an immediate stop on create and resume, a normal pause after planning starts, blocked browser storage, a removed recent project and malformed session data. Never submit a replacement request automatically. |
 | P0 · Playback | [Motion math](../src/mango/web/motion.js) is independent of the DOM. Its camera bounds handle large point counts without argument spreading. The failures list skips unrelated review context. Profile time and peak memory on long runs separately from CAD time. Recheck changed artifacts before displaying or accepting them. |
 | Implemented · First visit | A blank design opens with a rotatable Doodle, prompt and **Try Doodle**. The example has a separate project, journal and write token. **Back to design** restores the draft from tab storage. Repeated clicks in one session reuse the example. Check restricted browser storage and cross-session recovery before promising durable drafts. |
@@ -312,7 +312,7 @@ Restore the saved plan and rebuild. Confirm that the failed run remains readable
 
 **Interactive component changes implemented for Doodle Drive and Power.** Use `mango studio --cad-dir PATH --power` with [both driver models](milestones/M3.2.md#change-motor-drivers-in-studio). The selected driver determines the STEP, dimensions, control scheme, logic supply, electrical checks and BOM. A driver change preserves requirements and wheel commands. A motor change recalculates encoder commands against the same target.
 
-The [last full CI run](https://github.com/keivalya/mango/actions/runs/49151862493) passed on commit `6a09779`. Hosted runs remain disabled. The following work is planned. Start with A and B in order. C and D can proceed independently against B. Require both before E.
+The [last full CI run](https://github.com/keivalya/mango/actions/runs/49151862493) passed on commit `6a09779`. Hosted runs remain disabled. A through C are merged. Finish D before running the complete E matrix.
 
 #### M3.2A Project interfaces
 
@@ -346,7 +346,7 @@ The [last full CI run](https://github.com/keivalya/mango/actions/runs/4915186249
 
 - Connector positions and mounting holes are unrecorded, so those two checks stay unavailable.
 - Separation compares bounding boxes. A board whose box is too close is refused even if its solid would clear.
-- Proposals cover the Doodle driver slot only. Motor pairs still change without a pre-build check.
+- Proposals cover the Doodle driver slot and, since M3.2D, the motor pair. Prompt-created projects have none yet.
 
 #### M3.2C Rebuild and recovery
 
@@ -362,14 +362,28 @@ Record the base run, requirement digest, selected SKUs and model hashes with the
 
 **Exit.** Change driver, change motors, undo motors, then undo driver. Compare each result to a fresh build with the same inputs. Ignore timestamps and run IDs only. Test a stale second tab, a corrupted STEP, cancellation during generation and reopening after a partial write. An approved ZIP must contain only the selected geometry and matching wiring.
 
-**Status · implemented on branch `m3.2c-recovery`.** See [Rebuild and recovery](milestones/M3.2.md#rebuild-and-recovery). The session records each change with its base candidate, a requirement digest, the selected motor, driver and power profile, and the STEP hashes. Under the project lock the Doodle adapter checks the inputs, the base and what the change must preserve, and checks again before its first write. The CAD helper builds in `runs/.staging` and publishes a run with one rename once its files match their record. An interrupted change resumes to the same selection. An undo rebuilds the earlier selection as a new run and leaves approvals on their runs. A failed change keeps its base as the candidate, so Studio offers **Undo change** and accepts another change. On real CAD, [change_parity.py](../tools/change_parity.py) changed the driver, changed the motors, undid both and resumed a stopped change. Each run matched a fresh build of its selection, apart from timestamps, IDs and STEP colour-style order, and the approved ZIP held only the selected geometry with matching wiring. Still open:
+**Status · merged in #37.** See [Rebuild and recovery](milestones/M3.2.md#rebuild-and-recovery). The session records each change with its base candidate, a requirement digest, the selected motor, driver and power profile, and the STEP hashes. Under the project lock the Doodle adapter checks the inputs, the base and what the change must preserve, and checks again before its first write. The CAD helper builds in `runs/.staging` and publishes a run with one rename once its files match their record. An interrupted change resumes to the same selection. An undo rebuilds the earlier selection as a new run and leaves approvals on their runs. A failed change keeps its base as the candidate, so Studio offers **Undo change** and accepts another change. On real CAD, [change_parity.py](../tools/change_parity.py) changed the driver, changed the motors, undid both and resumed a stopped change. Each run matched a fresh build of its selection, apart from timestamps, IDs and STEP colour-style order, and the approved ZIP held only the selected geometry with matching wiring. Still open:
 
 - Price-only changes have no job yet. Only the read-only BOM comparison exists.
-- Studio offers **Undo change** only after a failed change. The job service already accepts an undo of any recorded change. Undo after a success comes with **Compare** in M3.2D.
+- Closed in M3.2D: Studio now offers **Compare** and **Undo change** after a successful change too.
 - The 2130 plan still has no clearance check. Adding one changes the inputs existing 2130 projects must match, so it needs versioned inputs that keep older projects valid.
 - Every change rebuilds everything, about 63 s here. Add caching only after timing each stage, and keep `tools/change_parity.py` passing.
 
 #### M3.2D Studio and prompt-created projects
+
+**Status · D-1 implemented on branch `m3.2d-studio`.** See [Change from the model](milestones/M3.2.md#change-from-the-model). On a managed Doodle Drive or Power model, selecting the driver board or a motor lists each catalog alternative with its pre-build check and one change button. Motor pairs now have their own check of fit, channel current, motor voltage, speed and loads, and the adapter refuses a blocked pair before creating a job. **Explore parts** accepts a part number or a short request for a smaller driver or faster or slower motors. It matches only available parts, asks when several match and opens the same check. The run being replaced stays on screen during a rebuild, also after a reopen, and the camera carries across versions. A successful change offers **Compare** and **Undo change**. A tab overtaken by another client is refused before any job and offers **Refresh**. Scripted real-CAD runs by pointer and keyboard at 1440 px and by touch at 390 px passed every step, including a reopen mid-build and the stale tab. Still open:
+
+- The exit needs a first-time reviewer. Record their action count, build wait and any help separately from the scripted baseline.
+- A refused change cannot say why, because the 409 response carries no reason. Studio always shows "Design changed", even when the cause is an edited input.
+- Prompt-created projects declare no slots, so they offer no changes yet. That is D-2 below.
+
+**D-2 · remaining work in order**
+
+1. **Define a second project before extending writes.** Capture a recorded prompt reply for a two-wheel inspection cart. Use a different board instance ID, deck datum and GPIO mapping. Bind slots to actual plan parts and requirement IDs. Include a conflicting pin fixture and one missing rail. Verify the proposal uses those records without importing Doodle dimensions. Keep this test independent of live accounts and manufacturer files.
+2. **Carry the interface through the full project lifecycle.** The current provider response contains plan, geometry and guide. Add optional validated interface, component and netlist data as a group. Cover parsing, revision context, saved replies, recovery, run snapshots and manifest verification. A revision that removes a slot must retire its old bindings. Old replies must still open. Never infer a part assignment from a display name.
+3. **Enable changes only after clean-build parity.** Read the reviewed interface from the verified snapshot, apply the proposed transform to the geometry recipe and regenerate the netlist. Compare a fresh build with a changed build and undo. Refuse unsupported controls, missing files and edited inputs. Keep unbound designs on ordinary conversational editing. Only then expose the picker to this second project.
+
+**Focused checks.** Run `node --test tests/drive.test.mjs tests/motion.test.mjs` and the Python interface, proposal and rebuild tests. Repeat the [real-CAD Studio runs](milestones/M3.2.md#change-from-the-model) after changing the part panel, the change card or the session's pending change.
 
 **Outcome.** Select a part in 3D, see a short consequence and choose **Change**. Keep the previous model visible during a rebuild. Offer **Compare** and **Undo** on success. Put pin tables, sources and reports behind details.
 
@@ -577,7 +591,7 @@ First task for the next contributor
 
 ### First assignments
 
-1. **Engineering core** · [M3.2A](#m32a-project-interfaces) is implemented with the two board fixtures and a legacy plan. Build M3.2B proposals on the same resolver.
+1. **Engineering core** · [M3.2A](#m32a-project-interfaces) is implemented with the two board fixtures and a legacy plan. Use the same resolver for the second project fixture.
 2. **CAD and electronics** · [M3.2B](#m32b-compatibility-and-placement) has one independent failure per constraint. Record connector positions and mounting holes so those checks stop being unavailable.
 3. **Workflow** · [M3.2C](#m32c-rebuild-and-recovery) rebuilds and undoes changes that match clean builds. Measure build time per stage before adding any cache, and rerun `tools/change_parity.py` against it.
 4. **Studio** · Capture the second project and its expected comparison for M3.2D. Keep approval and export checks in the browser journey.
