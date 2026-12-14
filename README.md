@@ -7,7 +7,7 @@ Mango turns a plain-language idea into a 3D robot design, checks that the parts 
 </p>
 
 <p align="center">
-<a href="#install">Install</a> · <a href="#try-it">Try it</a> · <a href="docs/GUIDE.md">User guide</a> · <a href="LICENSE">Apache-2.0</a>
+<a href="#install">Install</a> · <a href="#try-it">Try it</a> · <a href="docs/GUIDE.md">User guide</a>
 </p>
 
 ![Mango asking “What should we build?” with a two-wheel robot above the prompt](docs/studio-start.png)
