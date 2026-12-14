@@ -1,4 +1,4 @@
-"""M3.2C: one edit gives one coherent candidate, undo gives a fresh one, and interruptions converge.
+"""Rebuilds: one edit gives one coherent candidate, undo gives a fresh one, and interruptions converge.
 
 A stand-in for the CAD helper snapshots the inputs as a run, so these tests need no vendor CAD.
 The real-CAD comparison with fresh builds is tools/change_parity.py.

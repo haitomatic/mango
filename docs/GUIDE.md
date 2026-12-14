@@ -1,22 +1,22 @@
 # Mango user guide
 
-[Quick start](../README.md) · [Project status](PLAN.md)
+[Back to the README](../README.md)
 
 ## Get started
 
-From the repository root, install Mango with [uv](https://docs.astral.sh/uv/). The installation includes Python dependencies, the geometry kernel and the Doodle example.
+Install [uv](https://docs.astral.sh/uv/), then Mango. The installation includes the 3D modelling engine and the Doodle example.
 
 ```sh
-uv tool install --python 3.12 .
+uv tool install --python 3.12 git+https://github.com/keivalya/mango
 mango studio
 ```
 
-To try it directly from the repo without adding a command to your PATH, run `uv run mango`. For a development install that picks up edits, use `uv tool install --python 3.12 --editable .`.
+From a clone of this repository, `uv run mango` runs Mango without installing it, and `uv tool install --python 3.12 --editable .` installs a copy that picks up your edits.
 
 ## Your first five minutes
 
 1. Drag the little robot to turn it, or focus it and use the arrow keys. Select **Try Doodle** to build the example in a separate workspace. No provider account is needed. Your prompt stays in this tab.
-2. Open **Review → Play motion**. Follow the pen around the square. The simulation checks a planned path. It cannot tell whether a real wheel will slip.
+2. Open **Review → Play motion**. Follow the marker around the square. The simulation checks a planned path. It cannot tell whether a real wheel will slip.
 3. Press Escape to close Review. Choose **Back to design** to return to your prompt. Save the printed reopen command before stopping the terminal with Ctrl+C. It reopens your design. For a dedicated example with its own reopen command, use `mango studio --doodle`.
 4. For your own design, run `mango providers` and sign in through an installed CLI. Start a separate workspace with `mango studio`. Try “Make a two-wheel drawing robot with a pen at the center.” Then ask “Keep the pen centered and make the base 80 mm wide.”
 
@@ -69,9 +69,9 @@ If another tab changes the design, refresh and review the current version before
 
 ## Try Doodle
 
-**No account needed for the demo.** Run `mango demo` or press **Ctrl+D** in the workspace. Doodle is a small drawing robot with two wheels and a marker. The first CAD build may take a minute. The result leads with how closely the pen followed the square and the check that most needs you, with up to three actions. Select **Open 3D**, then drag to orbit, scroll to zoom, or open **Parts** and hide the deck to inspect the motors.
+**No account needed for the demo.** Run `mango demo` or press **Ctrl+D** in the workspace. Doodle is a small drawing robot with two wheels and a marker. The first CAD build may take a minute. The result leads with how closely the marker followed the square and the check that most needs you, with up to three actions. Select **Open 3D**, then drag to orbit, scroll to zoom, or open **Parts** and hide the deck to inspect the motors.
 
-**Try Doodle in your browser** with `mango studio --doodle`. The older `--doodle-jobs` option still prints a link without opening a tab. Select **Try Doodle**. You can stop the build and resume it later. For an existing project, `mango studio doodle` opens the saved model for review.
+**Try Doodle in your browser** with `mango studio --doodle`. Select **Try Doodle**. You can stop the build and resume it later. For an existing project, `mango studio doodle` opens the saved model for review.
 
 **Review** explains what passed and what still needs checking. Choose **Technical details** for individual checks and measurements. **Files** lists downloads. Escape steps back one level. Stop the server with Ctrl+C.
 
@@ -99,7 +99,7 @@ Use **Ctrl+P** to cycle through installed providers before submitting a prompt. 
 
 ## Work on a project
 
-Projects are saved under `./robots/` in the directory where you run Mango. Use `-o PATH` to create one at a different location. The workspace shows recent projects from the current directory. In this checkout `robots/` is Git-ignored, so save projects and archives you want to keep separately.
+Projects are saved under `./robots/` in the directory where you run Mango. Use `-o PATH` to create one at a different location. The workspace shows recent projects from the current directory. Projects are ordinary folders, so back up the ones you want to keep.
 
 | Action | Example |
 | --- | --- |
@@ -131,7 +131,7 @@ echo "Design a line-following rover under 100 mm wide" | mango --provider claude
 
 The first supported pair is Pololu 2130 and 2135. Mango needs a declared driver slot, component record, wiring and a matching rectangular CAD envelope. If the part has custom geometry or lacks these records, use **Change this part** for an ordinary design revision. Generated boards represent clearance volumes. Inspect mounting and connector access separately.
 
-**Doodle Drive and Power.** For a working example, [prepare the local motor and driver models](milestones/M3.2.md#reproduce), then run `mango studio --cad-dir PATH`. Add `--power` with the regulator model for energy estimates. To offer the smaller driver board, [add its model](milestones/M3.2.md#change-motor-drivers-in-studio) before starting Studio. Choose **Build drive**.
+**Doodle Drive and Power.** These versions of Doodle use real Pololu motors and driver boards. Download the [manufacturer CAD files](#manufacturer-cad-files) into one folder, then run `mango studio --cad-dir PATH`. Add `--power` to include the voltage regulator and its energy estimates. Choose **Build drive**.
 
 Select the motor driver or a motor on the model, or choose it from **Explore parts**. The panel lists each part that fits there and what it would change. Mango checks it against the version on screen before anything is rebuilt. **Fits** says how many checks passed and which nets or encoder counts change. It also names what only the rebuild can check, such as mounting holes or wheel loads. **Can’t change** gives the first problem and no button. Choose **Change to Pololu 2135** or **Change both motors**. The robot you were reviewing stays on screen while Mango rebuilds, even if you reopen Studio. **Stop** keeps the change, and **Resume** finishes it.
 
@@ -139,23 +139,36 @@ In **Explore parts**, you can also type `Pololu 5135`, `try slower motors` or `u
 
 When the new version is ready, its card names the change, such as “Driver changed to Pololu 2135”. **Compare** shows what moved. For a driver that is the wiring, behind **Pin assignments**, and **Compare in 3D**. For motors it is the encoder counts and the simulated path. **Undo change** rebuilds the previous part as a new version. The camera stays where you left it across versions. If the rebuilt model fails a check, Studio opens that failed run with **Undo change**. You can also choose another part, starting from the version before the failed change. Earlier versions and their approvals stay in **History**. **Review → Drive motors** and **Review → Motor driver** open the same choices with downloads.
 
-Motor pair changes and vendor STEP replacements are specific to managed Doodle Drive and Power examples. Ordinary Doodle uses placeholder geometry. Local vendor models are included in project snapshots and approved ZIPs. Check redistribution terms before sharing. See [the measured comparison](milestones/M3.2.md#verified-swap).
+Motor pair changes and vendor STEP replacements are specific to managed Doodle Drive and Power examples. Ordinary Doodle uses placeholder geometry. Local vendor models are included in project snapshots and approved ZIPs. Check the manufacturer's terms before sharing them.
 
-Run `mango drive doodle` after the demo. It compares the exported design with a Pololu 5133 pair and a 2130 driver. **Expect a mismatch** on the original design. The motor exceeds the reserved space and has a different encoder scale. See the [reference study](milestones/M3.2.md) for vendor sources, local STEP reimport and report interpretation. No hardware is needed.
+Run `mango drive doodle` after the demo. It compares the exported design with a Pololu 5133 pair and a 2130 driver. **Expect a mismatch** on the original design. The motor exceeds the reserved space and has a different encoder scale. No hardware is needed.
 
-With the two local vendor files described in the study, run `mango --plain demo --cad-dir PATH` to build **Doodle Drive** in a separate project. Run `mango drive doodle-drive` to compare the result. Its 104 mm track and revised commands preserve the same 50 mm square target. The new project contains vendor CAD, including in its snapshots and archives. Keep those local pending rights review.
+With `motors.zip` and `driver.step` in a folder, run `mango --plain demo --cad-dir PATH` to build **Doodle Drive** in a separate project. Run `mango drive doodle-drive` to compare the result. Its 104 mm track and revised commands preserve the same 50 mm square target. The new project's snapshots and archives contain the manufacturer's CAD, so don't share them unless the manufacturer's terms allow it.
 
 Open **Wiring** in the generated review to inspect the 16 proposed nets. **Connections** lists individual pins and **Electrical analysis** separates motor current estimates from unresolved supply and load questions. Edit `extras/netlist.json` and run `mango build doodle-drive` to check a GPIO reassignment. The profile is specific to this drivetrain.
 
-For **Doodle Power**, add the [Pololu 4013 STEP model](https://www.pololu.com/product/4013/resources) as `regulator.step` alongside the two drive files. Run `mango --plain demo --cad-dir PATH --power`. The review compares pack current and converter losses at three assumed loads. The underlying inputs and limitations are in the [power study](milestones/M3.2.md#doodle-power).
+For **Doodle Power**, add `regulator.step` to the same folder and run `mango --plain demo --cad-dir PATH --power`. The review compares pack current and converter losses at three assumed loads.
 
-Open **Motion energy estimate** in the review for wheel speeds and pack current over one square. The [motion study](milestones/M3.2.md#motion-energy) explains the ramped model, editable assumptions and why a repeated-cycle runtime estimate depends heavily on the auxiliary current. Existing projects keep their original inputs.
+Open **Motion energy estimate** in the review for wheel speeds and pack current over one square. The review lists its assumptions. A runtime estimate over many squares depends heavily on the current the rest of the electronics draws. Existing projects keep their original inputs.
 
-New powered demos use the same estimated mass and weight distribution for [static balance](milestones/M3.2.md#static-balance) and motion energy. Changing the driver updates both estimates. Its uncertainty leads the result, so Studio offers **Review balance** to compare the estimated centre of mass against the wheel and glide support triangle. Masses without manufacturer evidence remain estimates.
+New powered demos use the same estimated mass and weight distribution for static balance and motion energy. Changing the driver updates both estimates. Its uncertainty leads the result, so Studio offers **Review balance** to compare the estimated centre of mass against the wheel and glide support triangle. Masses without manufacturer evidence remain estimates.
 
-Use `mango bom doodle-power` to inspect the cost table, or `mango bom doodle-drive --compare doodle-power` to see substitutions and affected checks. Add `--plain` for JSON. New runs with component records include `costs.csv` and `costs.json`. The [pricing guide](milestones/M3.2.md#costs-and-substitutions) explains how to supply your own listings. Prices are dated US estimates. Unpriced components remain visible.
+Use `mango bom doodle-power` to inspect the cost table, or `mango bom doodle-drive --compare doodle-power` to see substitutions and affected checks. Add `--plain` for JSON. New runs with component records include `costs.csv` and `costs.json`. To use your own prices, copy the [price book](../.agents/skills/mango/scripts/prices.json) to the project's `extras/prices.json`, keep the entries you want and rebuild. Each entry names the exact component and gives the seller, listing URL, date and unit price in US cents. Prices are dated US estimates. Unpriced components remain visible.
 
-Builds with component records now produce `quantities.csv` for grouped parts, consumables and tools alongside the per-instance `BOM.csv`. Both belong to the candidate. Proposed components stay visibly unverified.
+Builds with component records also produce `quantities.csv` for grouped parts, consumables and tools alongside the per-instance `BOM.csv`. Both belong to the candidate. Proposed components stay visibly unverified.
+
+### Manufacturer CAD files
+
+Mango doesn't ship the manufacturers' CAD files. Download them from Pololu and give them these names in one folder:
+
+| File | Part | Needed for |
+| --- | --- | --- |
+| `motors.zip` | Micro metal gearmotor family, side connector ([5133 resources](https://www.pololu.com/product/5133/resources)) | Doodle Drive and Power |
+| `driver.step` | 2130 DRV8833 motor driver carrier ([2130 resources](https://www.pololu.com/product/2130/resources)) | Doodle Drive and Power |
+| `driver-2135.step` | 2135 DRV8835 motor driver carrier ([STEP file](https://www.pololu.com/file/0J1537/drv8835-dual-motor-driver-carrier.step)) | Trying the smaller driver |
+| `regulator.step` | 4013 voltage regulator ([4013 resources](https://www.pololu.com/product/4013/resources)) | Doodle Power |
+
+Mango checks each file against a recorded fingerprint. If Pololu changes a file, Mango refuses it rather than build with different dimensions. The files stay on your computer, but they are copied into project snapshots and approved ZIPs.
 
 ## Run the controller virtually
 
@@ -191,7 +204,7 @@ The first group checks the control logic against an ideal robot whose wheels go 
 
 With `--out`, the new folder holds `controller.json` (what the controller runs, tied to the version it came from), `plant.json` (the motor model and where each number came from), `controller-report.json` and a CSV trace per case. Each trace row is one 10 ms tick: the state, each motor's target, requested and measured counts, its drive command, the bridge output and the level of every controller pin. Motor-model cases add a second trace with the robot's position, heading and wheel speeds. Swapping the 2130 for the 2135 changes only the pin columns. Swapping motors changes the counts.
 
-Nothing is changed in the project and no device is touched. A design without motion commands, wiring or a supported driver is refused with one reason. Doodle Drive has no recorded motor supply voltage, so it skips the motor model and its replay demonstrates control logic only. The motor model is an estimate: it leaves out gearbox inertia and backlash, wheel slip and battery sag. Loads, timing and polarity on real hardware remain unverified. Details are in the [M4 notes](milestones/M4.md#m4c--closed-loop-on-a-motor-model).
+Nothing is changed in the project and no device is touched. A design without motion commands, wiring or a supported driver is refused with one reason. Doodle Drive has no recorded motor supply voltage, so it skips the motor model and its replay demonstrates control logic only. The motor model is an estimate: it leaves out gearbox inertia and backlash, wheel slip and battery sag. Loads, timing and polarity on real hardware remain unverified.
 
 ## Generate firmware
 
@@ -225,15 +238,15 @@ A design whose controller is not a Raspberry Pi Pico, or whose pins the Pico can
 1. The provider returns a plan, a [geometry description](../src/mango/geometry.md) and a guide. Mango validates the response and uses a bundled Python model to build the geometry locally. Edit `plan.json` and `extras/geometry.json` to adjust parameters, component placement or features.
 2. A separate verifier reads the actual STEP assembly. It checks solid validity, interference, requested dimensions and gaps. Plans can also include a mass estimate and a printer volume. Failed measurements go back for targeted repairs with the original checks held fixed.
    A robot that moves can describe its joints, motors, wheels, ground contacts and tool in a `motion` section (plan format 2). The verifier compares each drive wheel with its declared axle, diameter and track, and checks that the contacts and tool lie on their parts with the robot resting on the ground. The plan also stores the timed motor commands, the target path from the request and any obstacles (plan format 3). Every build replays the commands in an ideal kinematic model and fails when the tool strays from the target, a joint passes its limits or a part comes too close to an obstacle. Collisions are judged on the exact solids, and the replay refines between samples so that a fast move cannot skip one. The run keeps `trajectory.svg`, a `trace.csv` and a `simulation.json` record, all covered by the candidate ID. A repair cannot move the target or the obstacles. In Studio, **Play motion** in Review replays that record: the parts move, the requested path is dashed and the simulated path is solid. Play, pause or drag the timeline. With the timeline focused, the arrow keys move 0.1 s, Shift with an arrow moves one sample, Page Up and Page Down jump between corners and failures, and Esc or **Back** returns to Review. When a motion check fails, **Show the failure** in Review opens playback at the moment it first failed. The parts involved are highlighted, the value is given against its limit and an obstacle it touched is outlined in red. That pose is exact even between saved samples. Playback reads the saved files only. Runs built before playback show the paths without moving parts until they are rebuilt, and runs built before exact failure poses show an interpolated pose, labelled as such.
-   Once real parts are chosen, `components.json` records what each part is: part number and revision, size, ratings, pins, mounting, the source of every number and who verified it. It also lists what the CAD leaves out, such as fasteners, wire, adhesive, shims and tools. Existing hand-authored records stay read-only. For supported drivers, a design request can also propose [component records and wiring](milestones/M3.2.md#inspection-cart). Only a person can verify them. Each build compares the records with the plan and the solids. A part larger than its modeled space, a wheel that differs from the drive's diameter or an encoder that differs from the commands fails the build. Proposed parts, estimates and unknown values stay open in the review.
+   Once real parts are chosen, `components.json` records what each part is: part number and revision, size, ratings, pins, mounting, the source of every number and who verified it. It also lists what the CAD leaves out, such as fasteners, wire, adhesive, shims and tools. Existing hand-authored records stay read-only. For supported drivers, a design request can also propose component records and wiring. Only a person can verify them. Each build compares the records with the plan and the solids. A part larger than its modeled space, a wheel that differs from the drive's diameter or an encoder that differs from the commands fails the build. Proposed parts, estimates and unknown values stay open in the review.
 3. Each build creates a numbered `runs/NNN/` snapshot. `review.md` opens with the same result as the terminal and Studio, then lists every check with the kind of evidence behind it. `preview.html` opens offline on the model with that result and a **Parts** list on request. The folder also includes `source/`, `assembly.step`, `BOM.csv` and `report.json`. Successful builds include oriented STLs in `print/` for designated print parts.
 4. After you approve a candidate, Mango rechecks its ID and file hashes and writes `releases/vNNN.zip` once. Edits require a fresh build and review. Physical tests stay open.
 
-Plans, geometry, reports and sessions record a `format_version`. Plans are now format 3, which Mango 0.3.0 and earlier refuse. Format 1 and 2 plans still open unchanged. Mango reads projects made by 0.1.0 as they are. Before first saving one in the current format, it copies the original files to `.mango/legacy/`. A project written by a newer Mango is refused, unchanged, with a request to upgrade. A design request survives interruption at any point. Its validated reply is saved before any project file changes, the remaining repair attempts and original checks carry across restarts, and `mango resume` finishes an interrupted save without another model call.
+Plans, geometry, reports and sessions record a `format_version`. Plans are now format 3, which earlier versions of Mango refuse. Format 1 and 2 plans still open unchanged. Mango reads projects made by 0.1.0 as they are. Before first saving one in the current format, it copies the original files to `.mango/legacy/`. A project written by a newer Mango is refused, unchanged, with a request to upgrade. A design request survives interruption at any point. Its validated reply is saved before any project file changes, the remaining repair attempts and original checks carry across restarts, and `mango resume` finishes an interrupted save without another model call.
 
 The CLI accepts text briefs. Geometry uses connected solids assembled from boxes, cylinders, cones and spheres, with rotations, additions and cuts. Printed parts still need slicing and fit checks. The motion replay is ideal. It cannot show wheel slip, motor load or balance, and the CAD checks cannot certify strength, electrical compatibility or real-world behavior. The [virtual controller](#run-the-controller-virtually) replays control logic against an ideal plant and a motor model estimated from published ratings, and [generated firmware](#generate-firmware) is checked against it on this computer only. Mango does not order parts, operate hardware or flash firmware.
 
-## Phase 0 skill and custom models
+## Use Mango from a coding agent
 
 For a sketch, existing CAD, custom build123d features or executable control simulations, use the [Mango skill](../.agents/skills/mango/SKILL.md) directly in your coding agent from this repo. For example, run `codex '$mango Design a palm-sized drawing robot around my 10 mm marker.'`
 
@@ -241,7 +254,7 @@ The skill and CLI share the [project format](../.agents/skills/mango/references/
 
 Doodle's demo replays its square in every build. The largest corner error is 0.12 mm in the ideal model, shown in `motion_corners` and `trajectory.svg`. [Doodle’s guide](../examples/doodle/guide.md) explains the counts, and `extras/square.py` checks that the plan sends the counts its controller derives. Traction, balance and marker pressure remain outside this ideal simulation. Doodle's `components.json` proposes its parts from the space the model reserves. Nothing is verified yet, so its purchased parts and the marker stay open in the review until real parts are chosen.
 
-## Development
+## Contribute
 
 ```sh
 uv sync --frozen --python 3.12
@@ -253,4 +266,4 @@ uv run --no-project --python 3.12 tools/smoke.py
 
 Tests use disposable workspaces, mock provider responses and real CAD exports. The suite includes terminal controls, cancellation, repair limits, approval integrity and the contents of the built distributions.
 
-`tools/smoke.py` builds the sdist and wheel and rejects missing resources or private files. It installs the wheel outside the checkout with no provider CLI on PATH, then runs the Doodle demo, a deliberate failure, a rebuild and an approval. Every log and a `smoke-report.json` stay in its work folder. Run checks locally while hosted CI is paused to conserve Actions minutes. The [development plan](PLAN.md) describes the milestones. Next come browser-based design jobs and firmware tested in simulation. A cross-platform desktop client follows. Physical development is deferred.
+`tools/smoke.py` builds the sdist and wheel and rejects missing resources or private files. It installs the wheel outside the checkout with no provider CLI on PATH, then runs the Doodle demo, a deliberate failure, a rebuild and an approval. Every log and a `smoke-report.json` stay in its work folder.

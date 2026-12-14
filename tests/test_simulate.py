@@ -1,4 +1,4 @@
-"""M2.2: replay motion commands. Analytical cases, the Phase 2 exit fixtures and the hinged flag."""
+"""Replay motion commands. Analytical cases, broken fixtures that must fail and the hinged flag."""
 
 import copy
 import json
@@ -111,7 +111,7 @@ class AnalyticalTests(unittest.TestCase):
             self.assertAlmostEqual(a, b, delta=simulate.REFINE)
         worst = checks["motion_corners"]["value"]
         self.assertLessEqual(worst, 1)
-        self.assertEqual(round(worst, 2), 0.12)  # The baseline square.py reported before M2.2
+        self.assertEqual(round(worst, 2), 0.12)  # What the original square.py reported
         self.assertAlmostEqual(result.metrics["motion_corners"]["closure_mm"], expected[-1], places=6)
 
 

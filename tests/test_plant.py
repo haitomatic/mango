@@ -1,4 +1,4 @@
-"""M4C motor model: physics against closed-form results, the shape check, and the closed loop on
+"""Motor model: physics against closed-form results, the shape check, and the closed loop on
 the Doodle drive.
 
 The plant is an estimate from published motor ratings. These tests check that it reproduces those
@@ -264,7 +264,7 @@ class ClosedLoopTests(unittest.TestCase):
         self.assertEqual((again, retraced), (report, traces))
 
     def test_the_old_controller_stalls_on_the_motor_model(self):
-        # The M4B rules (format 1: no friction compensation, boost or rest) stop short: the last
+        # The format 1 rules ( no friction compensation, boost or rest) stop short: the last
         # counts of a move need less duty than friction allows, and the wheel never gets there.
         contract, model, _, _ = self.studies["5133"]
         old = copy.deepcopy(contract)

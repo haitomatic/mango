@@ -1,6 +1,6 @@
 """Closed loop: the controller drives a modelled robot, and the robot's encoders answer.
 
-The M4A replay used an ideal plant that reaches every setpoint by the next tick. Here a separate
+The scenario replay uses an ideal plant that reaches every setpoint by the next tick. Here a separate
 plant keeps moving under drive. The controller samples the encoders at the start of each tick,
 and its drive holds until the next one. Nothing reads a clock or a device, so a case always gives
 the same trace.

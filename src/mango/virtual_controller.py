@@ -25,7 +25,7 @@ Order within one tick
    sign(c) (s + |c| (1000 - s) / 1000), rounded half up, so the smallest command still turns the
    motor. With no feed-forward and the actuator within tolerance, it holds still instead.
 
-Format 1 contracts have no start duty, tracking limit, boost or rest, and run as in M4A.
+Format 1 contracts have no start duty, tracking limit, boost or rest, and run as they always did.
 
 States: idle, running, done, cancelled, fault. Only start leaves idle. Only reset leaves done,
 cancelled or fault, and returns to idle. A fault keeps its first reason until reset.

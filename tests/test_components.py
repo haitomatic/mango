@@ -1,4 +1,4 @@
-"""M3.1: component records. Validation, checks against the plan and the solids, and Doodle's set."""
+"""Component records. Validation, checks against the plan and the solids, and Doodle's set."""
 
 import contextlib
 import copy

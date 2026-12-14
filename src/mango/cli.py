@@ -23,7 +23,7 @@ HELP = """Design
 
 Projects
   mango studio --cad-dir PATH     Try Doodle with local vendor CAD
-  mango studio --doodle [ID]       Try Doodle without signing in
+  mango studio --doodle [ID]      Try Doodle without signing in
   mango studio                    Design a robot in the browser
   mango studio --design ID        Reopen a browser design
   mango studio PROJECT            Open the read-only local 3D workspace

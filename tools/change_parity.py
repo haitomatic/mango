@@ -3,7 +3,7 @@
 
     uv run --frozen python tools/change_parity.py --cad-dir DIR --out DIR
 
-Follows the M3.2C exit test in docs/PLAN.md through the Studio job service, as the browser submits it:
+Drives the Studio job service the way the browser does:
 build, change the driver, change the motors, undo the motors, then undo the driver. A further driver
 change is stopped while the CAD helper runs, then resumed. Each resulting run is compared with a project
 built directly from the same selection. Only these may differ: timestamps, run and job IDs, the digests
@@ -11,7 +11,7 @@ derived from them, and the order in which OpenCASCADE writes colour styles into 
 must keep its geometry and colour. The approved ZIP after the driver change must hold only the selected
 geometry and wiring that matches its netlist.
 
-DIR for --cad-dir holds the licensed models described in docs/milestones/M3.2.md. Projects, timings and
+DIR for --cad-dir holds the manufacturer CAD files listed in docs/GUIDE.md. Projects, timings and
 parity.json are written under --out. The exit status is non-zero when a check fails.
 """
 

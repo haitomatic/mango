@@ -1,4 +1,4 @@
-"""M4B firmware generation: C source, host parity with the virtual controller, board binding,
+"""Firmware generation: C source, host parity with the virtual controller, board binding,
 safe saving and missing-dependency messages.
 
 The hand-written traces come from test_control (worked out from the rules and the TI truth

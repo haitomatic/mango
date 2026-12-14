@@ -1,4 +1,4 @@
-# M1.1 reproducible baseline: locked install, offline suite, wheel build, isolated demo and
+# Reproducible baseline: locked install, offline suite, wheel build, isolated demo and
 # archive inspection. No job signs in to a provider, opens a device or publishes anything.
 name: CI
 

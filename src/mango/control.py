@@ -11,7 +11,7 @@ Travel counts encoder counts, signed in each actuator's plan direction. A drive 
 signed permille of full PWM: positive drives the motor's winding 1 high and winding 2 low.
 That is the datasheet "forward" row when OUT1 feeds winding 1; crossed windings invert it.
 
-Format 2 adds what a real gearmotor needs, found on the M4C motor model: each actuator's
+Format 2 adds what a real gearmotor needs, found on the motor model in plant.py: each actuator's
 start_permille, the drive below which friction holds the motor still; policy.tracking_limit_counts,
 how far a wheel may stray from its setpoint before the controller stops; stall_boost_permille,
 extra drive that frees a wheel friction stops short of its target; and rest_between_moves, which
@@ -56,7 +56,7 @@ _ACTUATOR = {"id", "part", "channel", "polarity", "counts_per_rev", "no_load_cou
              "feedback", "start_permille"}
 _V1_ACTUATOR = _ACTUATOR - {"start_permille"}
 _V1_POLICY = POLICY.keys() - {"tracking_limit_counts", "stall_boost_permille", "rest_between_moves"}
-# What format 1 meant: the M4A policy, with none of the format 2 additions.
+# What format 1 meant: the first policy, with none of the format 2 additions.
 _V1_DEFAULTS = {"tracking_limit_counts": 0, "stall_boost_permille": 0, "rest_between_moves": False}
 _CANDIDATE = re.compile(r"[0-9]{3,}-[0-9a-f]{12}")
 _SHA = re.compile(r"[0-9a-f]{64}")

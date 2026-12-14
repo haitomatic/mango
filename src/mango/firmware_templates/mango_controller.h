@@ -20,7 +20,7 @@
  * 5. Friction compensation, where start[i] > 0: a nonzero command c becomes
  *    sign(c) (start + |c| (1000 - start) / 1000), rounded half up. With no feed-forward and
  *    the actuator within tolerance, the drive is zero.
- * Zero tracking, boost and start, and rest false, give the M4A controller exactly.
+ * Zero tracking, boost and start, and rest false, give the format 1 controller exactly.
  */
 #ifndef MANGO_CONTROLLER_H
 #define MANGO_CONTROLLER_H
