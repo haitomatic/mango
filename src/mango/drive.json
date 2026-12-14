@@ -13,7 +13,11 @@
     "nominal_v": 6,
     "stall_a_estimate": 0.67,
     "no_load_a": 0.07,
-    "encoder_counts_motor_rev": 12
+    "encoder_counts_motor_rev": 12,
+    "terminals": {
+      "M1": "winding_1", "M2": "winding_2", "VCC": "encoder_supply", "GND": "return",
+      "A": "encoder_a", "B": "encoder_b"
+    }
   },
   "compact_driver": {
     "number": "2135",

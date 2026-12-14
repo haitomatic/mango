@@ -1,4 +1,4 @@
-"""Local M3.2E acceptance check. Vendor models and resulting projects stay outside git."""
+"""Local M3.2E and M4A acceptance check. Vendor models and resulting projects stay outside git."""
 
 import argparse
 import asyncio
@@ -10,7 +10,7 @@ from collections import Counter
 from itertools import product
 from pathlib import Path
 
-from mango import DOODLE, reference_drive, runner, workflow
+from mango import DOODLE, control, control_replay, reference_drive, runner, workflow
 
 
 def require(condition, message):
@@ -179,6 +179,29 @@ def energy(run, motor, board, power):
     return dict(mass_g=balance["total_g"], energy_mwh=[round(x * 1000, 6) for x in result["energy_wh"]])
 
 
+def controller(project, candidate, board, power, draw, turn):
+    """Replay the candidate's controller. Expected travel and pins come from this file, not the contract."""
+    contract = control.from_run(project, candidate)
+    require(contract["source"]["candidate"] == candidate, "controller source")
+    require(contract["driver"]["control"] == ("in_in" if board == "2130" else "phase_enable"), "control scheme")
+    travel = [(m["counts"]["left_drive"], m["counts"]["right_drive"]) for m in contract["program"]]
+    require(travel == [(draw, draw), (-turn, turn)] * 4, "controller travel")
+    nets = endpoints(board, power)
+    for actuator, side in zip(contract["actuators"], ("left", "right")):
+        pins = [nets[f"{side}_control_{n}"][0] for n in (1, 2)]
+        encoders = [nets[f"{side}_encoder_{phase}"][1] for phase in "AB"]
+        require((actuator["control"], actuator["feedback"]) == (pins, encoders), f"{side} controller pins")
+    require(contract["supply"]["motor_v"] == (6 if power else None), "controller supply")
+    report, traces = control_replay.replay(contract)
+    require(report["result"] == "pass", "controller scenarios: " + ", ".join(
+        c["detail"] for s in report["scenarios"] for c in s["checks"] if c["result"] == "fail"))
+    nominal = control_replay.read(traces["traces/nominal.csv"])
+    pins = {pin for a in contract["actuators"] for pin in a["control"]}
+    behaviour = json.dumps([{k: v for k, v in row.items() if k not in pins} for row in nominal])
+    return dict(controller_scope=report["scope"], controller_contract=report["contract_sha256"][:12],
+                controller_motion=hashlib.sha256(behaviour.encode()).hexdigest()[:12])
+
+
 def audit(project, motor, board, power):
     reference_drive.validate_drive(project, workflow.session(project))
     snapshot = runner.snapshot(project)
@@ -195,8 +218,10 @@ def audit(project, motor, board, power):
                 "electrical_connections", "shim_space", "barrel"):
         require(checks[key]["status"] == "pass", key)
     ids = {p["id"] for p in plan["parts"]}
+    path = motion(run, plan, motor, checks)
     return dict(candidate=snapshot.candidate, **wiring(run, motor, board, power),
-                **bom(run, motor, board, power, ids), **motion(run, plan, motor, checks),
+                **bom(run, motor, board, power, ids), **path,
+                **controller(project, snapshot.candidate, board, power, path["draw"], path["turn"]),
                 **energy(run, motor, board, power), **geometry(run, board, power, checks, ids))
 
 
@@ -219,6 +244,11 @@ async def main(args):
             print(name, results[name], flush=True)
 
     await asyncio.gather(*(one(*case) for case in product(("5133", "5135"), ("2130", "2135"), (False, True))))
+    # A driver swap changes pin levels only: every other trace column must match.
+    for motor, profile in product(("5133", "5135"), ("drive", "power")):
+        pair = [results[f"{motor}-{board}-{profile}"] for board in ("2130", "2135")]
+        if all("error" not in row for row in pair) and pair[0]["controller_motion"] != pair[1]["controller_motion"]:
+            pair[1]["error"] = f"controller behaviour differs from the 2130 {profile} build"
     (args.out / "matrix.json").write_text(json.dumps(results, indent=2, sort_keys=True) + "\n")
     return int(any("error" in row for row in results.values()))
 

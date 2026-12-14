@@ -113,6 +113,7 @@ Projects are saved under `./robots/` in the directory where you run Mango. Use `
 | Check whether the candidate still matches the files | `mango status doodle` |
 | Archive a specific reviewed candidate | `mango approve doodle CANDIDATE_ID` |
 | Drop an unfinished change request | `mango discard doodle` |
+| Replay the motor controller on a virtual clock | `mango control doodle-power --out control-files` |
 
 A result shows one finding and up to three actions. **Review** lists every check, the files and earlier runs, and is the only place **Approve** appears. An unfinished change shows as **pending** in `list`, `status` and `review`, and approval waits until it is finished or discarded. That way an earlier candidate cannot pass for the change. `review` also lists earlier runs and their IDs. Only one Mango process changes a project at a time. A second one stops with a conflict instead of waiting or overwriting.
 
@@ -155,6 +156,32 @@ Use `mango bom doodle-power` to inspect the cost table, or `mango bom doodle-dri
 
 Builds with component records now produce `quantities.csv` for grouped parts, consumables and tools alongside the per-instance `BOM.csv`. Both belong to the candidate. Proposed components stay visibly unverified.
 
+## Run the controller virtually
+
+A wired design with motors, a supported driver board and encoders can run its controller on a virtual clock. Build Doodle Drive or Doodle Power first (see above), then run:
+
+```sh
+mango control doodle-power
+mango control doodle-power --out control-files
+```
+
+Mango reads the latest reviewed version and checks its files against the run record. From the saved plan, parts and wiring it works out which driver channel and pins move each wheel, how many encoder counts each move needs and how the board is controlled. Then it replays six short cases and prints one line for each:
+
+```text
+Controller  002-7b77ded030cc  ·  2130 IN/IN  ·  10 ms clock
+  pass  Starts idle with every motor stopped
+  pass  Runs the plan: 8 moves in 8 s, every motor on target
+  pass  Runs draw, stops, then reverses it
+  pass  Cancel stops every motor at once
+  pass  A fault stops every motor and holds until reset
+  pass  A silent motor sensor stops the robot within 100 ms
+Simulated with an ideal plant. Rotation sense, loads and real timing are unverified.
+```
+
+With `--out`, the new folder holds `controller.json` (what the controller runs, tied to the version it came from), `controller-report.json` and a CSV trace per case. Each trace row is one 10 ms tick: the state, each motor's target, requested and measured counts, its drive command, the bridge output and the level of every controller pin. Swapping the 2130 for the 2135 changes only the pin columns. Swapping motors changes the counts.
+
+Nothing is changed in the project and no device is touched. A design without motion commands, wiring or a supported driver is refused with one reason. Doodle Drive has no recorded motor supply voltage, so its replay demonstrates control logic only. The replay assumes each wheel reaches its requested count by the next tick. Slip, loads, timing and polarity on real hardware remain unverified. Details are in the [M4 notes](milestones/M4.md).
+
 ## What Mango checks
 
 1. The provider returns a plan, a [geometry description](../src/mango/geometry.md) and a guide. Mango validates the response and uses a bundled Python model to build the geometry locally. Edit `plan.json` and `extras/geometry.json` to adjust parameters, component placement or features.
@@ -166,7 +193,7 @@ Builds with component records now produce `quantities.csv` for grouped parts, co
 
 Plans, geometry, reports and sessions record a `format_version`. Plans are now format 3, which Mango 0.3.0 and earlier refuse. Format 1 and 2 plans still open unchanged. Mango reads projects made by 0.1.0 as they are. Before first saving one in the current format, it copies the original files to `.mango/legacy/`. A project written by a newer Mango is refused, unchanged, with a request to upgrade. A design request survives interruption at any point. Its validated reply is saved before any project file changes, the remaining repair attempts and original checks carry across restarts, and `mango resume` finishes an interrupted save without another model call.
 
-The CLI accepts text briefs. Geometry uses connected solids assembled from boxes, cylinders, cones and spheres, with rotations, additions and cuts. Printed parts still need slicing and fit checks. The motion replay is ideal. It cannot show wheel slip, motor load or balance, and the CAD checks cannot certify strength, electrical compatibility or real-world behavior. Mango does not order parts, operate hardware or flash firmware.
+The CLI accepts text briefs. Geometry uses connected solids assembled from boxes, cylinders, cones and spheres, with rotations, additions and cuts. Printed parts still need slicing and fit checks. The motion replay is ideal. It cannot show wheel slip, motor load or balance, and the CAD checks cannot certify strength, electrical compatibility or real-world behavior. The [virtual controller](#run-the-controller-virtually) replays control logic against an ideal plant. Mango does not order parts, operate hardware or flash firmware.
 
 ## Phase 0 skill and custom models
 
