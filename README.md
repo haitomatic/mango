@@ -77,3 +77,7 @@ cd mango
 uv sync --python 3.12
 uv run python tools/parallel_tests.py
 ```
+
+## License
+
+Mango is released under the [Apache License 2.0](LICENSE).

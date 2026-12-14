@@ -7,6 +7,8 @@ name = "mango-robotics"
 version = "0.3.0"
 description = "Describe a robot in plain words and get a checked 3D design with the files to build it"
 readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
 requires-python = ">=3.11,<3.14"
 dependencies = ["textual>=6,<9", "build123d==0.11.1"]
 
@@ -30,4 +32,4 @@ only-include = ["src/mango", ".agents/skills/mango", "examples/doodle"]
 "examples/doodle" = "mango/doodle"
 
 [tool.hatch.build.targets.sdist]
-include = ["src/mango", ".agents/skills/mango", "examples/doodle", "tests", "tools", "README.md", "pyproject.toml"]
+include = ["src/mango", ".agents/skills/mango", "examples/doodle", "tests", "tools", "README.md", "LICENSE", "NOTICE", "pyproject.toml"]
