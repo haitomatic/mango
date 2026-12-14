@@ -27,8 +27,9 @@ def api(project, trial=None):
             defaults = {"Origin": origin, "Content-Type": "application/json"}
             if trial:
                 defaults["X-Mango-Token"] = trial.token
+            payload = body if body is None or isinstance(body, bytes) else json.dumps(body)
             conn.request("GET" if body is None else "POST", urlsplit(url).path + route,
-                         None if body is None else json.dumps(body), {**defaults, **headers})
+                         payload, {**defaults, **headers})
             res = conn.getresponse()
             data = res.read()
             if res.getheader("Content-Type") == "application/json":
@@ -203,6 +204,36 @@ class TransportTests(unittest.TestCase):
             generate.assert_not_called()
         with managed(demo["workspace"], root=self.root) as reopened:
             self.assertEqual(reopened.call(reopened.read, "jobs/session")["job"], first["job"])
+
+    def test_reference_is_local_to_design_session(self):
+        import hashlib
+        from unittest.mock import patch
+        from PIL import Image
+        from mango.design_jobs import Design
+
+        image = io.BytesIO()
+        Image.new("RGB", (48, 32)).save(image, "PNG")
+        data = image.getvalue()
+        route = "jobs/reference/png"
+        headers = {"Content-Type": "application/octet-stream"}
+        with managed(root=self.root, design=Design()) as trial, api(trial.project, trial) as call:
+            before = list(trial.project.rglob("*"))
+            with patch("mango.providers.generate") as generate:
+                status, result = call(route, data, **headers)
+                self.assertEqual(status, 200)
+                self.assertEqual(result["pixels"], [48, 32])
+                self.assertEqual(result["sha256"], hashlib.sha256(data).hexdigest())
+                self.assertEqual(result["status"], "pending")
+                self.assertEqual(call(route, data, **{**headers, "X-Mango-Token": "wrong"})[0], 403)
+                self.assertEqual(call(route, b"broken", **headers)[0], 400)
+                self.assertEqual(call(route, {"path": "/tmp/local.png"})[0], 400)
+                with patch("mango.reference.MAX_BYTES", 10):
+                    self.assertEqual(call(route, data, **headers)[0], 413)
+                generate.assert_not_called()
+            self.assertEqual(list(trial.project.rglob("*")), before)
+            self.assertIsNone(trial.call(trial.jobs.latest_job))
+        with managed(root=self.root) as demo, api(demo.project, demo) as call:
+            self.assertEqual(call(route, data, **headers)[0], 400)
 
     def test_design_session(self):
         from unittest.mock import patch

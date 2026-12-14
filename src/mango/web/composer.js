@@ -1,3 +1,4 @@
+import { referenceTool } from "./reference.js";
 import { partRequests } from "./drive.js";
 import { viewport } from "./viewport.js";
 
@@ -66,6 +67,7 @@ export async function design({ openRun, current, setBusy, highlight, compare, ch
   message.hidden = true;
   document.querySelector("canvas").style.visibility = "hidden";
   let token, stream, action, lastJob, correction;
+  const reference = referenceTool(input, () => token);
   let previewModel;
   let previewCamera;
   let providerAvailable = false;
@@ -159,6 +161,7 @@ export async function design({ openRun, current, setBusy, highlight, compare, ch
     status.textContent = text;
     status.hidden = editing;
     input.hidden = input.disabled = !editing;
+    reference.hidden = !editing;
     submit.textContent = label;
     submit.disabled = !label;
     submit.hidden = !label;

@@ -32,7 +32,11 @@ Unsent drafts are best effort in the current browser tab. A private window, a di
 
 ## Check a reference locally
 
-Use a PNG or JPEG sketch, a photo, or a STEP model. Start with `mango reference sketch.png` to inspect the file. For a drawing, give the real width across the **entire image**, including any margins. Use `mm`, `cm` or `in`. If you know only the width of one part, crop to its edges first. A perspective photo cannot establish exact dimensions from one measurement.
+In **Studio**, select **+** beside the prompt and choose a PNG, JPEG or STEP file. For a drawing, drag the two points onto a known length and enter its measurement. Use the arrow keys to move a focused point, or Shift with an arrow for larger steps. The result estimates the span of the entire image. For STEP, Studio reads the model’s outer dimensions directly.
+
+Describe what the file shows and choose **Add to prompt** to insert just the description and dimensions. Review the text before choosing **Create** or **Update**. That sends the prompt to your selected provider. The original file stays local. Closing the measuring window keeps the selection in this tab until you remove it, add the text or reload. To discard text already added, edit the prompt.
+
+In the **terminal**, start with `mango reference sketch.png` to inspect the file. For a drawing, give the real width across the **entire image**, including any margins. Use `mm`, `cm` or `in`. If you know only the width of one part, crop to its edges first. A perspective photo cannot establish exact dimensions from one measurement.
 
 ```sh
 mango reference sketch.png --width 120mm --meaning "Top view of the chassis" --out chassis.json

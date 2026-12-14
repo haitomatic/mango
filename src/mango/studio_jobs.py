@@ -232,13 +232,20 @@ class Transport:
         if len(tokens) != 1 or not secrets.compare_digest(tokens[0].encode(), self.token.encode()):
             handler.send_error(403)
             return
+        reference_route = re.fullmatch(r"jobs/reference/(png|jpeg|step)", route) if self.design else None
+        mime = "application/octet-stream" if reference_route else "application/json"
+        limit = 16384 if self.design else LIMIT
+        if reference_route:
+            from . import reference
+
+            limit = reference.MAX_BYTES
         lengths = headers.get_all("Content-Length", [])
         if (len(lengths) != 1 or not re.fullmatch(r"[0-9]{1,8}", lengths[0])
-                or "Transfer-Encoding" in headers or headers.get_content_type() != "application/json"):
+                or "Transfer-Encoding" in headers or headers.get_content_type() != mime):
             handler.send_error(400)
             return
         size = int(lengths[0])
-        if size > (16384 if self.design else LIMIT):
+        if size > limit:
             handler.send_error(413)
             return
         try:
@@ -246,6 +253,9 @@ class Transport:
             data = handler.rfile.read(size)
             if len(data) != size:
                 raise ValueError
+            if reference_route:
+                record = reference.inspect_bytes(data, "." + reference_route[1])
+                return handler.reply(json.dumps(record).encode())
             body = json.loads(data.decode("utf-8"))
             if route in {"jobs/approve", "jobs/bundle"}:
                 download = route == "jobs/bundle"

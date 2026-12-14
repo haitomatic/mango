@@ -53,16 +53,21 @@ def step_dimensions(data):
 
 
 def inspect(path: Path, *, width=None, meaning=None):
-    kind = {".png": "PNG", ".jpg": "JPEG", ".jpeg": "JPEG", ".stp": "STEP", ".step": "STEP"}.get(
-        path.suffix.lower())
-    if not kind:
-        raise ValueError("Choose a PNG, JPEG or STEP file.")
     if path.is_symlink() or not path.is_file():
         raise ValueError("Choose a local file, not a link or directory.")
-    if meaning is not None and not meaning.strip():
-        raise ValueError("Describe what the reference represents.")
     with path.open("rb") as stream:
         data = stream.read(MAX_BYTES + 1)
+    return inspect_bytes(data, path.suffix, width=width, meaning=meaning)
+
+
+def inspect_bytes(data, suffix, *, width=None, meaning=None):
+    """Use the same immutable bytes for validation, measurement and hashing."""
+    kind = {".png": "PNG", ".jpg": "JPEG", ".jpeg": "JPEG", ".stp": "STEP", ".step": "STEP"}.get(
+        suffix.lower())
+    if not kind:
+        raise ValueError("Choose a PNG, JPEG or STEP file.")
+    if meaning is not None and not meaning.strip():
+        raise ValueError("Describe what the reference represents.")
     if len(data) > MAX_BYTES:
         raise ValueError("Choose a file no larger than 64 MiB.")
     record = {

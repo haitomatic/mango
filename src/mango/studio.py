@@ -17,6 +17,7 @@ ASSETS = Path(__file__).parent / "web"
 STATIC = {
     "": ("index.html", "text/html"),
     "studio.css": ("studio.css", "text/css"),
+    "reference.js": ("reference.js", "text/javascript"),
     "composer.js": ("composer.js", "text/javascript"),
     "studio.js": ("studio.js", "text/javascript"),
     "drive.js": ("drive.js", "text/javascript"),
