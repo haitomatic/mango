@@ -2,6 +2,7 @@
 
 from dataclasses import asdict, dataclass
 from html import escape
+import re
 
 PROFILE = "doodle-drive-v1"
 POWER = "doodle-power-v1"
@@ -138,8 +139,41 @@ def scalar(record, key):
     return prop.get("value")
 
 
+PROJECT = "project-v1"
+
+
+def project_connections(data, records):
+    """Check a project netlist against resolved component instances, without a fixed board layout."""
+    if (not isinstance(data, dict) or data.keys() != {"format_version", "profile", "nets"}
+            or type(data["format_version"]) is not int or data["format_version"] != 1
+            or data["profile"] != PROJECT or not isinstance(data["nets"], dict) or not data["nets"]):
+        raise ValueError("Expected project-v1 wiring with named nets")
+    pins = {part + "." + pin["id"] for item in records["components"]
+            for part in item["parts"] for pin in item["pins"]}
+    used = {}
+    for name, endpoints in data["nets"].items():
+        if (not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", name)
+                or not isinstance(endpoints, list) or len(endpoints) < 2):
+            raise ValueError(f"Expected a named net with at least two endpoints for {name}")
+        for endpoint in endpoints:
+            if not isinstance(endpoint, str) or endpoint not in pins:
+                raise ValueError(f"Unknown pin {endpoint} on {name}")
+            if endpoint in used:
+                raise ValueError(f"Pin {endpoint} repeated on {used[endpoint]} and {name}")
+            used[endpoint] = name
+    return used
+
+
 def analyze(data, records, plan):
     """Use validated, unit-normalized component records. Unknowns never count as zero."""
+    if isinstance(data, dict) and data.get("profile") == PROJECT:
+        if not records:
+            raise ValueError("Project wiring requires components.json")
+        used = project_connections(data, records)
+        review = Finding("electrical_connections", "manual",
+                         f"{len(used)} endpoints map to declared pins. Review power, loads and signal behavior.",
+                         None)
+        return {"format_version": 1, "profile": PROJECT, "nets": data["nets"], "checks": [asdict(review)]}
     if not records or "R2" not in {r["id"] for r in plan["requirements"]}:
         raise ValueError("Doodle Drive netlist requires components.json and R2")
     instances = {part: item for item in records["components"] for part in item["parts"]}

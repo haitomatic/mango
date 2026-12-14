@@ -317,7 +317,7 @@ class RebuildTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_a_failed_rebuild_stays_inspectable_and_can_be_undone(self):
         self.builds.fail = lambda plan: ("driver to controller measured 4.77 mm (min 5 mm)"
-                                         if "driver_x" in plan["parameters"] else None)
+                                         if plan["parameters"].get("driver_x") == 24.27 else None)
         job, event = await self.change("driver", "2135")
         self.assertEqual(event.state, "failed")
         failed = runner.snapshot(self.project)
@@ -373,7 +373,7 @@ class RebuildTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(reference_drive.preserved(files["base"], files["driver"], "motor"), ["driver selection"])
         moved = json.loads(json.dumps(files["driver"]))
         moved["motion"]["target"]["tolerance"] = 2
-        with patch.object(reference_drive, "inputs", lambda *a: {"plan.json": json.dumps(moved)}):
+        with patch.object(reference_drive, "inputs", return_value={"plan.json": json.dumps(moved)}):
             with self.assertRaisesRegex(Conflict, "would also change the target and tolerance"):
                 Doodle.check_preserved(self.project, self.first, workflow.session(self.project), "driver", "2135")
 
@@ -456,7 +456,7 @@ class StudioUndoTests(unittest.TestCase):
 
     def test_a_failed_change_offers_undo_from_its_base(self):
         first = self.candidate()
-        self.builds.fail = lambda plan: "driver far" if "driver_x" in plan["parameters"] else None
+        self.builds.fail = lambda plan: "driver far" if plan["parameters"].get("driver_x") == 24.27 else None
         job = self.post({"driver": "2135", "base": first})
         self.assertEqual(self.finish(job)["state"], "failed")
         change = self.call("jobs/session")[1]["change"]

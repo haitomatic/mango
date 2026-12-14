@@ -1,0 +1,19 @@
+{
+  "format_version": 1,
+  "units": "mm",
+  "frames": {"tray_face":"Upper tray face, origin at its centre. X right and Y forward."},
+  "slots": [{
+    "id":"bridge", "accepts":"motor_driver", "frame":"tray_face", "requirement":"R3",
+    "datum":[-18,12], "volume":[14,22,4], "rotations":[0], "mounting_holes":null,
+    "controls":["in_in","phase_enable"],
+    "clearances":[{"to":"cpu","min":6,"requirement":"R2"}],
+    "signals":{
+      "return":"ground","motor_supply":"traction","logic_supply":"logic",
+      "a.control_1":"port_dir","a.control_2":"port_pwm",
+      "b.control_1":"starboard_dir","b.control_2":"starboard_pwm",
+      "a.output_1":"port_plus","a.output_2":"port_minus",
+      "b.output_1":"starboard_plus","b.output_2":"starboard_minus"
+    },
+    "optional":["logic_supply"]
+  }]
+}

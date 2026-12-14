@@ -291,6 +291,24 @@ class StudioProposalTests(unittest.TestCase):
         self.assertEqual(self.call("jobs/proposal/motor/5135"), (status, motors))
         self.assertEqual(self.state(), before)
 
+    def test_edited_inputs_are_distinct_from_a_stale_tab(self):
+        change = {"request": "swap", "driver": "2135", "base": "001-" + "0" * 12}
+        self.assertEqual(self.call("jobs", change), (409, {"reason": "stale"}))
+        (self.project / "guide.md").write_text("A private edit")
+        before = self.state()
+        self.assertEqual(self.call("jobs", {**change, "base": self.candidate}), (409, {"reason": "inputs"}))
+        self.assertEqual(self.state(), before)
+
+    def test_motor_preview_skips_mesh_decoding_but_still_checks_the_hash(self):
+        from unittest.mock import patch
+
+        with patch.object(proposal, "_bounds", side_effect=AssertionError("unexpected mesh decode")):
+            result = reference_drive.propose_motor(self.project, self.candidate, "5135")
+            self.assertEqual(result["status"], "ready")
+            (self.project / "runs/001/preview.html").write_bytes(b"changed")
+            with self.assertRaisesRegex(ValueError, "preview.html differs"):
+                reference_drive.propose_motor(self.project, self.candidate, "5135")
+
     def test_rejected_change_leaves_everything_unchanged(self):
         from unittest.mock import patch
 
@@ -302,7 +320,8 @@ class StudioProposalTests(unittest.TestCase):
                           side_effect=lambda n: oversized if n == "2135" else self.fixture(board=n)["driver"]):
             status, result = self.call("jobs/proposal/driver/2135")
             self.assertEqual((result["status"], result["first"]["id"], result["alternative"]), ("blocked", "fit", None))
-            self.assertEqual(self.call("jobs", {"request": "swap", "driver": "2135", "base": self.candidate})[0], 409)
+            self.assertEqual(self.call("jobs", {"request": "swap", "driver": "2135", "base": self.candidate}),
+                             (409, {"reason": "blocked"}))
         slow = {**self.fixture("5135")["motor"], "no_load_rpm": 30}
         with patch.object(reference_drive, "catalog", side_effect=lambda number="5133", board="2130": {
                 **self.fixture(number, board=board), "motor": slow if number == "5135"

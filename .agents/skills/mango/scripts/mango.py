@@ -368,12 +368,14 @@ def build(project):
             require(not taken, f"Rename check {', '.join(sorted(taken))}. Electrical rows use that ID")
             checks.extend(rows)
         balance_path = source / "extras" / "balance.json"
+        balance_report = None
         if balance_path.exists():
             import balance
 
             require(simulation and records, "Balance requires motion and component records")
             require(all(r["id"] != "static_balance" for r in checks), "Rename the static_balance check")
             result = balance.analyze(load(balance_path), parts, records, simulation.replay)
+            balance_report = result
             dump(run / "balance.json", result)
             detail = "Missing masses for " + ", ".join(result["missing"])
             if not result["missing"]:
@@ -387,7 +389,7 @@ def build(project):
 
             require(simulation and records, "motion-load.json needs a motion replay and component records")
             require(all(r["id"] != "motion_energy" for r in checks), "Rename the motion_energy check")
-            motion_energy, phases = energy.analyze(load(load_path), simulation.replay, records, electrical)
+            motion_energy, phases = energy.analyze(load(load_path), simulation.replay, records, electrical, balance=balance_report)
             dump(run / "energy.json", motion_energy)
             if phases:
                 columns = tuple(phases[0])

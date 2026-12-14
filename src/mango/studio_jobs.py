@@ -9,8 +9,8 @@ from contextlib import ExitStack, contextmanager, suppress
 from dataclasses import asdict
 from pathlib import Path
 
-from . import drive, reference_drive, studio_release, workflow
-from .doodle_jobs import Doodle
+from . import board_change, drive, reference_drive, studio_release, workflow
+from .doodle_jobs import Doodle, DriveConflict
 from .jobs import Command, Conflict, Jobs
 
 ID = r"[0-9a-f]{32}"
@@ -67,6 +67,14 @@ class Transport:
             if self.design:
                 state = workflow.session(self.project)
                 session["workspace"] = self.workspace.name
+                with suppress(ValueError, OSError, KeyError, TypeError):
+                    slots = board_change.choices(self.project, state)
+                    if slots:
+                        session["slots"] = slots
+                        session["drivers"] = drive.drivers()
+                        change = state.get("board_change")
+                        if change and change["operation"] == "swap" and session["job"] == state.get("attempt"):
+                            session["undoBoard"] = state["attempt"]
                 session["turns"] = state.get("turns", [])
                 session["replies"] = state.get("replies", {})
                 try:
@@ -91,6 +99,17 @@ class Transport:
                 if state.get("change"):  # Being rebuilt. Studio keeps the base run on screen meanwhile.
                     session["pending"] = {key: state["change"].get(key) for key in fields[1:6]}
             return session
+        match = re.fullmatch(r"jobs/board/([A-Za-z0-9_-]{1,64})/([0-9]{1,12})", route)
+        if self.design and match:
+            part, number = match.groups()
+            state = workflow.session(self.project)
+            if part not in board_change.choices(self.project, state):
+                raise KeyError
+            candidate = self.design.candidate(self.project)
+            if not candidate:
+                raise KeyError
+            check, _ = board_change.preview(self.project, candidate, part, number)
+            return check
         match = re.fullmatch(r"jobs/proposal/(driver|motor)/([0-9A-Za-z_-]{1,64})", route)
         if match:
             # Checks the newest reviewed run. Reading it never writes or starts work.
@@ -134,7 +153,15 @@ class Transport:
         prompt, base, part, attempt, check = "", "", "", "", ""
         if not isinstance(body, dict):
             raise ValueError
-        if self.design and not operation:
+        if self.design and not operation and "board" in body:
+            fields.update(("board", "part", "base"))
+            prompt, part, base = body["board"], body.get("part"), body.get("base")
+            drive.driver(prompt)
+            if (not workflow.schema.identifier(part) or not isinstance(base, str)
+                    or not re.fullmatch(r"[0-9]{3,}-[a-f0-9]{12}", base)):
+                raise ValueError
+            operation = "swap"
+        elif self.design and not operation and "undo" not in body:
             fields.add("prompt")
             prompt = body.get("prompt")
             if (not isinstance(prompt, str) or not prompt.strip() or len(prompt) > 3000
@@ -227,6 +254,8 @@ class Transport:
                     return handler.reply(result, "application/zip", f"v{body['candidate'].split('-')[0]}.zip")
                 return handler.reply(json.dumps(result).encode())
             result = self.call(self.submit, route, body)
+        except DriveConflict as exc:
+            handler.reply(json.dumps({"reason": exc.reason}).encode(), status=409)
         except (Conflict, workflow.locks.Busy):
             handler.send_error(409)
         except KeyError:

@@ -1,0 +1,258 @@
+{
+  "components": {
+    "format_version": 1,
+    "sources": [
+      {
+        "id": "scenario",
+        "kind": "estimate",
+        "date": "2026-12-13",
+        "note": "Synthetic power assumptions for the inspection cart fixture."
+      }
+    ],
+    "components": [
+      {
+        "id": "tray",
+        "name": "Tray",
+        "kind": "printed",
+        "parts": [
+          "tray"
+        ]
+      },
+      {
+        "id": "left",
+        "name": "Left wheel",
+        "kind": "purchased",
+        "parts": [
+          "left"
+        ]
+      },
+      {
+        "id": "right",
+        "name": "Right wheel",
+        "kind": "purchased",
+        "parts": [
+          "right"
+        ]
+      },
+      {
+        "id": "port",
+        "name": "Left motor",
+        "kind": "purchased",
+        "parts": [
+          "port"
+        ],
+        "pins": [
+          {
+            "id": "M1",
+            "function": "port_plus"
+          },
+          {
+            "id": "M2",
+            "function": "port_minus"
+          }
+        ]
+      },
+      {
+        "id": "starboard",
+        "name": "Right motor",
+        "kind": "purchased",
+        "parts": [
+          "starboard"
+        ],
+        "pins": [
+          {
+            "id": "M1",
+            "function": "starboard_plus"
+          },
+          {
+            "id": "M2",
+            "function": "starboard_minus"
+          }
+        ]
+      },
+      {
+        "id": "bridge",
+        "name": "Motor carrier",
+        "kind": "purchased",
+        "parts": [
+          "bridge"
+        ],
+        "pins": [
+          {
+            "id": "GND",
+            "function": "ground"
+          },
+          {
+            "id": "VIN",
+            "function": "traction"
+          },
+          {
+            "id": "AIN1",
+            "function": "port_dir"
+          },
+          {
+            "id": "AIN2",
+            "function": "port_pwm"
+          },
+          {
+            "id": "BIN1",
+            "function": "starboard_dir"
+          },
+          {
+            "id": "BIN2",
+            "function": "starboard_pwm"
+          },
+          {
+            "id": "AOUT1",
+            "function": "port_plus"
+          },
+          {
+            "id": "AOUT2",
+            "function": "port_minus"
+          },
+          {
+            "id": "BOUT1",
+            "function": "starboard_plus"
+          },
+          {
+            "id": "BOUT2",
+            "function": "starboard_minus"
+          }
+        ],
+        "part_number": "2130"
+      },
+      {
+        "id": "cpu",
+        "name": "Controller",
+        "kind": "purchased",
+        "parts": [
+          "cpu"
+        ],
+        "pins": [
+          {
+            "id": "GND",
+            "function": "ground"
+          },
+          {
+            "id": "3V3",
+            "function": "logic"
+          },
+          {
+            "id": "GP14",
+            "function": "port_dir"
+          },
+          {
+            "id": "GP15",
+            "function": "port_pwm"
+          },
+          {
+            "id": "GP10",
+            "function": "starboard_dir"
+          },
+          {
+            "id": "GP11",
+            "function": "starboard_pwm"
+          }
+        ],
+        "properties": {
+          "logic_voltage": {
+            "value": 3300,
+            "unit": "mV",
+            "source": "scenario"
+          }
+        }
+      },
+      {
+        "id": "camera",
+        "name": "Camera",
+        "kind": "purchased",
+        "parts": [
+          "camera"
+        ],
+        "pins": [
+          {
+            "id": "VCC",
+            "function": "logic"
+          }
+        ]
+      },
+      {
+        "id": "pack",
+        "name": "Battery",
+        "kind": "purchased",
+        "parts": [
+          "pack"
+        ],
+        "pins": [
+          {
+            "id": "GND",
+            "function": "ground"
+          },
+          {
+            "id": "OUT",
+            "function": "traction"
+          }
+        ],
+        "properties": {
+          "voltage": {
+            "min": 4.8,
+            "max": 6,
+            "unit": "V",
+            "source": "scenario"
+          }
+        }
+      }
+    ]
+  },
+  "netlist": {
+    "format_version": 1,
+    "profile": "project-v1",
+    "nets": {
+      "ground": [
+        "pack.GND",
+        "cpu.GND",
+        "bridge.GND"
+      ],
+      "traction": [
+        "pack.OUT",
+        "bridge.VIN"
+      ],
+      "logic": [
+        "cpu.3V3",
+        "camera.VCC"
+      ],
+      "port_dir": [
+        "cpu.GP14",
+        "bridge.AIN1"
+      ],
+      "port_pwm": [
+        "cpu.GP15",
+        "bridge.AIN2"
+      ],
+      "starboard_dir": [
+        "cpu.GP10",
+        "bridge.BIN1"
+      ],
+      "starboard_pwm": [
+        "cpu.GP11",
+        "bridge.BIN2"
+      ],
+      "port_plus": [
+        "bridge.AOUT1",
+        "port.M1"
+      ],
+      "port_minus": [
+        "bridge.AOUT2",
+        "port.M2"
+      ],
+      "starboard_plus": [
+        "bridge.BOUT1",
+        "starboard.M1"
+      ],
+      "starboard_minus": [
+        "bridge.BOUT2",
+        "starboard.M2"
+      ]
+    }
+  }
+}

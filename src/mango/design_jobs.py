@@ -2,7 +2,7 @@
 
 import json
 
-from . import runner, workflow
+from . import board_change, runner, workflow
 from .jobs import Conflict, Paused, Stage
 
 
@@ -33,7 +33,7 @@ class WorkflowAdapter:
         if report.get("attempt") != job:
             return None
         if state.get("phase") in self.phases:
-            workflow.write_session(project, {**state, "phase": "done"})
+            workflow.finish_run(project, state, result)
         return result.run.name
 
     async def execute(self, project, job, command, progress):
@@ -95,6 +95,7 @@ def selected_part(project, part_id):
 
 
 class Design(WorkflowAdapter):
+    supports_swap = True
     kinds = ("design", "revision")
     phases = ("design", "publish", "build")
 
@@ -125,15 +126,19 @@ class Design(WorkflowAdapter):
             if state.get("phase") in {"design", "build"}:
                 if state.get("inputs") != workflow.digests(project):
                     raise Conflict("Project changed since the request was saved")
-        elif command.operation == "undo":
-            raise Conflict("Undo applies to catalog part changes")
+        elif command.operation in {"swap", "undo"}:
+            board_change.prepare(project, command)
 
     def prepare(self, project, command):
+        if command.operation in {"swap", "undo"}:
+            return board_change.prepare(project, command)
         previous = workflow.session(project)
         provider = self.provider or previous.get("provider")
         model = self.model if self.provider else self.model or previous.get("model")
         state = workflow.design_request(command.prompt, provider, model)
         turn = command.prompt.strip()
+        if command.operation == "correct" and previous.get("circuit_files"):
+            state["circuit_files"] = previous["circuit_files"]
         if command.operation == "correct" and command.attempt:
             # A repair of one recorded failure: the same limits, the failure as its diagnostic.
             found = answered_failure(project, command)

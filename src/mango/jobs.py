@@ -153,7 +153,7 @@ class Jobs:
             raise Conflict("Only a correction answers a failed run")
         payload = [op, command.prompt, command.base, command.target]
         if command.part:
-            if op not in {"revise", "correct"}:
+            if op not in {"revise", "correct", "swap"}:
                 raise Conflict("Select a part on a saved design")
             payload.append(command.part)
         if command.attempt:
@@ -243,6 +243,10 @@ class Jobs:
         if command.operation == "undo":
             if self.adapter.candidate(self.project) != command.base:
                 raise Conflict("Refresh the candidate before undoing")
+            return
+        if command.operation == "swap":
+            if not command.part or not command.base or not getattr(self.adapter, "supports_swap", False):
+                raise Conflict("Expected a managed driver slot")
             return
         if command.operation not in {"create", "revise"} or not command.prompt.strip():
             raise Conflict("Expected a design prompt")

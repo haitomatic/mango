@@ -1,6 +1,6 @@
 # Mango development plan and engineering handoff
 
-**Handoff · 13 December 2026 · main `3462e3e` · M3.2C merged · M3.2D in progress**
+**Handoff · 13 December 2026 · base `ad847cc` · M3.2D-1 merged · M3.2D-2 and M3.2E verified locally · M4 next**
 
 Mango 0.3.0 uses plan format 3. M1 through M3.1 are implemented. M3.2 component work continues alongside the browser workspace. Managed Studio projects support prompt creation, conversational revisions and part comparison. Studio replays a saved run's motion, opens failed builds from a hash-checked record, shows a motion failure at the exact pose where it first occurred and corrects that failure for the part it names. **The six [W3.2](#w32-motion-playback-and-failure-inspection) steps are implemented. The unified first visit and direct part comparison are merged. W4 now supports approval and verified ZIP downloads in managed Studio sessions.** Firmware execution and the desktop app remain future work.
 
@@ -16,7 +16,8 @@ Read [Mango and Makeable](PRODUCT.md) for the public product comparison, evidenc
 
 | Priority | Implementation and acceptance |
 | --- | --- |
-| Next · [Project-defined component changes](#m32a-project-interfaces) | M3.2A reproduces both Doodle boards from a declared slot with unchanged generated files. [M3.2B](#m32b-compatibility-and-placement) checks a proposed board against the reviewed run before rebuilding. [M3.2C](#m32c-rebuild-and-recovery) changes and undoes parts with every run matching a fresh build. [M3.2D](#m32d-studio-and-prompt-created-projects) changes, compares and undoes parts from the model in Studio. Next, run the first-time reviewer session and prove the resolver on a second, prompt-created design. |
+| Next · [M4 controller replay](#m4a-first-delivery) | Build the smallest offline test that converts a reviewed motion plan into timed controller outputs. Demonstrate a normal run and a reproducible fault before adding compiler or UI work. |
+| Verified locally · [Component changes](#m32d-studio-and-prompt-created-projects) | The inspection cart can swap and undo a declared driver. All [eight Doodle builds](milestones/M3.2.md#local-drive-matrix) reached review. Peak ideal path error was 0.192025 mm against 1 mm allowed. Live generation and first-time usability remain open. |
 | P0 · Recovery | Local changes distinguish a queued stop from a saved checkpoint, isolate drafts by workspace and refresh the terminal provider list. Verify an immediate stop on create and resume, a normal pause after planning starts, blocked browser storage, a removed recent project and malformed session data. Never submit a replacement request automatically. |
 | P0 · Playback | [Motion math](../src/mango/web/motion.js) is independent of the DOM. Its camera bounds handle large point counts without argument spreading. The failures list skips unrelated review context. Profile time and peak memory on long runs separately from CAD time. Recheck changed artifacts before displaying or accepting them. |
 | Implemented · First visit | A blank design opens with a rotatable Doodle, prompt and **Try Doodle**. The example has a separate project, journal and write token. **Back to design** restores the draft from tab storage. Repeated clicks in one session reuse the example. Check restricted browser storage and cross-session recovery before promising durable drafts. |
@@ -312,7 +313,7 @@ Restore the saved plan and rebuild. Confirm that the failed run remains readable
 
 **Interactive component changes implemented for Doodle Drive and Power.** Use `mango studio --cad-dir PATH --power` with [both driver models](milestones/M3.2.md#change-motor-drivers-in-studio). The selected driver determines the STEP, dimensions, control scheme, logic supply, electrical checks and BOM. A driver change preserves requirements and wheel commands. A motor change recalculates encoder commands against the same target.
 
-The [last full CI run](https://github.com/keivalya/mango/actions/runs/49151862493) passed on commit `6a09779`. Hosted runs remain disabled. A through C are merged. Finish D before running the complete E matrix.
+The [last full CI run](https://github.com/keivalya/mango/actions/runs/49151862493) passed on commit `6a09779`. Keep checks local and use `[skip ci]` on the head commit. A through D-1 are merged. D-2 and E have local evidence below.
 
 #### M3.2A Project interfaces
 
@@ -327,9 +328,9 @@ The [last full CI run](https://github.com/keivalya/mango/actions/runs/4915186249
 **Status · implemented on branch `m3.2a-interfaces`.** See [Project interfaces](milestones/M3.2.md#project-interfaces) for the format and evidence. [interfaces.py](../src/mango/interfaces.py) validates format 1 and resolves a catalog part into a slot. The Doodle slot lives in [doodle_interfaces.json](../src/mango/doodle_interfaces.json), and terminal roles live with each SKU in [drive.json](../src/mango/drive.json). The generator, Studio session and Doodle adapter take the origin, driver pins and offered boards from the resolver. Generated inputs for all eight combinations match `5d807e3` byte for byte. A real-CAD Doodle Power workspace made before the change swapped to 2135 and back with no failed checks. Still open:
 
 - Mounting holes are unrecorded for both boards, so placement stays unverified.
-- The 2130 plan still has no clearance check. Adding one changes existing projects. M3.2C left it open: see its status.
+- The original 2130 plan relied on the default placement. M3.2E adds explicit placement and clearance for fresh projects.
 - The netlist template in the skill still names the two boards. M3.2B now generates project nets from the resolved roles. The checker keeps the template as its reference.
-- Projects do not yet carry their own `interfaces.json`. Prompt-created projects need it before M3.2D can offer changes.
+- The proposal reader accepts a reviewed `source/extras/interfaces.json`. The optional circuit group now supplies it on generated projects.
 
 #### M3.2B Compatibility and placement
 
@@ -346,7 +347,7 @@ The [last full CI run](https://github.com/keivalya/mango/actions/runs/4915186249
 
 - Connector positions and mounting holes are unrecorded, so those two checks stay unavailable.
 - Separation compares bounding boxes. A board whose box is too close is refused even if its solid would clear.
-- Proposals cover the Doodle driver slot and, since M3.2D, the motor pair. Prompt-created projects have none yet.
+- Proposals cover the Doodle driver slot and, since M3.2D, the motor pair. Generated projects with declared driver slots now use the same compatibility checks.
 
 #### M3.2C Rebuild and recovery
 
@@ -366,40 +367,45 @@ Record the base run, requirement digest, selected SKUs and model hashes with the
 
 - Price-only changes have no job yet. Only the read-only BOM comparison exists.
 - Closed in M3.2D: Studio now offers **Compare** and **Undo change** after a successful change too.
-- The 2130 plan still has no clearance check. Adding one changes the inputs existing 2130 projects must match, so it needs versioned inputs that keep older projects valid.
+- Closed in M3.2E. A missing `drive_version` selects legacy inputs. Preserve serialized field order because manifests hash the original bytes.
 - Every change rebuilds everything, about 63 s here. Add caching only after timing each stage, and keep `tools/change_parity.py` passing.
 
 #### M3.2D Studio and prompt-created projects
 
-**Status · D-1 implemented on branch `m3.2d-studio`.** See [Change from the model](milestones/M3.2.md#change-from-the-model). On a managed Doodle Drive or Power model, selecting the driver board or a motor lists each catalog alternative with its pre-build check and one change button. Motor pairs now have their own check of fit, channel current, motor voltage, speed and loads, and the adapter refuses a blocked pair before creating a job. **Explore parts** accepts a part number or a short request for a smaller driver or faster or slower motors. It matches only available parts, asks when several match and opens the same check. The run being replaced stays on screen during a rebuild, also after a reopen, and the camera carries across versions. A successful change offers **Compare** and **Undo change**. A tab overtaken by another client is refused before any job and offers **Refresh**. Scripted real-CAD runs by pointer and keyboard at 1440 px and by touch at 390 px passed every step, including a reopen mid-build and the stale tab. Still open:
+**Status · D-1 merged in #38.** See [Change from the model](milestones/M3.2.md#change-from-the-model). On a managed Doodle Drive or Power model, selecting the driver board or a motor lists each catalog alternative with its pre-build check and one change button. Motor pairs now have their own check of fit, channel current, motor voltage, speed and loads, and the adapter refuses a blocked pair before creating a job. **Explore parts** accepts a part number or a short request for a smaller driver or faster or slower motors. It matches only available parts, asks when several match and opens the same check. The run being replaced stays on screen during a rebuild, also after a reopen, and the camera carries across versions. A successful change offers **Compare** and **Undo change**. A tab overtaken by another client is refused before any job and offers **Refresh**. Scripted real-CAD runs by pointer and keyboard at 1440 px and by touch at 390 px passed every step, including a reopen mid-build and the stale tab. Still open:
 
 - The exit needs a first-time reviewer. Record their action count, build wait and any help separately from the scripted baseline.
-- A refused change cannot say why, because the 409 response carries no reason. Studio always shows "Design changed", even when the cause is an edited input.
-- Prompt-created projects declare no slots, so they offer no changes yet. That is D-2 below.
+- Live provider trials and the first-time reviewer session remain open. The scripted fixture uses a recorded reply.
 
-**D-2 · remaining work in order**
+**D-1 follow-up.** Studio distinguishes changed files, unavailable driver models, blocked proposals and stale candidates using short conflict codes. The response excludes exception detail and local paths. Motor proposals and preservation checks stream the preview hash without decoding its triangles. Driver clearance checks still read measured geometry.
 
-1. **Define a second project before extending writes.** Capture a recorded prompt reply for a two-wheel inspection cart. Use a different board instance ID, deck datum and GPIO mapping. Bind slots to actual plan parts and requirement IDs. Include a conflicting pin fixture and one missing rail. Verify the proposal uses those records without importing Doodle dimensions. Keep this test independent of live accounts and manufacturer files.
-2. **Carry the interface through the full project lifecycle.** The current provider response contains plan, geometry and guide. Add optional validated interface, component and netlist data as a group. Cover parsing, revision context, saved replies, recovery, run snapshots and manifest verification. A revision that removes a slot must retire its old bindings. Old replies must still open. Never infer a part assignment from a display name.
-3. **Enable changes only after clean-build parity.** Read the reviewed interface from the verified snapshot, apply the proposed transform to the geometry recipe and regenerate the netlist. Compare a fresh build with a changed build and undo. Refuse unsupported controls, missing files and edited inputs. Keep unbound designs on ordinary conversational editing. Only then expose the picker to this second project.
+**D-2 · inspection cart and project-owned interfaces**
+
+1. **Inspection cart implemented locally.** The [offline fixture](milestones/M3.2.md#inspection-cart) combines a recorded design, a non-Doodle driver slot and synthetic electrical evidence in one response. The build publishes a real STEP assembly of clearance envelopes, proposed wiring and quantities. The reviewed run supplies the entire subsequent proposal.
+2. **Versioned input group implemented locally.** [Circuit validation](../src/mango/circuit.py) binds components, project-v1 nets and driver interfaces together. Generated records cannot claim human verification. Supply limits use normalized voltage units. The build reports endpoint connectivity separately from outstanding load and signal checks. The existing Doodle profiles retain their own power analyses.
+3. **Revision and recovery implemented locally.** An omitted group preserves existing managed wiring. A revision can explicitly retire the group when its driver parts are gone. A digest mismatch protects external edits and hand-authored records. [Regression tests](../tests/test_inspection_cart.py) exercise interrupted publication after each circuit file, revision context, removal, malformed replies and an edited snapshot. Live provider behavior still needs a separate trial.
+4. **Apply and compare implemented locally.** [Board changes](../src/mango/board_change.py) use the reviewed slot, measured bounds, circuit and recipe. The carrier stays centered on the same mounting face. Its dimensions, rotation, terminal assignments, catalog properties and evidence change together. The job service checks the candidate before accepting work. [Fresh-build comparisons](../tests/test_board_change.py) cover the replacement, undo, stale submissions, external edits, approval and the exact ZIP contents.
+5. **Studio enabled for eligible drivers.** The inspection cart completed selection on a 390 px touch viewport and a typed request at 1440 px, followed by a checked swap, 3D comparison, reload and undo. The only provider call in each journey was the initial recorded reply. Other parts retain the normal conversational edit action. One successful local change can be undone until another revision supersedes it.
+
+**Open usability check.** Repeat with a first-time reviewer and a live design provider. Capture missing or malformed slot declarations and compare the result with the recorded cart. Keep complex custom geometry and arbitrary component families outside the picker until they have their own independent placement and parity checks.
 
 **Focused checks.** Run `node --test tests/drive.test.mjs tests/motion.test.mjs` and the Python interface, proposal and rebuild tests. Repeat the [real-CAD Studio runs](milestones/M3.2.md#change-from-the-model) after changing the part panel, the change card or the session's pending change.
 
 **Outcome.** Select a part in 3D, see a short consequence and choose **Change**. Keep the previous model visible during a rebuild. Offer **Compare** and **Undo** on success. Put pin tables, sources and reports behind details.
 
 - Route typed requests and the picker through the same proposal. Resolve ambiguous references with one choice. Never silently relax a requirement or replace an unrelated part.
-- Add a second prompt-created robot fixture with a different deck origin and controller pin layout. Use recorded replies for offline tests. Check that unsupported designs still support ordinary review and conversational revisions.
+- Retain the inspection cart as a second fixture with a different deck origin and controller pin layout. Use recorded replies for offline tests. Check that unsupported designs still support ordinary review and conversational revisions.
 - At 390 px and desktop width, use touch and keyboard to select, compare and recover. Keep the same camera across versions. For a blocked change, show one concrete reason and a way back to the current robot.
 
 **Exit.** A first-time reviewer can identify the changed part, explain the consequence and return to the previous design without reading a diagnostic log. Record action count, time waiting for the build and any help required separately.
 
 #### M3.2E Evidence for M4
 
-Rebuild Doodle Drive and Power with both motor pairs and both drivers. Keep the eight real-CAD combinations as a local milestone check with licensed models supplied separately. Use small synthetic fixtures for routine tests. Include the second project and the original incompatible Doodle as controls.
+**Local software verification.** The [matrix and reproduction steps](milestones/M3.2.md#local-drive-matrix) cover two motor pairs, two boards and both power profiles. Each run compares the original brief, build volume and complete target with the saved plan, then reads back the exported assembly, circuit, trajectory and parts lists. The original Doodle is a negative control. The inspection cart exercises swap and undo on a second project.
 
-- Compare requirement IDs, target coordinates and tolerance before and after each swap. Check the actual STEP bounds, independent clearance result, connection endpoints, simulated path error, quantities and unknown prices. Save one positive and one rejected example in the handoff.
-- For the powered 5133 reference, reproduce the 50 mm square within 1 mm. The previous 0.192 mm maximum error is a baseline for that configuration. Other gear ratios can change quantization.
-- Hand M4 the resolved control signals and expected forward, reverse, stop and fault traces. M4 must verify controller outputs on a virtual clock before claiming firmware behavior. Physical wiring, fabrication and device operation remain deferred.
+- Both boards now have a measured driver-to-controller gap. The 2130 sits exactly at the 3.5 mm minimum. Review tolerances before making fit claims.
+- New Power runs derive mass and yaw radius from the same balance estimate. Legacy projects retain their original inputs on rebuild and undo.
+- M4 starts with the [virtual controller cases](milestones/M3.2.md#virtual-controller-cases). Verify output timing, direction changes, stop and fault handling against each board’s signal mapping. Physical wiring, fabrication and operation stay deferred.
 
 **Local check per change.** Run the relevant test file first. Add a regression for each new rejection. Run the full matrix only at the milestone boundary.
 
@@ -430,7 +436,7 @@ uv run --frozen python -m unittest discover -s tests -p test_studio_jobs.py
 | --- | --- | --- |
 | Maintain · Studio review | Return to a project and see new work in History without losing the selected run. | Review and History agree on the candidate. A bad receipt cannot confer approval. Keep these as regression tests. |
 | Validate · [W2 browser jobs](milestones/W2.md) | Describe a robot, stop or resume work and review a revision in one browser session. | A local Doodle run survives a disconnect without duplicating work. The terminal and browser agree on the resulting candidate and findings. |
-| In parallel · M3.2 | Trace a motor or board from the assembly to a specific purchasable part, its ratings and source. | Doodle fixtures expose missing ratings and incompatible interfaces. Carry stable part IDs into W3 and M4. |
+| Regression · M3.2 | Trace a motor or board from the assembly to a specific purchasable part, its ratings and source. | Doodle fixtures expose missing ratings and incompatible interfaces. Carry stable part IDs into W3 and M4. |
 | Implemented · W4, with W3.2 comparisons | Find the cause of a failed check, revise the affected part and approve the reviewed version. | A failing trace selects the right part. A stale tab cannot approve a newer candidate. Compare the exported archive with the terminal result. |
 | M4 then M5 | Exercise firmware in simulation and reproduce a digital release. | Replay a known failure and its fix from a clean checkout. Report simulated and unverified claims separately. |
 | M6 | Open the same project in a desktop app using local sign-in. | Reuse the job contract and artifact checks across supported platforms. Keep credentials outside project files and browser data. |
@@ -489,6 +495,16 @@ uv run --frozen python tools/studio_journey.py --out DIR  # scripted create, fai
 
 **Exit and rollback.** Save the fixture revision, input hashes, expected and observed poses, first failure time, browser sizes and test results. Require agreement with the simulator and zero accidental approvals. If playback proves unreliable, remove its entry point and route, retain all saved evidence and leave static review and terminal recovery available. Follow with cross-domain part links and assembly, signal, price and code comparisons. W4 owns explicit browser approval.
 
+### Delivery standards for M4 through M6
+
+Treat the steps below as proposed work. Land one observable behavior per change. Each handoff must say which step passed, which evidence is simulated and which assumptions remain open.
+
+1. **Start with a failing example.** Write the expected user outcome, original constraint and shortest reproduction. Pair a positive fixture with one that changes a single input. Derive expected answers independently of the code under test. Keep licensed files, credentials and generated projects outside the repository.
+2. **Separate calculation from delivery.** Put deterministic validation and transformations beside the owning domain code. Keep process execution, persistence and cancellation in adapters. Route Studio and terminal actions through the same job and candidate checks. Views render results without recomputing engineering verdicts.
+3. **Preserve saved work.** Specify schema version, units, coordinate frame, time base, provenance and unknown-value behavior. Test old reads, new writes, interrupted writes and undo. Stage outputs before publication. Reopen the result through the normal reader and verify every referenced digest. Document rollback before changing a persisted format.
+4. **Keep the robot visible.** Give each state one heading, one primary action and at most three other visible actions. Keep the camera, selection and keyboard focus across updates. Use existing type, spacing, surfaces and status colors. Show one plain-language consequence next to the affected part. Keep diagnostics, units tables and logs in details. Never use color as the only signal.
+5. **Review the actual interaction.** Record the same task at 1440 and 390 px, then apply the [accessibility checks](#usability-acceptance). Include empty, working, failed, stale and restored states. Test the terminal with narrow output and no color. Report user actions separately from build time. Compare cold and warm elapsed time and peak memory on the same fixture and machine before claiming a speedup.
+
 ### M4 · Firmware and software-in-the-loop
 
 **Owner:** control software. Begin host behavior tests with M3.2. Bind a specific supported board model only when its real pin and peripheral definitions are recorded.
@@ -500,17 +516,48 @@ uv run --frozen python tools/studio_journey.py --out DIR  # scripted create, fai
 
 **Exit test.** A clean host reproduces a nominal trace and a fault trace per fixture. A 60 mm stroke must fail a 50 mm target. A mid-sweep obstacle must fail even with clear endpoints. The compiled controller enters its specified fault state on sensor loss. Neither provider nor device access is needed to replay the evidence.
 
+#### M4A First delivery
+
+Start in [reference_drive.py](../src/mango/reference_drive.py), [the matrix audit](../tools/drive_matrix.py) and the [signal map](milestones/M3.2.md#virtual-controller-cases). Read the saved plan and netlist from one verified candidate. Keep the controller independent of the Studio session and catalog defaults.
+
+- Define a versioned input record with candidate digest, command intervals, signed counts, encoder scale, resolved signal roles, tick duration and fault policy. Reject duplicate channels, unknown modes, overlapping intervals and nonpositive tick durations. Leave the reviewed project untouched on rejection.
+- Implement a pure transition function from prior state, tick and sensor sample to next state and logical outputs. Use integer time and specify boundary ordering. A fault takes priority over a command at the same tick. Reset returns to idle and requires an explicit start. Never use wall time or connected devices.
+- Save a small trace fixture with tick, state, requested travel, observed counts, logical outputs and fault reason. Write expected rows by hand for startup, forward, stop, reverse, pivot, cancellation, missing feedback and reset. Compare the first differing field and tick. Replay twice in fresh processes and compare canonical trace bytes.
+- Start with the 5133/2130 Power case. Check 143 draw and 233 pivot counts, then the 5135 case at 246 and 401. Switch drivers without changing requested travel. Assert the resolved control roles change. A Drive run with unknown supply may demonstrate logic only. Record that limitation in the result.
+
+#### M4B through M4D
+
+| Step | Implementation | Review evidence |
+| --- | --- | --- |
+| B · Compiled behavior | Generate editable source from the validated contract. Pin the host compiler and dependencies. Build in a temporary directory with bounded time and captured diagnostics. Add a cross-build only for a documented target. | Compare compiled outputs tick by tick with A. Remove a dependency and cancel a build. Preserve the last good candidate and show one actionable error. Record tool versions, flags and digests. |
+| C · Closed loop | Advance a separate plant from controller outputs, then sample its encoders for the following tick. Introduce one disturbance at a time. Record seed, time step, limits and sensor delay. | Repeat at half the time step. Explain any verdict change before accepting results. Inject reversed feedback, missed pulses and an obstruction. Check the original target independently and repeat on the articulated fixture. |
+| D · Review | Bind trace and compiler artifacts to the run manifest. Reuse playback, comparison and the existing failure selector. Link the first divergence to its pose and part. | Open a failure, scrub, compare a correction and undo. Tamper with the trace and verify playback and approval refuse stale evidence. A legacy run without a trace still opens with existing motion review. |
+
 ### M5 · Digital release quality
 
 **Owner:** verification and product. Add scaled image and CAD intake with provenance and explicit data-sharing choices. Produce reproducible orthographic views, dimension overlays, motion playback and an offline review bundle. Distinguish visual meshes from exact measurement geometry. Keep a benchmark set spanning Doodle, an articulated mechanism and a third unfamiliar brief.
 
 Measure first-pass success, bounded repair success, elapsed time, calls, unsupported requirements, false passes, missing BOM evidence and controller divergence. Publish sample sizes and failures. Gate on zero known false passes in required fixtures, no silent loss of user constraints and repeatable offline replay. Require all applicable stages to pass or state exactly what remains unknown. A generic successful CAD build alone cannot claim complete digital validation.
 
+#### M5 delivery order
+
+1. **Input provenance.** Preserve the original file digest, declared units, scale reference and user-confirmed interpretation. Ask for one known dimension when scale is ambiguous. Test inch and millimetre equivalents, missing scale and a malformed file. Verify that no file leaves the machine without an explicit sharing choice.
+2. **Review package.** Derive views and dimensions from the same candidate. Cross-check displayed dimensions against STEP. Include requirements, evidence links, BOM unknowns, controller traces, tool versions and redistribution restrictions. Test missing assets, a changed digest and an archive with an unsafe path. Reject incomplete required evidence before approval.
+3. **Independent replay.** In a clean offline environment unpack the permitted bundle and recompute checks without a project database. Compare normalized outputs with the approved manifest. Document allowed differences such as timestamps. If licensed inputs must be supplied separately, list their hashes and test the missing-input path.
+4. **Benchmark sign-off.** Freeze prompts and expected constraints before trials. Keep the third brief out of template development. Report each attempt including timeouts, retries and unresolved requirements. A known false pass blocks release. Preserve the failed fixture and add a regression before repeating the benchmark.
+
 ### M6 · Cross-platform desktop application
 
 **Owner:** desktop and provider integration. Reuse the browser client and local service. Evaluate a packaged webview against a bundled browser using rendering parity, startup, package size and update recovery. Keep provider adapters on the device. Discover installed subscription-backed CLIs, show availability separately from sign-in, launch their supported login flows and honor explicit model selection. Never extract session tokens, copy credential stores or silently switch accounts.
 
 Test macOS, Windows and Linux for missing executables, changed PATH, expired sessions, cancellation, process cleanup, large project paths, offline use and signed update rollback. A desktop-created project must reopen in the terminal with identical evidence, and vice versa. Release per platform only after its install, upgrade, uninstall and project-preservation tests pass.
+
+#### M6 delivery order
+
+1. **Shell comparison.** Run the same packaged Studio scene and large assembly in both shell candidates. Measure cold launch to interactive model, memory, orbit responsiveness and installer size. Check keyboard navigation, file dialogs and high-DPI rendering. Record the choice and rejected tradeoffs before adding platform integrations.
+2. **Local session.** Start a per-user service on loopback, authenticate the window, restrict origins and close child processes on exit. Reopen a terminal project and resume a paused job. Launch two windows against the same candidate and verify only one conflicting write succeeds.
+3. **Account and project recovery.** Exercise missing, installed, signed-out and expired provider states with fixtures. Show one relevant action per state. Preserve drafts through login, cancellation and restart. Inspect logs, crash reports and exported ZIPs for secrets using fake sentinel values.
+4. **Per-platform release.** Install on a clean user account, create and approve a project, upgrade, simulate a failed update, roll back and reopen through the CLI. Compare candidate and archive digests. Capture OS version, architecture, signing status and failures. Mark untested combinations explicitly. Keep the browser path available if desktop packaging fails.
 
 ### Deferred decision
 
@@ -591,8 +638,13 @@ First task for the next contributor
 
 ### First assignments
 
-1. **Engineering core** · [M3.2A](#m32a-project-interfaces) is implemented with the two board fixtures and a legacy plan. Use the same resolver for the second project fixture.
-2. **CAD and electronics** · [M3.2B](#m32b-compatibility-and-placement) has one independent failure per constraint. Record connector positions and mounting holes so those checks stop being unavailable.
-3. **Workflow** · [M3.2C](#m32c-rebuild-and-recovery) rebuilds and undoes changes that match clean builds. Measure build time per stage before adding any cache, and rerun `tools/change_parity.py` against it.
-4. **Studio** · Capture the second project and its expected comparison for M3.2D. Keep approval and export checks in the browser journey.
-5. **Verification** · Record the M3.2E matrix, unresolved assumptions and reproduction commands in the milestone notes before starting M4.
+1. **Control software** owns [M4A](#m4a-first-delivery). Deliver the input contract, transition function and two reproducible traces first.
+2. **Verification** runs the commands below from the repository root. The M3.2E baseline is 267 Python tests and seven JavaScript tests. Repeat the [local CAD matrix](milestones/M3.2.md#reproduce-locally) after catalog, placement, wiring or motion changes. Report missing vendor inputs as a skip.
+3. **Studio** repeats the inspection cart swap with a first-time reviewer. Ask them to identify what changed and return to the earlier design. Record help needed and keep the live provider trial separate from scripted evidence.
+4. **CAD and electronics** collect documented connector positions and mounting holes. Until then keep those checks unresolved. The 2130 has no spare clearance above the specified minimum.
+
+```sh
+python tools/parallel_tests.py -j 4 --durations 3
+node --test tests/*.test.mjs
+git diff --check
+```

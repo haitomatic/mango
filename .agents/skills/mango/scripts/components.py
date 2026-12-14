@@ -1,6 +1,6 @@
 """Component records: what each part is, the evidence behind its numbers and who verified it.
 
-components.json sits next to plan.json and is kept by people, never by a provider reply. It
+components.json sits next to plan.json. Only a human can verify proposed records. It
 links plan parts to purchased, printed, consumable and tool records, and lists what the CAD
 leaves out, such as fasteners, wire, adhesive, shims and tools. A build compares the records
 with the plan and the exported solids. A contradiction fails the build. A value without
@@ -10,7 +10,14 @@ evidence stays unknown and keeps its record open for review.
 import re
 from datetime import date
 
-from plan import format_version, identifier, motion, number, require, text
+if __package__ == "mango":
+    from . import skill_module
+
+    _plan = skill_module("plan")
+    format_version, identifier, motion = _plan.format_version, _plan.identifier, _plan.motion
+    number, require, text = _plan.number, _plan.require, _plan.text
+else:
+    from plan import format_version, identifier, motion, number, require, text
 
 FORMAT = 1
 NAME = "components.json"

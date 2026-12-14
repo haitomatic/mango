@@ -71,7 +71,7 @@ class Resolution:
     clearances: tuple
 
 
-def _unique_pairs(pairs):
+def unique_pairs(pairs):
     seen = {}
     for key, value in pairs:
         if key in seen:
@@ -83,7 +83,7 @@ def _unique_pairs(pairs):
 def load(text):
     """Parse a project interface document. Duplicate keys are rejected, never overwritten."""
     try:
-        data = json.loads(text, object_pairs_hook=_unique_pairs)
+        data = json.loads(text, object_pairs_hook=unique_pairs)
     except json.JSONDecodeError as exc:
         raise InterfaceError(f"Interfaces are not valid JSON: {exc.msg}") from exc
     return slots(data)
@@ -145,14 +145,15 @@ def _identifier(value):
 def _slot(name, item, frames):
     if not _identifier(item["accepts"]):
         raise InterfaceError(f"Slot {name} needs a catalog family")
-    if item["frame"] not in frames:
+    if not _identifier(item["frame"]) or item["frame"] not in frames:
         raise InterfaceError(f"Slot {name} uses undeclared frame {item['frame']!r}")
     volume = _point(item["volume"], 3, f"Slot {name} volume")
     if min(volume) <= 0:
         raise InterfaceError(f"Slot {name} volume must be positive")
     rotations = item["rotations"]
-    if (not isinstance(rotations, list) or not rotations or len(set(rotations)) != len(rotations)
-            or any(type(r) is not int or r not in ROTATIONS for r in rotations)):
+    if (not isinstance(rotations, list) or not rotations
+            or any(type(r) is not int or r not in ROTATIONS for r in rotations)
+            or len(set(rotations)) != len(rotations)):
         raise InterfaceError(f"Slot {name} rotations are distinct values from {list(ROTATIONS)}")
     clearances = []
     for gap in item["clearances"] if isinstance(item["clearances"], list) else [None]:
@@ -166,14 +167,15 @@ def _slot(name, item, frames):
         _ROLE.fullmatch(role) and _identifier(net) for role, net in signals.items()
     ):
         raise InterfaceError(f"Slot {name} signals map roles to project nets")
-    if not isinstance(optional, list) or len(set(optional)) != len(optional) or not set(optional) <= signals.keys():
+    if (not isinstance(optional, list) or not all(isinstance(r, str) and r in signals for r in optional)
+            or len(set(optional)) != len(optional)):
         raise InterfaceError(f"Slot {name} optional roles must be distinct declared signals")
     requirement = item.get("requirement")
     if requirement is not None and not _identifier(requirement):
         raise InterfaceError(f"Slot {name} requirement must be a requirement ID")
     controls = item.get("controls")
     if controls is not None and (not isinstance(controls, list) or not controls
-                                 or len(set(controls)) != len(controls) or not set(controls) <= set(CONTROLS)):
+                                 or any(c not in CONTROLS for c in controls) or len(set(controls)) != len(controls)):
         raise InterfaceError(f"Slot {name} controls are distinct values from {list(CONTROLS)}")
     return Slot(
         name, item["accepts"], item["frame"], _point(item["datum"], 2, f"Slot {name} datum"), volume,
@@ -183,13 +185,23 @@ def _slot(name, item, frames):
 
 
 def bind(found, plan):
-    """Require every slot and clearance to name a part of this plan."""
-    items = plan.get("parts") if isinstance(plan, dict) else None
-    parts = {item.get("id") for item in items if isinstance(item, dict)} if isinstance(items, list) else set()
+    """Bind slot and clearance references to the actual parts and requirements."""
+    def ids(field):
+        items = plan.get(field) if isinstance(plan, dict) else None
+        if not isinstance(items, list) or not all(
+            isinstance(item, dict) and _identifier(item.get("id")) for item in items
+        ):
+            raise InterfaceError(f"Expected plan {field} with IDs")
+        return {item["id"] for item in items}
+
+    parts, requirements = ids("parts"), ids("requirements")
     for slot in found.values():
         missing = [name for name in (slot.id, *(gap[0] for gap in slot.clearances)) if name not in parts]
         if missing:
             raise InterfaceError(f"Slot {slot.id} names {missing[0]}, which is not a part of this plan")
+        for requirement in (slot.requirement, *(gap[2] for gap in slot.clearances)):
+            if requirement is not None and requirement not in requirements:
+                raise InterfaceError(f"Slot {slot.id} names unknown requirement {requirement}")
     return found
 
 

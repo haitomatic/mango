@@ -39,7 +39,7 @@ def propose_motor(project, candidate, number):
     """Check a catalog motor pair against the reviewed run before anything is rebuilt."""
     from .drive import motor_numbers
 
-    base = proposal.load(project, candidate)
+    base = proposal.load(project, candidate, measure=False)
     family = [catalog(n)["motor"] for n in motor_numbers()]
     return proposal.motor_pair(base, catalog(number)["motor"], family, driver=interfaces.doodle()["driver"].id)
 
@@ -61,13 +61,15 @@ def load_models(directory, *, power=False, board="2130"):
     return models
 
 
-def layout(plan, parts, commands):
+INPUT_VERSION = 2
+
+
+def layout(plan, parts, commands, *, version):
     motor = parts["motor"]
     scale = round(motor["gear_ratio"] * motor["encoder_counts_motor_rev"], 4)
     board = placement(parts["driver"])
-    # The 2130 resolves to the model's default origin. Its plans have never named an origin
-    # or a clearance check, and existing projects must still validate unchanged.
-    if parts["driver"]["number"] != "2130":
+    # Legacy 2130 plans relied on the model default and omitted the clearance check.
+    if version >= 2 or parts["driver"]["number"] != "2130":
         x, y = board.origin
         plan["parameters"].update(driver_x=x, driver_y=y)
         for other, gap, requirement in board.clearances:
@@ -284,13 +286,15 @@ def power_profile(plan, records, parts):
     )
 
 
-def inputs(number, power, board="2130"):
+def inputs(number, power, board="2130", *, version=INPUT_VERSION):
     """Derive all editable records from one catalog selection and the original Doodle."""
+    if type(version) is not int or version not in (1, INPUT_VERSION):
+        raise ValueError("Unknown drive input version")
     parts = catalog(number, board=board)
     output = {}
     plan = json.loads((DOODLE / "plan.json").read_text(encoding="utf-8"))
     records = json.loads((DOODLE / "components.json").read_text(encoding="utf-8"))
-    scale = layout(plan, parts, run_path(str(DOODLE / "extras" / "square.py"))["commands"])
+    scale = layout(plan, parts, run_path(str(DOODLE / "extras" / "square.py"))["commands"], version=version)
     electrical = skill_module("electronics")
     roles = ("motor", "driver", "regulator") if power else ("motor", "driver")
     components(records, parts, scale, roles)
@@ -303,23 +307,25 @@ def inputs(number, power, board="2130"):
             "extras_g": 15.5,
         }
         output["extras/balance.json"] = balance
-        assumptions = {
-            "format_version": 1,
-            "mass_kg": 0.15,
-            "yaw_radius_m": 0.04,
+        load = {
             "rolling_coefficient": 0.03,
             "ramp_s": 0.15,
             "driver_efficiency": 0.90,
             "usable_fraction": 0.80,
         }
-        output["extras/motion-load.json"] = assumptions
+        # Preserve field order because input manifests hash the serialized bytes.
+        output["extras/motion-load.json"] = (
+            {"format_version": 1, "mass_kg": 0.15, "yaw_radius_m": 0.04, **load}
+            if version == 1 else {"format_version": 2, **load, "inertia_source": "balance"}
+        )
     netlist = wiring(electrical.template(electrical.POWER if power else electrical.PROFILE), parts["driver"])
     netlist["motor"] = number
     output.update({"plan.json": plan, "components.json": records, "extras/netlist.json": netlist})
     files = {name: json.dumps(data, indent=2) + "\n" for name, data in output.items()}
+    power_guide = POWER_GUIDE if version == 1 else BALANCED_GUIDE
     files["guide.md"] = GUIDE.format(
         chip=parts["driver"]["name"].split()[-1],
-        supply=POWER_GUIDE if power else "VSYS has no source.", number=number, scale=scale,
+        supply=power_guide if power else "VSYS has no source.", number=number, scale=scale,
     )
     if board == "2135":
         files["guide.md"] += (
@@ -349,10 +355,11 @@ def validate_drive(project, state):
     number, power = state["motor"], state["power"]
     board = state.get("driver", "2130")
     parts = catalog(number, board=board)
-    target = inputs(number, power, board)
+    version = state.get("drive_version", 1)
+    target = inputs(number, power, board, version=version)
     previous = {}
     if state.get("replacing"):
-        previous = inputs(state["replacing"], power, state.get("previous_driver", board))
+        previous = inputs(state["replacing"], power, state.get("previous_driver", board), version=version)
     expected = {name: hashlib.sha256(text.encode()).hexdigest() for name, text in target.items()}
     for name in ("intent.txt", "model.py", "extras/square.py"):
         expected[name] = hashlib.sha256((DOODLE / name).read_bytes()).hexdigest()
@@ -441,6 +448,15 @@ resistance, 150 ms ramps, 90% driver efficiency and 80% usable capacity. Verify 
 Review the six provisional part masses and combined allowance for wiring and mounts in
 extras/balance.json. These estimates are independent of the energy scenario.
 The pack envelope excludes leads. Connector limits, thermal margins and protection remain open."""
+
+
+BALANCED_GUIDE = """The pack feeds Pico VSYS directly and the U3V40F6 boosts motor power.
+Review the pack sweep and auxiliary current assumptions in electrical.json.
+The duty cycle uses the estimated mass and yaw radius from balance.json.
+Review the provisional masses and wiring allowance in extras/balance.json and
+the rolling resistance, ramps, efficiency and usable capacity in extras/motion-load.json.
+See energy.json and energy.csv for estimates. The pack envelope excludes leads.
+Connector limits, thermal margins and protection remain open."""
 
 
 GUIDE = """# Doodle Drive · digital study

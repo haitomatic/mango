@@ -378,6 +378,7 @@ function partsView() {
         node("i", "", row, "swatch").style.backgroundColor = m.color;
         node("span", named(m.id), row);
         if (!m.input.checked) node("small", "Hidden", row);
+        else if (composer?.board(m.id)) node("small", "Change driver", row);
       }
       if (parts.some((m) => !m.input.checked)) button("Show all", body, () => (showAll(), render()), "wide");
     },
@@ -393,7 +394,8 @@ function partView(id) {
       // A catalog part leads with what each alternative would change, and changes in one step.
       const slot = id === "driver" && canChangeDriver() ? "driver"
         : MOTORS.includes(id) && canChangeMotors() ? "motor" : null;
-      const offers = slot ? node("div", "", body, "swaps") : null;
+      const board = canEdit && composer.board(id);
+      const offers = slot || board ? node("div", "", body, "swaps") : null;
       const actions = node("div", "", body, "inline");
       if (isolated) button("Show all", actions, () => (showAll(), view.highlight([id]), render()), "primary");
       else
@@ -410,7 +412,16 @@ function partView(id) {
         render();
       });
       const block = node("section", "", body);
-      if (slot) {
+      if (board) {
+        const summary = info;
+        offerChange(offers, summary, "driver", board.boards,
+          number => read("jobs/board/" + encodeURIComponent(id) + "/" + number).catch(() => null),
+          number => {
+            leave();
+            showAll();
+            composer.swap(id, number, summary.candidate);
+          }, switchRun, board.number);
+      } else if (slot) {
         offerChange(offers, info, slot, slot === "driver" ? drivers : motors, n => propose(slot, n), changeDrive,
           switchRun);
         button("Wiring and details", offers, slot === "driver" ? openDriver
@@ -428,7 +439,7 @@ function partView(id) {
           leave();
           showAll();
           composer.selectPart({ id, name: named(id), base: info.candidate });
-        }, "primary");
+        }, board ? "" : "primary");
       }
       if (!info.attempt && runs.some(row => Number(row.id) < Number(run))) {
         button("Compare", changes, () => comparePart(id, run));
@@ -1504,8 +1515,14 @@ async function submitJob(route, id = crypto.randomUUID(), payload = {}) {
     });
     if (response.status === 409 && payload.base) {
       changing = null;
-      card("Design changed", "Refresh", () => location.reload(),
-        "The robot changed after this page loaded, so nothing was rebuilt. Refresh to open the newest version.");
+      const { reason } = await response.json().catch(() => ({}));
+      const [title, note] = {
+        inputs: ["Project files changed", "Your edits are safe. Start a fresh example to change parts."],
+        model: ["Driver model unavailable", "Check the local driver files before starting a fresh example."],
+        blocked: ["Part doesn’t fit", "Open the part again to see which check failed."],
+        stale: ["Design changed", "Refresh to open the newest version."],
+      }[reason] ?? ["Change unavailable", "Refresh to check the current design."];
+      card(title, "Refresh", () => location.reload(), note);
       return;
     }
     if (response.status === 409) return connect();
@@ -1708,6 +1725,7 @@ async function startWorkspace() {
   if (mode === "design") {
     const { design } = await import("./composer.js");
     composer = await design({
+      choose,
       compare: comparePart,
       highlight: id => view.highlight(id ? [id] : []),
       current: () => info,

@@ -29,13 +29,26 @@ class EnergyTests(unittest.TestCase):
                 return json.loads((root / name).read_text(encoding="utf-8"))
 
             self.plan = read("plan.json")
-            self.load = read("extras/motion-load.json")
+            self.linked = read("extras/motion-load.json")
+            self.load = dict(self.linked, format_version=1, mass_kg=0.15, yaw_radius_m=0.04)
+            del self.load["inertia_source"]
             self.records = components.validate(read("components.json"), self.plan)
             self.electrical = electronics.analyze(read("extras/netlist.json"), self.records, self.plan)
 
     def run_cycle(self):
         self.replay = simulate.Replay(simulate.motion(self.plan))
         return energy.analyze(self.load, self.replay, self.records, self.electrical)
+
+    def test_balance_load(self):
+        args = simulate.Replay(simulate.motion(self.plan)), self.records, self.electrical
+        balance = dict(total_g=149.5, yaw_radius_m=0.034, missing=[])
+        result, _ = energy.analyze(self.linked, *args, balance=balance)
+        self.assertEqual(result["assumptions"]["mass_kg"], 0.1495)
+        self.assertEqual(result["assumptions"]["yaw_radius_m"], 0.034)
+        with self.assertRaisesRegex(ValueError, "complete balance"):
+            energy.analyze(self.linked, *args, balance=dict(balance, missing=["driver"]))
+        with self.assertRaisesRegex(ValueError, "without explicit"):
+            energy.analyze(dict(self.linked, mass_kg=0.15), *args, balance=balance)
 
     def test_preserves_wheel_displacement_and_pivot(self):
         report, rows = self.run_cycle()

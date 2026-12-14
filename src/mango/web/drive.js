@@ -177,8 +177,8 @@ function settle(result, summary, check, apply, open) {
  * @param {(number:string) => Promise<Proposal|null>} propose
  * @param {(run:string) => void} open
  */
-export function offerChange(parent, summary, part, choices, propose, change, open) {
-  const current = part === "driver" ? summary.drive.driver : summary.drive.number;
+export function offerChange(parent, summary, part, choices, propose, change, open, installed = "") {
+  const current = installed || (part === "driver" ? summary.drive.driver : summary.drive.number);
   const active = choices.find(choice => choice.number === current);
   for (const choice of choices.filter(item => item !== active)) {
     const row = document.createElement("section");
@@ -186,7 +186,9 @@ export function offerChange(parent, summary, part, choices, propose, change, ope
     row.innerHTML = `<h3></h3><p></p><p class="check" aria-live="polite"></p><button class="primary"></button>`;
     parent.append(row);
     row.querySelector("h3").textContent = "Pololu " + choice.number;
-    row.querySelector("p").textContent = part === "driver" ? boardNote(choice) : motorNote(choice, active);
+    row.querySelector("p").textContent = installed
+      ? "Replaces Pololu " + current + ". " + choice.step_mm.slice(0, 2).join(" × ") + " mm."
+      : part === "driver" ? boardNote(choice) : motorNote(choice, active);
     const check = /** @type {HTMLElement} */ (row.querySelector(".check"));
     const apply = row.querySelector("button");
     apply.textContent = part === "driver" ? "Change to Pololu " + choice.number : "Change both motors";
@@ -196,7 +198,11 @@ export function offerChange(parent, summary, part, choices, propose, change, ope
     };
     apply.disabled = true;
     check.textContent = part === "driver" ? "Checking the fit…" : "Checking the motors…";
-    propose(choice.number).then(result => settle(result, summary, check, apply, open));
+    propose(choice.number).then(result => {
+      settle(result, summary, check, apply, open);
+      if (installed && result?.status === "ready" && result.base === summary.candidate)
+        check.textContent = result.changes.length ? "Wiring updates automatically." : "Wiring stays the same.";
+    });
   }
 }
 

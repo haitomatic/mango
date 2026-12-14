@@ -114,9 +114,19 @@ def intervals(replay, load, motor):
             t += dt
 
 
-def analyze(config, replay, records, electrical):
+def analyze(config, replay, records, electrical, *, balance=None):
     from electronics import scalar
 
+    source = "explicit"
+    if isinstance(config, dict) and config.get("format_version") == 2:
+        config = config.copy()
+        source = config.pop("inertia_source", None)
+        if (type(config["format_version"]) is not int or source != "balance"
+                or {"mass_kg", "yaw_radius_m"} & config.keys()):
+            raise ValueError("Load format 2 requires balance inertia without explicit mass or radius")
+        if not balance or balance.get("missing") != []:
+            raise ValueError("Load format 2 needs a complete balance estimate")
+        config.update(format_version=1, mass_kg=balance["total_g"] / 1000, yaw_radius_m=balance["yaw_radius_m"])
     load = Load.read(config)
     if not replay.spec["drive"] or not electrical or "power_study" not in electrical:
         raise ValueError("motion-load.json requires differential motion and a regulated supply study")
@@ -132,6 +142,7 @@ def analyze(config, replay, records, electrical):
     report = {
         "format_version": 1,
         "status": "unresolved",
+        "inertia_source": source,
         "assumptions": asdict(load),
         "inputs": inputs,
         "input_units": {

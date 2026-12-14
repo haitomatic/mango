@@ -12,7 +12,7 @@ import re
 from dataclasses import dataclass
 from math import sqrt
 
-from . import interfaces
+from . import geometry, interfaces
 
 PREVIEW_TAG = b'<script type="application/json" id="model">'
 # Preview coordinates are rounded to 0.00001 mm and centred on an offset rounded to 0.000001 mm
@@ -40,36 +40,53 @@ class Base:
     nets: dict
     bounds: dict | None  # part -> (minimum, maximum) corner in assembly mm, None without a preview frame
     files: frozenset
+    slots: dict[str, interfaces.Slot] | None = None
+    declaration: dict | None = None
+    recipe: dict | None = None
 
 
-def load(project, candidate):
+def load(project, candidate, *, measure=True):
     """Read the reviewed run a proposal starts from. Every file must match its manifest."""
     match = re.fullmatch(r"([0-9]{3,})-([0-9a-f]{12})", candidate) if isinstance(candidate, str) else None
     if not match:
         raise ValueError("Expected a candidate ID")
     run = project / "runs" / match[1]
-    if run.is_symlink() or (run / "manifest.json").is_symlink():
+    if run.parent.is_symlink() or run.is_symlink() or (run / "manifest.json").is_symlink():
         raise ValueError("Expected a local run")
     listing = (run / "manifest.json").read_bytes()
     if hashlib.sha256(listing).hexdigest()[:12] != match[2]:
         raise ValueError(f"Run {match[1]} is not candidate {candidate}")
     hashes = json.loads(listing)
 
-    def read(name):
+    def read(name, *, verify_only=False):
         path = run / name
-        if path.is_symlink():
+        if path.is_symlink() or any((run / parent).is_symlink() for parent in path.relative_to(run).parents):
             raise ValueError(f"Expected a local {name}")
-        data = path.read_bytes()
-        if hashes.get(name) != hashlib.sha256(data).hexdigest():
+        if verify_only:
+            with path.open("rb") as stream:
+                digest = hashlib.file_digest(stream, "sha256").hexdigest()
+            data = None
+        else:
+            data = path.read_bytes()
+            digest = hashlib.sha256(data).hexdigest()
+        if hashes.get(name) != digest:
             raise ValueError(f"{name} differs from run {match[1]}")
         return data
 
     optional = {name: json.loads(read(name)) if name in hashes else None
                 for name in ("source/components.json", "source/extras/netlist.json")}
     netlist = optional["source/extras/netlist.json"] or {}
-    bounds = _bounds(read("preview.html")) if "preview.html" in hashes else None
-    return Base(match[1], candidate, json.loads(read("source/plan.json")), optional["source/components.json"],
-                netlist.get("nets") or {}, bounds, frozenset(hashes))
+    plan = json.loads(read("source/plan.json"))
+    declaration = "source/extras/interfaces.json"
+    declared = json.loads(read(declaration), object_pairs_hook=interfaces.unique_pairs) if declaration in hashes else None
+    slots = interfaces.bind(interfaces.slots(declared), plan) if declared is not None else None
+    recipe_path = "source/extras/geometry.json"
+    recipe = geometry.parts(json.loads(read(recipe_path))) if slots and recipe_path in hashes else None
+    # Motor selection and acceptance checks need no mesh. Still verify the exact reviewed bytes.
+    preview = read("preview.html", verify_only=not measure) if "preview.html" in hashes else None
+    bounds = _bounds(preview) if preview is not None else None
+    return Base(match[1], candidate, plan, optional["source/components.json"],
+                netlist.get("nets") or {}, bounds, frozenset(hashes), slots, declared, recipe)
 
 
 def _bounds(page):
@@ -306,7 +323,7 @@ def propose(base, slot, record, family=(), *, alternatives=True):
     for name, net in inputs:
         shared.setdefault(net, []).append(name)
     for net, names in shared.items():
-        others = [e for e in resolved[net] if not e.startswith(slot.id + ".")]
+        others = [e for e in resolved.get(net, []) if not e.startswith(slot.id + ".")]
         if len(names) > 1:
             clashes.append(f"{' and '.join(names)} share {net}")
         if len(others) != 1:
