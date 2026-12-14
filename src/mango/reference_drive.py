@@ -35,6 +35,15 @@ def propose(project, candidate, number):
     return proposal.propose(base, slot, driver(number), drivers())
 
 
+def propose_motor(project, candidate, number):
+    """Check a catalog motor pair against the reviewed run before anything is rebuilt."""
+    from .drive import motor_numbers
+
+    base = proposal.load(project, candidate)
+    family = [catalog(n)["motor"] for n in motor_numbers()]
+    return proposal.motor_pair(base, catalog(number)["motor"], family, driver=interfaces.doodle()["driver"].id)
+
+
 def offered():
     """Every catalog driver for the declared slot, in catalog order. A proposal says which fit."""
     return drivers() if interfaces.doodle()["driver"].accepts == "motor_driver" else []

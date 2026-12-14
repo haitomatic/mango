@@ -1006,4 +1006,22 @@ body[data-design="new"] #design:has(#try-doodle:not([hidden])) {
 .motor-picker .file { margin-top: 8px; color: var(--soft); }
 .motor-picker .check:empty { display: none; }
 .motor-picker .alternative { width: 100%; margin-top: 8px; }
+/* A selected catalog part lists each alternative with what it would change and one Change button. */
+.swaps { display: grid; gap: 12px; margin-bottom: 12px; }
+.swap { padding: 14px; border-radius: 14px; background: #f6f5ef; }
+.swap h3 { margin: 0 0 4px; }
+.swap p { margin: 0 0 8px; }
+.swap .check { color: var(--ink); }
+.swap .check:empty { display: none; }
+.swap .primary, .swaps .wide { width: 100%; }
+#message .note { margin: 18px 0 0; max-width: 34em; font-size: 16px; line-height: 1.45; color: var(--soft); }
 .drive-file { display: inline-flex; align-items: center; min-height: 44px; text-decoration: underline; text-underline-offset: 3px; }
+
+.part-search { display: grid; grid-template-columns: 1fr auto; gap: 8px; padding: 12px 16px; }
+.part-search input {
+  min-width: 0; font: inherit; font-size: 16px; border: 1px solid var(--line); border-radius: 10px; padding: 0 10px;
+}
+.part-search button { min-height: 44px; background: var(--warm); }
+.part-search div { grid-column: 1 / -1; }
+.part-search div:empty { display: none; }
+.part-search .wide { display: block; width: 100%; margin-top: 8px; }

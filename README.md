@@ -38,7 +38,7 @@ Select a part in 3D and choose **Change this part** for a focused edit. Use **Co
 
 ## Swap a component
 
-With [manufacturer CAD files](docs/milestones/M3.2.md#change-motor-drivers-in-studio), Doodle Drive and Doodle Power let you try different motors and driver boards. Choose **Review → Motor driver** to see what would change before rebuilding.
+With [manufacturer CAD files](docs/milestones/M3.2.md#change-motor-drivers-in-studio), Doodle Drive and Doodle Power let you try different motors and driver boards. Select the driver board or a motor on the model to see what each alternative would change before rebuilding. After the rebuild, **Compare** shows what moved and **Undo change** goes back.
 
 ![Studio previews a smaller Pololu 2135 driver, its placement, wiring changes and outstanding checks](docs/studio-driver.png)
 

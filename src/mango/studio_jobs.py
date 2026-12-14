@@ -5,7 +5,7 @@ import json
 import re
 import secrets
 import threading
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, contextmanager, suppress
 from dataclasses import asdict
 from pathlib import Path
 
@@ -77,29 +77,36 @@ class Transport:
                 session["motors"] = drive.choices()
                 if (self.workspace / "boards").is_dir():
                     session["drivers"] = reference_drive.offered()
+                fields = ("job", "operation", "part", "from", "to", "base", "run", "status")
                 if state.get("changes"):
                     last = state["changes"][-1]
-                    session["change"] = {key: last[key] for key in ("job", "part", "from", "to", "run", "status")}
-                    try:  # The candidate an undo starts from, when this change can still be undone
-                        Doodle.undoable(state, last["job"])
-                        session["change"]["undo"] = None if state.get("phase") != "done" else Doodle().candidate(
-                            self.project)
-                    except Conflict:
-                        session["change"]["undo"] = None
+                    session["change"] = {key: last.get(key) for key in fields}
+                    session["change"]["undo"] = None
+                    # The candidate an undo starts from, while this change can still be undone. Studio offers no
+                    # undo of an undo: choosing the part again repeats the change.
+                    if state.get("phase") == "done" and last.get("operation") != "undo":
+                        with suppress(Conflict):
+                            Doodle.undoable(state, last["job"])
+                            session["change"]["undo"] = Doodle().candidate(self.project)
+                if state.get("change"):  # Being rebuilt. Studio keeps the base run on screen meanwhile.
+                    session["pending"] = {key: state["change"].get(key) for key in fields[1:6]}
             return session
-        match = re.fullmatch(r"jobs/proposal/driver/([0-9A-Za-z_-]{1,64})", route)
+        match = re.fullmatch(r"jobs/proposal/(driver|motor)/([0-9A-Za-z_-]{1,64})", route)
         if match:
             # Checks the newest reviewed run. Reading it never writes or starts work.
-            if self.design or not (self.workspace / "boards").is_dir():
+            part, number = match.groups()
+            if self.design or not workflow.session(self.project).get("motor"):
                 raise KeyError
-            if not workflow.session(self.project).get("motor"):
+            if part == "driver" and (not (self.workspace / "boards").is_dir()
+                                     or number not in {board["number"] for board in reference_drive.offered()}):
                 raise KeyError
-            if match[1] not in {board["number"] for board in reference_drive.offered()}:
+            if part == "motor" and number not in drive.motor_numbers():
                 raise KeyError
             candidate = Doodle().candidate(self.project)
             if not candidate:
                 raise KeyError
-            return reference_drive.propose(self.project, candidate, match[1])
+            check = reference_drive.propose if part == "driver" else reference_drive.propose_motor
+            return check(self.project, candidate, number)
         match = re.fullmatch(f"jobs/({ID})", route)
         if not match:
             raise KeyError

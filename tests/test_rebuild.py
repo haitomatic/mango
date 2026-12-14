@@ -423,12 +423,24 @@ class StudioUndoTests(unittest.TestCase):
 
     def test_change_then_undo_through_studio(self):
         first = self.candidate()
+        gate = self.builds.gate = asyncio.Event()
         job = self.post({"driver": "2135", "base": first})
+        while self.builds.started < 2:
+            self.time.sleep(0.02)
+        # While it rebuilds, Studio is told what changes, so it can keep run 001 on screen.
+        session = self.call("jobs/session")[1]
+        self.assertEqual(session["pending"], {"operation": "revise", "part": "driver", "from": "2130", "to": "2135",
+                                              "base": first})
+        self.assertEqual(self.call("latest/summary")[1]["candidate"], first)
+        self.trial.loop.call_soon_threadsafe(gate.set)
         self.assertEqual(self.finish(job)["run"], "002")
+        self.builds.gate = None
         changed = self.candidate()
-        change = self.call("jobs/session")[1]["change"]
-        self.assertEqual(change, {"job": job, "part": "driver", "from": "2130", "to": "2135", "run": "002",
-                                  "status": "completed", "undo": changed})
+        session = self.call("jobs/session")[1]
+        self.assertNotIn("pending", session)
+        self.assertEqual(session["change"], {"job": job, "operation": "revise", "part": "driver", "from": "2130",
+                                             "to": "2135", "base": first, "run": "002", "status": "completed",
+                                             "undo": changed})
         # A second tab still showing run 001 is refused, and nothing starts.
         for body in ({"motor": "5135", "base": first}, {"undo": job, "base": first}):
             self.assertEqual(self.post(body), 409)
@@ -438,6 +450,9 @@ class StudioUndoTests(unittest.TestCase):
         self.assertEqual(self.finish(undo)["run"], "003")
         self.assertEqual(inputs(self.project / "runs/003/source"), inputs(self.project / "runs/001/source"))
         self.assertEqual(self.post({"undo": job, "base": self.candidate()}), 409)
+        change = self.call("jobs/session")[1]["change"]
+        self.assertEqual((change["operation"], change["from"], change["to"], change["base"], change["undo"]),
+                         ("undo", "2135", "2130", changed, None))
 
     def test_a_failed_change_offers_undo_from_its_base(self):
         first = self.candidate()
