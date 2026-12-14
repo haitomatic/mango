@@ -18,6 +18,7 @@ from . import providers, runner, workflow
 HELP = """Design
   mango "A tabletop robot that waves a flag"
   mango demo                      Build Doodle without a model call
+  mango reference FILE            Check a local image or STEP model
   mango providers                 Show local provider commands
   mango login PROVIDER            Open the provider's own sign-in
 
@@ -45,6 +46,7 @@ Launch mango with no arguments for the terminal workspace.
 PROJECT can be a folder path or a name under ./robots.
 """
 COMMANDS = {
+    "reference": 1,
     "studio": 1,
     "bom": 1,
     "drive": 1,
@@ -83,7 +85,9 @@ def arguments(argv):
     parser.add_argument("--driver", choices=("2130", "2135"), help="Pololu driver for a new drive demo")
     parser.add_argument("--motor", help="Pololu motor number for a new drive demo (5133 or 5135)")
     parser.add_argument("--compare", help="second project for a BOM comparison")
-    parser.add_argument("--out", type=Path, help="folder for the controller or firmware files")
+    parser.add_argument("--out", type=Path, help="controller or firmware folder, or a new reference JSON file")
+    parser.add_argument("--width", help="full image width with units, e.g. 120mm")
+    parser.add_argument("--meaning", help="confirm what the reference represents")
     parser.add_argument("--pico", action="store_true", help="also cross-compile firmware for the Raspberry Pi Pico")
     parser.add_argument("--verify", action="store_true", help="check a saved firmware folder against its records")
     parser.add_argument("--power", action="store_true", help="include regulator.step in the drive demo")
@@ -115,8 +119,10 @@ def arguments(argv):
         parser.error("--motor requires a new demo with --cad-dir")
     if opts.compare is not None and opts.action != "bom":
         parser.error("--compare is only used with bom")
-    if opts.out is not None and opts.action not in ("control", "firmware"):
-        parser.error("--out is only used with control or firmware")
+    if (opts.width is not None or opts.meaning is not None) and opts.action != "reference":
+        parser.error("--width and --meaning require reference")
+    if opts.out is not None and opts.action not in ("control", "firmware", "reference"):
+        parser.error("--out requires control, firmware or reference")
     if (opts.pico or opts.verify) and opts.action != "firmware":
         parser.error("--pico and --verify are only used with firmware")
     if opts.verify and (opts.pico or opts.out is not None):
@@ -233,6 +239,22 @@ def main(argv=None):
     action, args = opts.action, opts.args
     interactive = not opts.plain and sys.stdin.isatty() and sys.stdout.isatty()
     try:
+        if action == "reference":
+            from .reference import describe, inspect
+
+            record = inspect(Path(args[0]).expanduser(), width=opts.width, meaning=opts.meaning)
+            data = json.dumps(record, indent=2, allow_nan=False)
+            if opts.out is not None:
+                with opts.out.open("x", encoding="utf-8") as output:
+                    output.write(data + "\n")
+            if interactive:
+                say(describe(record))
+                say(record.get("question", "Reference confirmed locally."))
+                if opts.out:
+                    say(f"Saved to {opts.out}")
+            else:
+                print(data)
+            return 0
         if action == "studio":
             from .design_jobs import Design
             from .studio import serve

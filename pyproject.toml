@@ -10,7 +10,11 @@ readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE"]
 requires-python = ">=3.11,<3.14"
-dependencies = ["textual>=6,<9", "build123d==0.11.1"]
+dependencies = [
+    "textual>=6,<9",
+    "build123d==0.11.1",
+    "pillow>=11,<13",
+]
 
 [project.scripts]
 mango = "mango.cli:main"

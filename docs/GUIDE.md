@@ -30,6 +30,21 @@ From a clone of this repository, `uv run mango` runs Mango without installing it
 
 Unsent drafts are best effort in the current browser tab. A private window, a different local port or closing the tab can lose them. Save important text separately. Submitted designs are stored in the project.
 
+## Check a reference locally
+
+Use a PNG or JPEG sketch, a photo, or a STEP model. Start with `mango reference sketch.png` to inspect the file. For a drawing, give the real width across the **entire image**, including any margins. Use `mm`, `cm` or `in`. If you know only the width of one part, crop to its edges first. A perspective photo cannot establish exact dimensions from one measurement.
+
+```sh
+mango reference sketch.png --width 120mm --meaning "Top view of the chassis" --out chassis.json
+mango reference housing.step --meaning "Enclosure envelope" --out housing.json
+```
+
+STEP models use their declared units. Mango reports the outer dimensions along X, Y and Z in millimetres. Use single-unit models up to 64 MiB. Still images are limited to 24 megapixels and 64 MiB.
+
+The optional JSON record contains a file fingerprint, your interpretation and the scale or model dimensions. Missing information leaves it pending. Use a new output name to avoid overwriting a previous record. A confirmed record means you supplied the interpretation. It does not verify the design.
+
+This command runs locally. It does not attach the reference to a project, send it to a provider or change a robot. Use `--plain` to print the JSON in a terminal.
+
 ## Design in the browser
 
 1. Sign in to a supported CLI. Run `mango studio` for a new project or `mango studio --provider codex` to choose a provider. Use `--plain` to print the local link without launching the browser. Keep this link private.
