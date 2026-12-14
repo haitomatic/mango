@@ -22,10 +22,10 @@ HELP = """Design
   mango login PROVIDER            Open the provider's own sign-in
 
 Projects
-  mango studio --cad-dir PATH     Try Doodle with local vendor CAD
-  mango studio --doodle [ID]      Try Doodle without signing in
   mango studio                    Design a robot in the browser
+  mango studio --doodle [ID]      Try Doodle without signing in
   mango studio --design ID        Reopen a browser design
+  mango studio --cad-dir PATH     Try Doodle with local vendor CAD
   mango studio PROJECT            Open the read-only local 3D workspace
   mango bom PROJECT               Review costs or use --compare OTHER for a substitution
   mango drive PROJECT             Compare a reference drive with the export
@@ -69,7 +69,7 @@ def arguments(argv):
     parser = argparse.ArgumentParser(
         prog="mango",
         usage='mango [options] ["robot idea" | command]',
-        description="Mango  /  Robot design in your terminal",
+        description="Mango  /  Describe a robot in plain words and get a checked design",
         epilog=HELP,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
