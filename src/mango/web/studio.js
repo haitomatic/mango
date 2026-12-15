@@ -1,8 +1,10 @@
 import { compareSizes, dimensions } from "./dimensions.js";
 import { driverView, motorView, offerChange, partRequests } from "./drive.js";
 import { doodleQuestions, releaseAction } from "./release.js";
-import { at, locate, outline, poses, same, sample, scene, tracked } from "./motion.js";
+import { at, outline, poses, same, sample, scene, tracked } from "./motion.js";
+import { createJobs } from "./jobs.js";
 import { createPanels } from "./panels.js";
+import { createPlayback } from "./playback.js";
 import { createReview } from "./review.js";
 import { viewport } from "./viewport.js";
 
@@ -924,7 +926,7 @@ async function play(e, when) {
   } catch (error) {
     record = /** @type {Motion} */ ({ available: false, reason: error.message });
   }
-  if (ticket !== motionTicket || current !== review.info || !review.info || !from.isConnected) return;
+  if (ticket !== motionTicket || current !== review.info || !review.info || !from.isConnected || from.closest("[hidden]")) return;
   const trace = record.trace;
   const drives = record.available && trace.x_mm.some((x, i) => x !== trace.x_mm[0] || trace.y_mm[i] !== trace.y_mm[0]);
   const showParts = record.available && Boolean(review.origin) && record.placement.status !== "mismatch";
@@ -944,31 +946,22 @@ async function play(e, when) {
   enter(record, showParts, drives, when);
 }
 
-function enter(record, showParts, drives, when) {
+function enter(ideal, showParts, drives, when) {
+  const controls = createPlayback(ideal, when, { draw: drawMotion, onTrace: setTrace });
+  const { record, opening, motor, tests } = controls;
   const origin = showParts ? review.origin : [0, 0, 0];
   const z = record.tool?.at[2] ?? 0;
-  const ideal = record;
-  const motor = ideal.motor ? { ...ideal, ...ideal.motor } : null;
-  record = motor && when == null ? motor : ideal;
-  const tests = (motor?.tests ?? []).map(test => ({ ...ideal, ...test }));
-  if (when == null) record = [record, ...tests].find(r => r.marks[0]?.diagnosis && r.marks[0].kind === "failure") ?? record;
   const picker = /** @type {HTMLSelectElement} */ (get("fault-tests"));
   picker.hidden = !tests.length;
   picker.replaceChildren(new Option("Fault tests", ""));
   tests.forEach((test, i) => picker.add(new Option(test.marks[0].label, String(i))));
   playback = {
-    tests,
-    ideal,
-    motor,
-    record,
+    controls,
+    get record() { return controls.record; },
     origin,
     showParts,
     drives,
     stride: 1,
-    time: 0,
-    playing: false,
-    frame: 0,
-    last: 0,
     requested: (record.target?.path ?? []).map(([x, y]) => [x - origin[0], y - origin[1], z - origin[2]]),
     walls: (record.obstacles ?? []).map((o) => ({ id: o.id, edges: outline(o, origin) })),
     track: [],
@@ -1006,9 +999,7 @@ function enter(record, showParts, drives, when) {
         : "";
   get("play-note").textContent = note;
   get("play-note").hidden = !note;
-  get("play").textContent = "Play";
-  const opening = when == null ? record.marks.find(m => m.diagnosis && m.kind === "failure") : record.marks.find((m) => m.kind === "failure" && same(m.at_s, when));
-  seek(opening ? opening.at_s : 0);
+  drawMotion(controls.time, false);
   get("playinfo").hidden = get("playbar").hidden = false;
   if (!opening) {
     get("play").focus();
@@ -1022,14 +1013,14 @@ function enter(record, showParts, drives, when) {
 // Keep the camera, requested path and playback clock shared between both recordings.
 function setTrace(record) {
   const p = playback;
-  p.record = record;
+  const { tests, ideal, motor } = p.controls;
   const picker = /** @type {HTMLSelectElement} */ (get("fault-tests"));
-  picker.selectedIndex = p.tests.indexOf(record) + 1;
+  picker.selectedIndex = tests.indexOf(record) + 1;
   p.stride = Math.max(1, Math.ceil(record.samples / 4000));
   p.track = [];
   for (let i = 0; i < record.samples; i += p.stride) p.track.push(tracked(p, at(record, i)));
-  get("ideal-motion").setAttribute("aria-pressed", String(record === p.ideal));
-  get("motor-motion").setAttribute("aria-pressed", String(record === p.motor));
+  get("ideal-motion").setAttribute("aria-pressed", String(record === ideal));
+  get("motor-motion").setAttribute("aria-pressed", String(record === motor));
   const slider = /** @type {HTMLInputElement} */ (get("time"));
   slider.max = String(record.duration_s);
   const ticks = get("ticks");
@@ -1041,60 +1032,47 @@ function setTrace(record) {
   }
 }
 
-function jumpEvent(record) {
-  pause();
-  setTrace(record);
-  const mark = record.marks[0];
-  seek(mark.at_s);
-  say(moment(mark) + ". " + mark.diagnosis);
+function selectTrace(next) {
+  const controls = playback.controls;
+  const mark = controls.select(next);
+  if (mark) say(moment(mark) + ". " + mark.diagnosis);
+  else say(next === controls.motor ? "Showing the saved motor model." : "Showing ideal motion.");
 }
 get("fault-tests").onchange = e => {
   const picker = /** @type {HTMLSelectElement} */ (e.target);
-  if (!picker.value) return switchTrace(true);
-  jumpEvent(playback.tests[Number(picker.value)]);
+  const { motor, tests } = playback.controls;
+  selectTrace(picker.value ? tests[Number(picker.value)] : motor);
 };
 get("jump-event").onclick = () => {
-  jumpEvent(playback.record);
+  selectTrace(playback.record);
   get("time").focus();
 };
+get("ideal-motion").onclick = () => selectTrace(playback.controls.ideal);
+get("motor-motion").onclick = () => selectTrace(playback.controls.motor);
 
-function switchTrace(useMotor) {
-  const p = playback;
-  if (!p?.motor) return;
-  const next = useMotor ? p.motor : p.ideal;
-  if (next.marks[0]?.diagnosis) return jumpEvent(next);
-  if (next === p.record) return;
-  setTrace(next);
-  seek(p.time);
-  if (p.playing && p.time >= next.duration_s) pause();
-  say(useMotor ? "Showing the saved motor model." : "Showing ideal motion.");
-}
-get("ideal-motion").onclick = () => switchTrace(false);
-get("motor-motion").onclick = () => switchTrace(true);
-
-function seek(time) {
-  const p = playback,
-    record = p.record;
-  p.time = Math.min(record.duration_s, Math.max(0, time));
-  const { index, value } = sample(p.record, p.time);
+function drawMotion(time, playing) {
+  const p = playback, record = p.record;
+  const play = get("play"), label = playing ? "Pause" : "Play";
+  if (play.textContent !== label) play.textContent = label;
+  const { index, value } = sample(record, time);
   const tool = record.tool;
   const now = tracked(p, value);
   /** @type {import("./viewport.js").Line[]} */
   const lines = [];
   if (p.requested.length) lines.push({ points: p.requested, rgb: INK, width: 1.5, dash: [6, 5] });
   // The obstacle a failure ran into is drawn in the failure colour while that instant is shown.
-  const struck = record.marks.find((m) => m.failure?.obstacle && same(m.at_s, p.time))?.failure?.obstacle;
+  const struck = record.marks.find((m) => m.failure?.obstacle && same(m.at_s, time))?.failure?.obstacle;
   for (const wall of p.walls)
     for (const points of wall.edges)
       lines.push(wall.id === struck ? { points, rgb: FAIL, width: 2.5 } : { points, rgb: WALL, width: 1.5 });
   lines.push({ points: [...p.track.slice(0, Math.floor(index / p.stride) + 1), now], rgb: TRACE, width: 2.5 });
-  view.pose(p.showParts ? poses(p, parts, value) : new Map(), { lines, dots: [{ at: now, rgb: TRACE }], moving: p.playing });
+  view.pose(p.showParts ? poses(p, parts, value) : new Map(), { lines, dots: [{ at: now, rgb: TRACE }], moving: playing });
 
   const times = record.trace.time_s;
-  const exact = record.marks.find((m) => same(m.at_s, p.time));
-  const here = exact ?? record.marks.find((m) => !m.diagnosis && Math.abs(m.at_s - p.time) < ((times[1] ?? 1) - times[0]) / 2);
+  const exact = record.marks.find((m) => same(m.at_s, time));
+  const here = exact ?? record.marks.find((m) => !m.diagnosis && Math.abs(m.at_s - time) < ((times[1] ?? 1) - times[0]) / 2);
   failed(exact?.diagnosis || exact?.kind === "failure" ? exact : null);
-  get("jump-event").hidden = !record.marks[0]?.diagnosis || Boolean(exact) || p.playing;
+  get("jump-event").hidden = !record.marks[0]?.diagnosis || Boolean(exact) || playing;
   let status;
   if (tool) {
     status = `${named(tool.part)} at (${mm(value("tool_x_mm"))}, ${mm(value("tool_y_mm"))}) mm`;
@@ -1112,10 +1090,10 @@ function seek(time) {
   if (here) node("b", moment(here), line).after(" · ");
   line.append(exact?.diagnosis ? (exact.parts?.map(named).join(", ") || exact.label) : status);
   const slider = /** @type {HTMLInputElement} */ (get("time"));
-  slider.value = String(p.time);
-  const shown = exact?.diagnosis || exact?.kind === "failure" ? p.time.toFixed(3) + " s" : clock(p.time); // To the millisecond
+  slider.value = String(time);
+  const shown = exact?.diagnosis || exact?.kind === "failure" ? time.toFixed(3) + " s" : clock(time); // To the millisecond
   get("clock").textContent = `${shown} / ${clock(record.duration_s)}`;
-  if (!p.playing) {
+  if (!playing) {
     const words = exact?.failure ? ". " + measured(exact.failure) : "";
     const marked = here ? ", " + moment(here) : "";
     slider.setAttribute("aria-valuetext", `${shown} of ${clock(record.duration_s)}${marked}${words}`);
@@ -1152,39 +1130,11 @@ function failed(mark) {
   }
 }
 
-function tick(now) {
-  const p = playback;
-  if (!p?.playing) return;
-  const next = p.time + Math.min(0.25, (now - p.last) / 1000);
-  p.last = now;
-  if (next >= p.record.duration_s) {
-    seek(p.record.duration_s);
-    return pause();
-  }
-  seek(next);
-  p.frame = requestAnimationFrame(tick);
-}
-function resume() {
-  const p = playback;
-  if (p.time >= p.record.duration_s) seek(0);
-  p.playing = true;
-  p.last = performance.now();
-  get("play").textContent = "Pause";
-  p.frame = requestAnimationFrame(tick);
-}
-function pause() {
-  const p = playback;
-  if (!p?.playing) return;
-  p.playing = false;
-  cancelAnimationFrame(p.frame);
-  get("play").textContent = "Play";
-  seek(p.time); // Redraw at full resolution
-}
 function stopMotion(restore = true) {
+  motionTicket++;
   const p = playback;
   if (!p) return;
-  motionTicket++;
-  cancelAnimationFrame(p.frame);
+  p.controls.stop();
   playback = null;
   document.body.dataset.mode = "";
   get("playinfo").hidden = get("playbar").hidden = true;
@@ -1196,33 +1146,11 @@ function stopMotion(restore = true) {
   if (!restore) return;
   p.restorePanel();
 }
-get("play").onclick = () => (playback.playing ? pause() : resume());
+get("play").onclick = () => playback.controls.toggle();
 get("stop-motion").onclick = () => stopMotion();
-get("time").oninput = () => {
-  const time = Number(/** @type {HTMLInputElement} */ (get("time")).value);
-  pause();
-  seek(time);
-};
-// Arrows move 0.1 s, Shift and an arrow one sample, Page Up and Page Down to the next marked moment.
-get("time").onkeydown = (e) => {
-  const p = playback,
-    times = p.record.trace.time_s,
-    end = p.record.duration_s,
-    t = p.time;
-  const forward = ["ArrowRight", "ArrowUp", "PageUp", "End"].includes(e.key);
-  if (!["ArrowRight", "ArrowUp", "ArrowLeft", "ArrowDown", "PageUp", "PageDown", "Home", "End"].includes(e.key)) return;
-  e.preventDefault();
-  let next;
-  if (e.key === "Home" || e.key === "End") next = forward ? end : 0;
-  else if (e.key.startsWith("Page")) {
-    const at = p.record.marks.map((m) => m.at_s);
-    next = forward ? (at.find((s) => s > t + 1e-9) ?? end) : (at.reverse().find((s) => s < t - 1e-9) ?? 0);
-  } else if (e.shiftKey) {
-    const index = locate(times, t);
-    next = forward ? (times[index + 1] ?? end) : times[times[index] < t ? index : index - 1] ?? 0;
-  } else next = t + (forward ? 0.1 : -0.1);
-  pause();
-  seek(next);
+get("time").oninput = e => playback.controls.seek(Number(/** @type {HTMLInputElement} */ (e.target).value));
+get("time").onkeydown = e => {
+  if (playback.controls.key(e.key, e.shiftKey)) e.preventDefault();
 };
 
 async function read(route) {
@@ -1323,7 +1251,7 @@ async function refresh() {
   }
 }
 document.addEventListener("visibilitychange", () => {
-  if (document.visibilityState === "hidden") pause();
+  if (document.visibilityState === "hidden") playback?.controls.pause();
   if (document.visibilityState === "visible") {
     if (trialActive) return;
     if (review.info) refresh();
@@ -1335,7 +1263,9 @@ document.addEventListener("visibilitychange", () => {
 let demo = false;
 let trialActive = false;
 let token = "";
-let stream;
+const jobs = createJobs({
+  read, connected: openDemo, progress: showProgress, finish: finishDemo, disconnect: disconnected,
+});
 const message = get("message");
 
 let previewReady = false;
@@ -1357,7 +1287,7 @@ async function preview() {
   previewPending = true;
   try {
     const model = await read("doodle.json");
-    if (!trialActive) return;
+    if (!trialActive || changing) return;
     view.load(model);
     previewReady = true;
     get("intro").hidden = false;
@@ -1386,7 +1316,6 @@ function card(title, label = "", action = null, note = "") {
 }
 
 function disconnected() {
-  stream?.close();
   card("Studio disconnected", "Reconnect", connect);
 }
 
@@ -1403,9 +1332,6 @@ let changing = null;
 function kept(stage) {
   const run = changing?.run ? "Run " + changing.run + " stays on screen until the new version is ready." : "";
   return [stage && stage + ".", run].filter(Boolean).join(" ");
-}
-async function refreshChange() {
-  lastChange = (await read("jobs/session").catch(() => null))?.change ?? null;
 }
 /** @param {{operation:string, part:string, to:string}} change */
 function changed(change) {
@@ -1445,7 +1371,7 @@ function undoChange() {
   get("result").hidden = true;
   message.hidden = false;
   card(changing.title, "", null, kept(""));
-  submitJob("jobs", crypto.randomUUID(), { undo: change.job, base: change.undo });
+  submitJob("jobs", { undo: change.job, base: change.undo });
 }
 function canChangeMotors() {
   return !trialActive && simpleReview() && review.info.drive && motors.some(m => m.number === review.info.drive.number);
@@ -1510,23 +1436,19 @@ function changeDrive(number, summary, field = "motor") {
   get("result").hidden = true;
   message.hidden = false;
   card(changing.title, "", null, kept(""));
-  submitJob("jobs", crypto.randomUUID(), { [field]: number, base: summary.candidate });
+  submitJob("jobs", { [field]: number, base: summary.candidate });
 }
 
-async function submitJob(route, id = crypto.randomUUID(), payload = {}) {
-  stream?.close();
+function submitJob(route, payload = {}) {
   const control = message.querySelector("button");
   if (control?.getAttribute("aria-disabled") === "true") return;
-  control?.setAttribute("aria-disabled", "true");
-  try {
-    const response = await fetch(route, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "X-Mango-Token": token },
-      body: JSON.stringify({ request: id, ...payload }),
-    });
-    if (response.status === 409 && payload.base) {
+  return jobs.submit({ route, token, payload }, {
+    sending: () => message.querySelector("button")?.setAttribute("aria-disabled", "true"),
+    retry: resend => card("Connection interrupted", "Retry", resend),
+    rejected(status, reason) {
+      if (status !== 409) return disconnected();
+      if (!payload.base) return connect();
       changing = null;
-      const { reason } = await response.json().catch(() => ({}));
       const [title, note] = {
         inputs: ["Project files changed", "Your edits are safe. Start a fresh example to change parts."],
         model: ["Driver model unavailable", "Check the local driver files before starting a fresh example."],
@@ -1534,117 +1456,80 @@ async function submitJob(route, id = crypto.randomUUID(), payload = {}) {
         stale: ["Design changed", "Refresh to open the newest version."],
       }[reason] ?? ["Change unavailable", "Refresh to check the current design."];
       card(title, "Refresh", () => location.reload(), note);
-      return;
-    }
-    if (response.status === 409) return connect();
-    if (!response.ok) return disconnected();
-    const { job } = await response.json();
-    watch(job);
-  } catch {
-    card("Connection interrupted", "Retry", () => submitJob(route, id, payload));
-  }
+    },
+  });
 }
 
-async function watch(job) {
-  stream?.close();
-  const route = "jobs/" + job;
-  function show(update) {
-    if (update.state === "completed") {
-      stream?.close();
+function showProgress(update) {
+  if (!changing) preview();
+  if (update.state === "stopping") return card("Stopping Doodle…");
+  const stop = () => submitJob("jobs/" + update.job + "/stop");
+  if (changing) return card(changing.title, "Stop", stop, kept(update.message));
+  card(update.stage === "cad" ? "Building Doodle" : "Getting ready", "Stop", stop);
+}
+
+async function finishDemo(update, session, active) {
+  lastChange = session.change ?? null;
+  if (update.state === "interrupted") {
+    if (!changing) preview();
+    return card("Build stopped", "Resume", () => submitJob("jobs/" + update.job + "/resume"));
+  }
+  let id = update.run;
+  if (update.state === "failed") {
+    changing = null;
+    card("Doodle couldn’t finish");
+    const change = lastChange?.job === update.job && lastChange.status === "failed" ? lastChange : null;
+    if (change) {
       trialActive = false;
-      if (previewReady || changing) previewCamera = view.save();
-      get("intro").hidden = true;
-      delete document.body.dataset.trial;
-      changing = null;
-      // The result card names the change and offers Compare and Undo.
-      refreshChange().then(() => switchRun(update.run));
-    } else if (update.state === "interrupted") {
-      stream?.close();
-      fetch("jobs/session").then(response => {
-        if (!response.ok) throw new Error();
-        return response.json();
-      }).then(data => {
-        if (data.job !== job) return connect();
-        card("Build stopped", "Resume", () => submitJob(route + "/resume"));
-      }).catch(disconnected);
-    } else if (update.state === "failed") {
-      stream?.close();
-      changing = null;
-      card("Doodle couldn’t finish");
-      // A rebuild that fails is kept as a failed run. Open it to show which check failed.
-      Promise.all([read("attempts"), refreshChange()]).then(([[failed]]) => {
-        const change = lastChange?.job === job && lastChange.status === "failed" ? lastChange : null;
-        const id = change ? change.run : failed && Number(failed.id) > Number(review.run ?? 0) ? failed.id : null;
-        if (change) trialActive = false;  // The change is over. Another change or an undo may start.
-        if (!id) {
-          if (change?.undo) card("Doodle couldn’t finish", "Undo change", undoChange);
-          else if (change) card("Doodle couldn’t finish", "Back to the robot", () => switchRun(review.run));
-          return;
-        }
-        get("intro").hidden = true;
-        delete document.body.dataset.trial;  // Show the failed run with its name and number, not the intro
-        return switchRun(id);
-      }).catch(() => {});
-    } else if (update.state === "stopping") {
-      card("Stopping Doodle…");
-    } else if (changing) {
-      // The run the change starts from stays on screen, beside the stage the rebuild has reached.
-      card(changing.title, "Stop", () => submitJob(route + "/stop"), kept(update.message));
+      id = change.run;
+      if (!id && change.undo) return card("Doodle couldn’t finish", "Undo change", undoChange);
+      if (!id) return card("Doodle couldn’t finish", "Back to the robot", () => switchRun(review.run));
     } else {
-      card(update.stage === "cad" ? "Building Doodle" : "Getting ready", "Stop", () => submitJob(route + "/stop"));
+      const [failed] = await read("attempts");
+      if (!active() || !failed || Number(failed.id) <= Number(review.run || 0)) return;
+      id = failed.id;
     }
+  } else if (previewReady || changing) {
+    previewCamera = view.save();
   }
-  try {
-    const response = await fetch(route);
-    if (!response.ok) return disconnected();
-    const current = await response.json();
-    if (current.state !== "completed" && !changing) preview();
-    show(current);
-    if (["completed", "interrupted", "failed"].includes(current.state)) return;
-    const source = new EventSource(route + "/events?after=" + current.sequence);
-    stream = source;
-    source.onerror = () => {
-      if (stream === source) disconnected();
-    };
-    source.onmessage = (event) => {
-      if (stream === source) show(JSON.parse(event.data));
-    };
-  } catch {
-    disconnected();
-  }
+  trialActive = false;
+  changing = null;
+  get("intro").hidden = true;
+  delete document.body.dataset.trial;
+  return switchRun(id);
 }
 
-async function connect() {
+function connect() {
   demo = true;
   trialActive = true;
   document.body.dataset.trial = "true";
   canvas.style.visibility = "hidden";
   get("name").textContent = "Doodle";
-  try {
-    const response = await fetch("jobs/session");
-    if (!response.ok) return disconnected();
-    const session = await response.json();
-    token = session.token;
-    motors = session.motors ?? [];
-    drivers = session.drivers ?? [];
-    lastChange = session.change ?? null;
-    if (session.job && session.pending) {
-      // Reopened during a part change: show the run it starts from, not the Doodle intro.
-      changing = rebuilding(session.pending);
-      try {
-        parts = view.load(await read(changing.run + "/model"));
-        canvas.style.visibility = "visible";
-      } catch {
-        changing = { ...changing, run: "" };
-      }
+  return jobs.connect();
+}
+
+async function openDemo(session, active) {
+  token = session.token;
+  motors = session.motors ?? [];
+  drivers = session.drivers ?? [];
+  lastChange = session.change ?? null;
+  changing = null;
+  if (session.job && session.pending) {
+    // Reopened during a part change. Keep the original run on screen.
+    changing = rebuilding(session.pending);
+    try {
+      const model = await read(changing.run + "/model");
+      if (!active()) return;
+      parts = view.load(model);
+      canvas.style.visibility = "visible";
+    } catch {
+      if (active()) changing = { ...changing, run: "" };
     }
-    if (session.job) return watch(session.job);
-    preview();
-    card(motors.length ? "Doodle with drive motors" : "Meet Doodle",
-      motors.length ? "Build drive" : "Try Doodle", () => submitJob("jobs"));
-  } catch {
-    disconnected();
   }
+  if (session.job) return;
+  preview();
+  card(motors.length ? "Doodle with drive motors" : "Meet Doodle",
+    motors.length ? "Build drive" : "Try Doodle", () => submitJob("jobs"));
 }
 
 // Compare a single stable part ID using two verified meshes and one shared camera.
@@ -1737,7 +1622,7 @@ async function startWorkspace() {
   const mode = document.documentElement.dataset.workspace;
   if (mode === "design") {
     const { design } = await import("./composer.js");
-    composer = await design({
+    composer = design({
       choose,
       compare: comparePart,
       highlight: id => view.highlight(id ? [id] : []),
@@ -1748,7 +1633,7 @@ async function startWorkspace() {
         document.body.toggleAttribute("data-building", busy);
       },
     });
-    return;
+    return composer.start();
   }
   if (mode === "example") {
     const back = document.createElement("a");

@@ -12,7 +12,9 @@ The terminal and Studio advance the same request in `.mango.json`. The session r
 | Save a complete design across several files and resume an interrupted save | [publication.py](../src/mango/publication.py) | `test_integrity`, `test_inspection_cart` |
 | Run the build helper and check a candidate against the saved files | [runner.py](../src/mango/runner.py) | `test_runner`, `test_rebuild` |
 | Connect a Studio command to a request and recover a completed job | [jobs.py](../src/mango/jobs.py), [design_jobs.py](../src/mango/design_jobs.py) and [doodle_jobs.py](../src/mango/doodle_jobs.py) | `test_jobs`, `test_design_jobs`, `test_doodle_jobs`, `test_studio_jobs` |
+| Submit a build, follow progress and reconnect | [jobs.js](../src/mango/web/jobs.js), [composer.js](../src/mango/web/composer.js) and [studio.js](../src/mango/web/studio.js) | `jobs.test.mjs`, `test_studio_jobs` |
 | Switch versions and restore navigation | [review.js](../src/mango/web/review.js), [panels.js](../src/mango/web/panels.js) and [studio.js](../src/mango/web/studio.js) | `review.test.mjs`, `test_web_studio` |
+| Play a saved trace and inspect a failure | [playback.js](../src/mango/web/playback.js) and [motion.js](../src/mango/web/motion.js) | `playback.test.mjs`, `motion.test.mjs`, `test_motor_playback` |
 | Simulate motor loads, feedback faults and controller signals | [dynamics.py](../src/mango/dynamics.py), [plant.py](../src/mango/plant.py) and [replay_io.py](../src/mango/replay_io.py) | `test_plant`, `test_control`, `test_firmware` |
 | Generate controller evidence and check it on review or export | [verification.py](../src/mango/verification.py), [evidence.py](../src/mango/evidence.py) and [archive_replay.py](../src/mango/archive_replay.py) | `test_verification`, `test_verification_history`, `test_replay_diff` |
 
@@ -39,11 +41,19 @@ Three details matter when changing this code.
 
 ## Review a version in Studio
 
+`createJobs` manages one progress stream per workspace. Doodle and the prompt editor supply the UI callbacks. A retry after a lost submission reuses the exact request body. Once the server accepts a command, reconnect through `jobs/session`. Read the job snapshot and subscribe after its sequence number. Stop and resume can reuse a job ID, so callbacks that await a read must check `active()` before changing the screen. On completion, interruption or failure, the controller closes the stream and checks that the session still points to this job.
+
 `createReview` publishes a summary and its geometry together. A failure before CAD opens with the recorded diagnosis alone. When reads overlap, only the latest request can change the review or display an error. Compare the captured summary object with `review.info` after asynchronous work. A run with the same number can be reopened while a request is pending.
 
 `createPanels` owns the navigation stack, scroll position and keyboard focus. Playback suspends the panel and receives a function that restores it. Switching runs discards that function. The viewport owns mesh buffers and the camera.
 
-To check navigation, open Review, play motion and go back. Focus should return to Play motion. Open History and switch versions. The selected row, title and model should agree. In Explore parts, select a part and press Escape. Focus should return to its row.
+`createPlayback` owns the selected trace, elapsed time and animation frame. Switching between ideal and motor traces keeps the time within the new duration. Selecting a diagnosis pauses at its recorded instant, which can fall between samples. `motion.js` computes poses and paths. Studio draws them and restores the camera on exit.
+
+Check these transitions locally before changing how Studio opens a result.
+
+1. Stop a build, resume it and reload during the build. The same job should reach review once. Reopen a failed design and check that a correction still targets the failing part.
+2. Open Review and play motion. Focus the timeline, press Page Up to visit the next mark, then Shift+Right to advance one sample. Escape should return focus to Play motion.
+3. Open History and switch versions. The selected row, title and model should agree. In Explore parts, select a part and press Escape. Focus should return to its row.
 
 ## Reproduce a controller study
 
@@ -56,6 +66,7 @@ The [ideal replay](../src/mango/control_replay.py) and the motor simulation shar
 ```sh
 uv run --frozen python tools/parallel_tests.py -j 2 test_integrity test_workflow test_design_jobs
 node --test tests/*.test.mjs
+uv run --frozen python tools/parallel_tests.py -j 2 test_studio_jobs test_web_studio test_motor_playback test_smoke
 uv run --frozen python tools/parallel_tests.py -j 2 test_plant test_verification test_verification_history
 ```
 
