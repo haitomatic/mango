@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from zipfile import BadZipFile, ZipFile
 
-from . import SKILL, skill_module
+from . import SKILL, evidence, skill_module
 from .project_store import digest, iter_files, locks, pending, read_object, require_lock
 from .providers import stop_process
 
@@ -60,11 +60,8 @@ def verify_evidence(run: Path, hashes: dict) -> dict | None:
     actual = {p.relative_to(run).as_posix(): digest(p) for p in iter_files(folder)}
     if not expected or actual != expected:
         raise ValueError("Controller evidence changed. Rebuild before replay.")
-    from .verification import INPUTS, check_binding
-
-    inputs = {name: hashes[name] for name in INPUTS if name in hashes}
-    index = check_binding(run, hashes)
-    for name, expected_digest in inputs.items():
+    index = evidence.check_binding(run, hashes)
+    for name, expected_digest in evidence.input_hashes(hashes).items():
         path = run / name
         if (any((run / parent).is_symlink() for parent in path.relative_to(run).parents)
                 or path.is_symlink() or not path.is_file() or digest(path) != expected_digest):
@@ -83,9 +80,7 @@ def _candidate(project: Path, latest: Path) -> str:
         names = sorted(k for k in artifacts.keys() | recorded.keys() if artifacts.get(k) != recorded.get(k))
         raise EvidenceChanged("Candidate contents changed. Rebuild before approval.", names)
     if any(key.startswith("verification/") for key in recorded):
-        from .verification import review
-
-        review(latest, recorded)
+        evidence.review(latest, recorded)
     inputs = ["intent.txt", "plan.json", "model.py", "guide.md"]
     for optional in ("components.json", "extras"):
         if (project / optional).exists() or (project / optional).is_symlink():
@@ -207,12 +202,10 @@ def approved_archive(project: Path, number: str, candidate: str) -> Path | None:
             raise EvidenceChanged(
                 "Release belongs to a different candidate. Rebuild.", [f"releases/{archive.name}"]
             )
-        from .verification import check_receipt
-
         index = project / "runs" / number / "verification/index.json"
         if index.parent.is_symlink() or index.is_symlink():
             raise ValueError("Invalid controller checks")
-        check_receipt(receipt, read_object(index) if index.exists() else None)
+        evidence.check_receipt(receipt, read_object(index) if index.exists() else None)
         return archive
     return None
 

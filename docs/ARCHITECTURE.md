@@ -12,6 +12,9 @@ The terminal and Studio advance the same request in `.mango.json`. The session r
 | Save a complete design across several files and resume an interrupted save | [publication.py](../src/mango/publication.py) | `test_integrity`, `test_inspection_cart` |
 | Run the build helper and check a candidate against the saved files | [runner.py](../src/mango/runner.py) | `test_runner`, `test_rebuild` |
 | Connect a Studio command to a request and recover a completed job | [jobs.py](../src/mango/jobs.py), [design_jobs.py](../src/mango/design_jobs.py) and [doodle_jobs.py](../src/mango/doodle_jobs.py) | `test_jobs`, `test_design_jobs`, `test_doodle_jobs`, `test_studio_jobs` |
+| Switch versions and restore navigation | [review.js](../src/mango/web/review.js), [panels.js](../src/mango/web/panels.js) and [studio.js](../src/mango/web/studio.js) | `review.test.mjs`, `test_web_studio` |
+| Simulate motor loads, feedback faults and controller signals | [dynamics.py](../src/mango/dynamics.py), [plant.py](../src/mango/plant.py) and [replay_io.py](../src/mango/replay_io.py) | `test_plant`, `test_control`, `test_firmware` |
+| Generate controller evidence and check it on review or export | [verification.py](../src/mango/verification.py), [evidence.py](../src/mango/evidence.py) and [archive_replay.py](../src/mango/archive_replay.py) | `test_verification`, `test_verification_history`, `test_replay_diff` |
 
 Use the owning module for new code. Existing imports such as `workflow.session` and `workflow.criteria` still work. Keep project storage independent of the workflow, provider processes and UI.
 
@@ -34,10 +37,26 @@ Three details matter when changing this code.
 2. **Save the response before replacing files.** Each file replacement is atomic. The complete set can be interrupted. Check all intended changes against the recorded digests first and check each pending file again immediately before writing.
 3. **Keep prompts out of control flow.** A backend may implement `format_request(*, intent, previous, issue, components)` to prepare its own input for `generate`. The default formatter renders the text contract. The [local benchmark](../tools/local_holdout.py) consumes the diagnostic directly.
 
+## Review a version in Studio
+
+`createReview` publishes a summary and its geometry together. A failure before CAD opens with the recorded diagnosis alone. When reads overlap, only the latest request can change the review or display an error. Compare the captured summary object with `review.info` after asynchronous work. A run with the same number can be reopened while a request is pending.
+
+`createPanels` owns the navigation stack, scroll position and keyboard focus. Playback suspends the panel and receives a function that restores it. Switching runs discards that function. The viewport owns mesh buffers and the camera.
+
+To check navigation, open Review, play motion and go back. Focus should return to Play motion. Open History and switch versions. The selected row, title and model should agree. In Explore parts, select a part and press Escape. Focus should return to its row.
+
+## Reproduce a controller study
+
+The [ideal replay](../src/mango/control_replay.py) and the motor simulation share encoder fault handling and trace formatting. The motor simulation integrates mass, friction and wheel motion. Each case carries its own inertia and drag so direct replay, the half-step check and firmware testing use the same load. Firmware testing feeds the simulated readings into the compiled controller.
+
+`verification.stage` writes evidence before the outer manifest is sealed. Project and archive readers check file bytes against that manifest, then use `evidence.check_records` to validate the input identity, traces, motor model, firmware records and verdicts. Each motor case needs both a controller trace and a world trace. Checking an existing record requires no compiler. Explicit archive replay recomputes the simulation and compares its outputs with the saved records.
+
 ## Check a change locally
 
 ```sh
 uv run --frozen python tools/parallel_tests.py -j 2 test_integrity test_workflow test_design_jobs
+node --test tests/*.test.mjs
+uv run --frozen python tools/parallel_tests.py -j 2 test_plant test_verification test_verification_history
 ```
 
 For save or recovery changes, start with `test_integrity.InterruptionTests`. It interrupts a request before and after each write, resumes it and checks the inputs seen by every build. For new runtime modules, update `WHEEL_REQUIRED` in [smoke.py](../tools/smoke.py) and test an installed wheel using the [contributor instructions](GUIDE.md#contribute).

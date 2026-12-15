@@ -11,7 +11,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from zipfile import BadZipFile
 
-from . import SKILL, measurements, playback, runner
+from . import SKILL, evidence, measurements, playback, runner
 from . import project_store as store
 
 ASSETS = Path(__file__).parent / "web"
@@ -130,14 +130,12 @@ def artifact(run, name, identity, context=None, history=None, failed=None, attem
     if "measurements" in summary:
         summary["measurements"].sort(key=lambda row: row["turn"])
     if not attempt and any(key.startswith("verification/") for key in hashes):
-        from . import verification
-
         try:
             index = runner.verify_evidence(run, hashes)
             if index["result"] == "fail":
                 missing.append("controller checks")
             else:
-                summary["verification"] = verification.summary(index)
+                summary["verification"] = evidence.summary(index)
         except (ValueError, OSError):
             missing.append("controller checks")
     plan = optional(run, "source/plan.json", hashes, missing) or {}
