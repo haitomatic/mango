@@ -5,19 +5,7 @@ plant keeps moving under drive. The controller samples the encoders at the start
 and its drive holds until the next one. Nothing reads a clock or a device, so a case always gives
 the same trace.
 
-Motor, per wheel at the gearbox output, with slow-decay PWM averaged over the period:
-  torque = T (u - w / W) - friction,   u = duty x supply voltage / rated voltage
-T and W are the stall torque and no-load speed of a frictionless motor, and friction is the torque
-the motor spends at no load. With k = no-load current / stall current, T = stall torque / (1 - k),
-W = no-load speed / (1 - k) and friction = k T. The model then reproduces all four published
-ratings: no-load speed and current, stall torque and current. Braking keeps the back-EMF term;
-coasting removes the motor torque.
-
-Robot. Wheels roll without slipping, so the robot's mass and yaw inertia couple both wheels.
-Rolling resistance adds Coulomb friction at each wheel. Friction is solved exactly for both wheels
-at every step, so a wheel stays put until the motor overcomes it. Each step is implicit in the
-back-EMF damping, with a fixed number of steps per tick; every case is repeated at half the step.
-
+The motor and contact equations live in dynamics.py. Replay I/O is shared with the ideal model.
 Encoders report the nearest whole count of the true shaft position. The drawn-shape check uses
 the plan's target and tolerance and the robot pose integrated from the true wheel travel. It never
 reads the controller's state.
@@ -26,19 +14,25 @@ reads the controller's state.
 import csv
 import io
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
-from . import skill_module
+from . import replay_io, skill_module
+from .dynamics import GRAVITY, Model, PlantError, World, friction_step, model, reading
+from .replay_io import world_columns
+from .virtual_controller import Sample, initial, step
+
+# Preserve the public plant API for existing callers and third-party studies.
+__all__ = [
+    "DRAG", "FORMAT", "GRAVITY", "HEAVY", "LOST_TOLERANCES", "SUBSTEPS", "TORQUE_UNITS", "UP",
+    "Case", "Model", "PlantError", "Result", "World", "cases", "derive", "dumps", "evaluate",
+    "friction_step", "from_run", "lines", "model", "path_error", "reading", "run", "shape",
+    "study", "world_columns",
+]
 
 FORMAT = 1
 SUBSTEPS = 10  # Plant integration steps per controller tick
-GRAVITY = 9.80665
 TORQUE_UNITS = {"kgf cm": 0.0980665, "N m": 1.0, "N mm": 0.001, "mN m": 0.001}
 UP = (0.0, 0.0, 1.0)
-
-
-class PlantError(ValueError):
-    """The plant record is invalid."""
 
 
 # ---- Plant record ----------------------------------------------------------------------------------
@@ -190,148 +184,6 @@ def from_run(project, candidate, contract):
     return record
 
 
-# ---- Physics -------------------------------------------------------------------------------------
-
-
-@dataclass
-class Model:
-    """The plant in count units: positions in counts, speeds in counts per second."""
-    ids: tuple
-    drive: tuple  # Generalized force per permille of duty, at stall
-    damping: tuple  # Back-EMF damping per count/s while the bridge is on
-    friction: tuple  # Coulomb friction, generalized force
-    mass: tuple  # 2 x 2 mass matrix in counts
-    mm: tuple  # Ground travel per count, signed
-    track: float
-    tool: tuple
-    start: tuple  # x, y in mm and heading in radians
-    left: int  # Index of the left wheel
-
-
-def model(plant, *, drag=0.0, inertia=1.0, yaw_inertia=None):
-    """Build the count-space model. `drag` adds friction at each wheel, in multiples of the motor's
-    own. `inertia` scales the robot's mass and yaw inertia; `yaw_inertia` replaces the estimate."""
-    if plant.get("status") != "resolved":
-        raise PlantError(plant.get("reason") or "The plant is unresolved.")
-    body, supply = plant["body"], plant["supply_v"]
-    mass = body["mass_kg"] * inertia
-    yaw = (body["yaw_inertia_kg_m2"] if yaw_inertia is None else yaw_inertia) * inertia
-    track = plant["drive"]["track_mm"] / 1000
-    sides = [a["side"] for a in plant["actuators"]]
-    if sorted(sides) != ["left", "right"]:
-        raise PlantError("The motor model needs one left and one right drive wheel.")
-    drive, damping, friction, mm = [], [], [], []
-    for a in plant["actuators"]:
-        k = a["no_load_a"] / a["stall_a"]
-        stall = a["stall_nm"] / (1 - k)  # Frictionless stall torque at the rated voltage
-        top = a["no_load_rpm"] / 60 * a["counts_per_rev"] / (1 - k)  # Frictionless no-load counts/s
-        radians = 2 * math.pi / a["counts_per_rev"]  # Shaft angle per count
-        metres = abs(a["mm_per_count"]) / 1000
-        drive.append(stall * supply / a["rated_v"] / 1000 * radians)
-        damping.append(stall / top * radians)
-        rolling = body["rolling_coefficient"] * mass * GRAVITY / 2 * metres
-        friction.append(k * (1 + drag) * stall * radians + rolling)
-        mm.append(a["mm_per_count"])
-    # Kinetic energy m v^2 / 2 + I w^2 / 2, with ground speeds s = c q', v = (s_l + s_r) / 2 and
-    # w = (s_r - s_l) / track. In counts the mass matrix is c_i c_j times the ground-speed one.
-    same, cross_ = mass / 4 + yaw / track ** 2, mass / 4 - yaw / track ** 2
-    c = [m / 1000 for m in mm]
-    matrix = tuple(tuple(c[i] * c[j] * (same if i == j else cross_) for j in range(2)) for i in range(2))
-    start = plant["start"]
-    offset = (plant["tool"] or {"offset_mm": [0.0, 0.0]})["offset_mm"]
-    return Model(tuple(a["id"] for a in plant["actuators"]), tuple(drive), tuple(damping), tuple(friction),
-                 matrix, tuple(mm), plant["drive"]["track_mm"], tuple(offset),
-                 (start["x_mm"], start["y_mm"], math.radians(start["heading_deg"])), sides.index("left"))
-
-
-def _solve(a, b):
-    """Solve the 2 x 2 system a x = b."""
-    det = a[0][0] * a[1][1] - a[0][1] * a[1][0]
-    return ((b[0] * a[1][1] - a[0][1] * b[1]) / det, (a[0][0] * b[1] - b[0] * a[1][0]) / det)
-
-
-def _inverse(a):
-    det = a[0][0] * a[1][1] - a[0][1] * a[1][0]
-    return ((a[1][1] / det, -a[0][1] / det), (-a[1][0] / det, a[0][0] / det))
-
-
-_MODES = [(x, y) for x in (0, 1, -1) for y in (0, 1, -1)]  # 0 stuck, +1 or -1 sliding that way
-
-
-def friction_step(velocity, inverse, friction, h, held):
-    """Velocities after one step of Coulomb friction, solved exactly for both wheels.
-
-    `velocity` is the velocity the step would reach without friction and `inverse` the inverse of
-    the step's effective mass matrix. A stuck wheel ends at rest with a friction force inside its
-    limit; a sliding wheel feels its full friction and keeps its sign. `held` wheels are blocked and
-    their force is unbounded. The positive definite mass makes the consistent mode unique.
-    """
-    for mode in _MODES:
-        if any(held[i] and mode[i] for i in range(2)):
-            continue
-        stuck = [i for i in range(2) if mode[i] == 0]
-        force = [friction[i] * mode[i] for i in range(2)]
-        if len(stuck) == 2:
-            force = list(_solve(inverse, (velocity[0] / h, velocity[1] / h)))
-        elif len(stuck) == 1:
-            s, f = stuck[0], 1 - stuck[0]
-            force[s] = (velocity[s] / h - inverse[s][f] * force[f]) / inverse[s][s]
-        after = [velocity[i] - h * (inverse[i][0] * force[0] + inverse[i][1] * force[1]) for i in range(2)]
-        if all(held[i] or abs(force[i]) <= friction[i] * (1 + 1e-12) for i in stuck) and \
-                all(after[i] * mode[i] > 0 for i in range(2) if mode[i]):
-            return [0.0 if mode[i] == 0 else after[i] for i in range(2)]
-    raise PlantError("No consistent friction state. The plant parameters are invalid.")
-
-
-@dataclass
-class World:
-    """The robot's true state: shaft positions, speeds, and the drive-centre pose."""
-    model: Model
-    position: list = field(default_factory=lambda: [0.0, 0.0])
-    speed: list = field(default_factory=lambda: [0.0, 0.0])
-    pose: list = None
-
-    def __post_init__(self):
-        if self.pose is None:
-            self.pose = [self.model.start[0], self.model.start[1], 0.0]
-
-    def tool(self):
-        x, y, yaw = self.pose
-        dx, dy = self.model.tool
-        return (x + dx * math.cos(yaw) - dy * math.sin(yaw), y + dx * math.sin(yaw) + dy * math.cos(yaw))
-
-    def advance(self, drive, active, held, seconds, steps):
-        """Hold `drive` (permille per wheel) for `seconds` in `steps` steps. `active` wheels have the
-        bridge on (driving or braking); the others coast. Yields the tool point after each step."""
-        m, h = self.model, seconds / steps
-        damping = [m.damping[i] if active[i] else 0.0 for i in range(2)]
-        effective = [[m.mass[i][j] + (h * damping[i] if i == j else 0.0) for j in range(2)] for i in range(2)]
-        inverse = _inverse(effective)
-        push = [h * m.drive[i] * drive[i] if active[i] else 0.0 for i in range(2)]
-        for _ in range(steps):
-            for i in range(2):
-                if held[i]:
-                    self.speed[i] = 0.0
-            momentum = [m.mass[i][0] * self.speed[0] + m.mass[i][1] * self.speed[1] + push[i] for i in range(2)]
-            free = [inverse[i][0] * momentum[0] + inverse[i][1] * momentum[1] for i in range(2)]
-            self.speed = friction_step(free, inverse, m.friction, h, held)
-            moved = [h * v for v in self.speed]
-            self.position = [p + d for p, d in zip(self.position, moved)]
-            left, right = (moved[i] * m.mm[i] for i in (m.left, 1 - m.left))
-            ds, turn = (left + right) / 2, (right - left) / m.track
-            x, y, yaw = self.pose
-            half = turn / 2
-            chord = ds * (1 - half * half / 6 if abs(half) < 1e-4 else math.sin(half) / half)
-            direction = m.start[2] + yaw + half
-            self.pose = [x + chord * math.cos(direction), y + chord * math.sin(direction), yaw + turn]
-            yield self.tool()
-
-
-def reading(position):
-    """The whole count a quadrature encoder reports for a shaft position in counts."""
-    return math.floor(position + 0.5)
-
-
 # ---- Closed loop ---------------------------------------------------------------------------------
 
 
@@ -348,6 +200,10 @@ class Case:
     missed: tuple = ()  # (actuator index, first tick, counts) the encoder loses from that tick on
     blocked: tuple = ()  # (actuator index, first tick) whose wheel is held still from then on
     drag: float = 0.0  # Extra friction at every wheel, in multiples of the motor's own
+    inertia: float = 1.0  # Scale mass and yaw inertia together.
+
+    def build(self, plant):
+        return model(plant, drag=self.drag, inertia=self.inertia)
 
 
 @dataclass
@@ -362,30 +218,17 @@ class Result:
     departure: dict | None = None  # First measured path excursion, at integration resolution
 
 
-def _number(value, places):
-    text = f"{value:.{places}f}"
-    return "0." + "0" * places if text == "-0." + "0" * places else text
-
-
-def world_columns(config):
-    names = ["tick", "x_mm", "y_mm", "heading_deg", "tool_x_mm", "tool_y_mm"]
-    return names + [f"{a.id}.{field}" for a in config.actuators for field in ("position", "speed")]
-
-
 def run(config, plant, case, *, substeps=None, built=None, diagnose=False):
     """Close the loop for one case. Returns its controller trace, world trace and tool path.
     `built` replaces the plant's own model, for sensitivity studies."""
-    from . import control_replay
-    from .virtual_controller import Sample, initial, step
-
-    m = built or model(plant, drag=case.drag)
+    m = built or case.build(plant)
     steps = substeps or plant["substeps"]
     seconds = config.tick_us / 1e6
     world = World(m)
     state = initial(config)
     trace, places = io.StringIO(), io.StringIO()
     writer, recorder = csv.writer(trace, lineterminator="\n"), csv.writer(places, lineterminator="\n")
-    writer.writerow(control_replay.columns(config))
+    writer.writerow(replay_io.columns(config))
     recorder.writerow(world_columns(config))
     silent, blocked = dict(case.silent), dict(case.blocked)
     readings, modes, faults = [], [], []
@@ -393,22 +236,10 @@ def run(config, plant, case, *, substeps=None, built=None, diagnose=False):
     target = plant.get("target") if diagnose and case.expect != "stop" else None
     departure = None
     for tick in range(case.ticks):
-        counts = []
-        for i, position in enumerate(world.position):
-            if tick >= silent.get(i, case.ticks):
-                counts.append(None)
-                continue
-            seen = reading(position)
-            seen = -seen if i in case.reversed else seen
-            counts.append(seen - sum(n for k, start, n in case.missed if k == i and tick >= start))
-        counts = tuple(counts)
-        x, y, yaw = world.pose
-        tool = world.tool()
-        recorder.writerow([tick, _number(x, 3), _number(y, 3), _number(math.degrees(m.start[2] + yaw), 3),
-                           _number(tool[0], 3), _number(tool[1], 3)]
-                          + [v for p, s in zip(world.position, world.speed) for v in (_number(p, 3), _number(s, 1))])
+        counts = replay_io.observations(case, tick, map(reading, world.position), silent)
+        recorder.writerow(replay_io.world_row(tick, world))
         state, result = step(state, tick, Sample(counts, case.events.get(tick, ())), config)
-        writer.writerow(control_replay.row(config, tick, state, result, counts))
+        writer.writerow(replay_io.row(config, tick, state, result, counts))
         readings.append(counts)
         modes.append(state.mode)
         faults.append(state.fault)
@@ -446,8 +277,10 @@ def shape(target, path):
     """
     tolerance, points = target["tolerance_mm"], [tuple(p) for p in target["path"]]
     worst, when, slack = -1.0, 0.0, 0.0
-    for (t, x, y), (_, px, py) in zip(path, [path[0]] + path[:-1]):
-        slack = max(slack, math.dist((x, y), (px, py)) / 2)
+    previous = path[0][1:]
+    for t, x, y in path:
+        slack = max(slack, math.dist((x, y), previous) / 2)
+        previous = (x, y)
         miss = path_error((x, y), points)
         if miss > worst:
             worst, when = miss, t
@@ -494,7 +327,7 @@ def cases(config, plant):
     shown = "traces the target" if target else "finishes"
     found = [
         Case("nominal", f"Runs the plan and {shown}", room, start, "draw"),
-        Case("heavy", f"Still {shown} with {HEAVY} times the robot's inertia", room, start, "draw"),
+        Case("heavy", f"Still {shown} with {HEAVY} times the robot's inertia", room, start, "draw", inertia=HEAVY),
         Case("drag", f"Still {shown} with {DRAG:.0%} more friction than the motor's ratings", room, start, "draw",
              drag=DRAG),
         Case("reversed", "A reversed encoder stops the robot", 1 + watch, start, "stop", reversed=(0,)),
@@ -507,10 +340,6 @@ def cases(config, plant):
                           "travel the encoders missed", room, start, "catch",
                           missed=tuple((i, mid, lost) for i in range(len(config.actuators)))))
     return found
-
-
-def _built(plant, case):
-    return model(plant, drag=case.drag, inertia=HEAVY if case.name == "heavy" else 1.0)
 
 
 def evaluate(config, plant, case, result):
@@ -569,10 +398,10 @@ def study(contract, plant):
     seconds = config.tick_us / 1e6
     traces, results = {}, []
     for case in cases(config, plant):
-        built = _built(plant, case)
+        built = case.build(plant)
         result = run(config, plant, case, built=built, diagnose=True)
         findings, facts = evaluate(config, plant, case, result)
-        half = run(config, plant, case, substeps=2 * plant["substeps"], built=_built(plant, case))
+        half = run(config, plant, case, substeps=2 * plant["substeps"], built=built)
         half_findings, half_facts = evaluate(config, plant, case, half)
         # The loop is hybrid: a step-size difference can flip one encoder count, and the integer
         # controller then takes a different, equally valid branch, so the worst deviation does not
@@ -607,7 +436,7 @@ def study(contract, plant):
             "disturbance": {key: value for key, value in (
                 ("reversed", list(case.reversed)), ("blocked", [list(b) for b in case.blocked]),
                 ("missed", [list(m) for m in case.missed]), ("drag", case.drag),
-                ("inertia", HEAVY if case.name == "heavy" else 1)) if value and value != 1},
+                ("inertia", case.inertia)) if value and value != 1},
             "trace": name,
             "trace_sha256": hashlib.sha256(result.trace.encode()).hexdigest(),
             "world": world,

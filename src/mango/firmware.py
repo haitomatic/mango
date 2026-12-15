@@ -262,7 +262,7 @@ def closed_loop(contract, model):
     if not model or model.get("status") != "resolved":
         return []
     config = control.load(contract)
-    return [(case, plant.run(config, model, case, built=plant._built(model, case)))
+    return [(case, plant.run(config, model, case))
             for case in plant.cases(config, model)]
 
 
