@@ -10,13 +10,63 @@ import { viewport } from "../src/mango/web/viewport.js";
 const script = new URL("../.agents/skills/mango/scripts/raster.js", import.meta.url);
 const raster = vm.runInNewContext(readFileSync(script, "utf8") + "\nraster", { Set });
 
-test("moving frames reuse buffers without carrying depth, color or selection across frames", () => {
-  const canvas = { width: 48, height: 48, clientWidth: 48 };
-  const ctx = {
+function imageContext() {
+  return {
     createImageData: (width, height) => ({ width, height, data: new Uint8ClampedArray(4 * width * height) }),
     putImageData(frame) { this.frame = frame; },
     setLineDash() {},
   };
+}
+
+test("subpixel faces that cover a pixel center still draw and remain selectable", () => {
+  const canvas = { width: 50, height: 50, clientWidth: 50 };
+  const ctx = imageContext();
+  const mesh = {
+    id: "pin", input: { checked: true }, rgb: [90, 60, 15],
+    points: [[-0.125, 0, 0.125], [-0.125, 0, -0.25], [0.25, 0, 0.125]], faces: [[0, 1, 2]],
+  };
+  const options = {
+    zoom: 1, yaw: 0, tilt: 0, panX: 0, panY: 0, radius: 22,
+    buffers: {}, pick: new Uint32Array(50 * 50),
+  };
+  raster(canvas, ctx, [mesh], options);
+  const pixel = 23 * 50 + 25;
+  assert.equal(options.pick[pixel], 1);
+  assert.equal(ctx.frame.data[4 * pixel + 3], 255);
+  for (const offset of [[0.5, 0, 0], [0, 0, 0.5]]) {
+    options.pick.fill(0);
+    raster(canvas, ctx, [{ ...mesh, offset }], options);
+    assert.equal(options.pick.some(Boolean), false);
+    assert.equal(ctx.frame.data.some(Boolean), false);
+  }
+});
+
+test("projected trail segments retain both endpoints and the tool marker across frames", () => {
+  const canvas = { width: 50, height: 50, clientWidth: 50 };
+  const path = [], dots = [];
+  const ctx = {
+    ...imageContext(), beginPath() {}, fill() {}, stroke() {},
+    moveTo(x, y) { path.push([x, y]); }, lineTo(x, y) { path.push([x, y]); },
+    arc(x, y) { dots.push([x, y]); },
+  };
+  const points = [[0, 0, 0], [4, 0, 0], [4, 0, 2], [2, 0, 2]];
+  const rgb = [55, 45, 35];
+  const buffers = {};
+  for (const panX of [0, 0.1]) {
+    path.length = 0;
+    raster(canvas, ctx, [], {
+      zoom: 1, yaw: 0, tilt: 0, panX, panY: 0, radius: 22, buffers,
+      lines: [{ points, rgb }], dots: [{ at: points.at(-1), rgb }],
+    });
+    const x = 25 + 50 * panX;
+    assert.deepEqual(path, [[x, 23], [x + 2, 23], [x + 4, 23], [x + 4, 21], [x + 2, 21]]);
+    assert.deepEqual(dots.at(-1), path.at(-1));
+  }
+});
+
+test("moving frames reuse buffers without carrying depth, color or selection across frames", () => {
+  const canvas = { width: 48, height: 48, clientWidth: 48 };
+  const ctx = imageContext();
   const mesh = {
     id: "plate", rgb: [120, 60, 30], input: { checked: true },
     points: [[-1, 0, -1], [1, 0, -1], [0, 0, 1]], faces: [[0, 1, 2]],

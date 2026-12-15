@@ -88,7 +88,33 @@ Check these transitions locally before changing how Studio opens a result.
 
 The viewport owns a buffer for identifying the part under the pointer. Playback, the comparison dialog and offline review skip that buffer. Interactive frames clear old part IDs before reuse. The shared renderer reuses color, depth and projected vertex storage while moving. The viewport drops this storage on the idle redraw or when a new model loads.
 
-The local review compared `7b3107e` with the refactor on the same Mac. Each timing is the median of three runs. The small assembly played at the same cadence with less allocation. The larger assembly used about 48% less time per median draw.
+#### Dense assemblies in Chrome
+
+Profile a fresh orbit, play the entire saved motion, then orbit again. That order matters. In the original renderer, path overlays passed ordinary arrays through the same projection loop that handled typed mesh buffers. Orbiting became slower after playing a trace. The renderer now uses two reusable typed endpoints for a trail and skips lighting a triangle when its screen bounds contain no pixel center. It still draws small features that cover even one sample.
+
+The viewport batches redraws. In `playback.js`, queue the paint before requesting the next clock tick. Otherwise the next tick can replace the pending pose. Check this ordering with `tests/playback.test.mjs` when changing either animation loop.
+
+The following local comparison used Chrome at 1280 × 800 on the same Mac, with Doodle Power, 11 visible parts and 288,439 triangular faces. Both versions played the same 8.19-second motor trace. Each cell gives the median of three runs. Draw time covers `window.raster`. The interval measures time between draw starts, which includes browser scheduling.
+
+| Action | Draw p50 / p95 at `bba7b60` | Draw p50 / p95 after | Median interval before → after |
+| --- | ---: | ---: | ---: |
+| Orbit after opening | 13.9 / 15.7 ms | 11.9 / 13.0 ms | 16.7 → 16.7 ms |
+| Play motor trace | 31.6 / 32.2 ms | 10.5 / 11.4 ms | 33.5 → 16.7 ms |
+| Orbit after playback | 32.5 / 33.6 ms | 12.0 / 13.2 ms | 49.4 → 16.7 ms |
+
+The median number of moving frames drawn during the trace rose from 239 to 492. The moving canvas stayed at 1024 × 595 for playback and 1024 × 530 for orbit. Direct screen readbacks varied between repeats. Rendering both implementations into matching 2D contexts with `willReadFrequently` enabled produced identical color and part ID buffers at 0%, 12%, 34%, 65%, 85% and 100% of the trace. These are local observations. Use them to investigate regressions on comparable equipment.
+
+To repeat the timing study, open a local Studio result in Chrome with Playwright CLI. Resize to 1280 × 800. Run the [browser profiler](../tools/profile_studio_browser.js) once on the result, once with the motor trace paused and once again after closing playback and Review. Keep the same tab open throughout.
+
+```sh
+playwright-cli run-code --filename tools/profile_studio_browser.js
+```
+
+Each invocation performs three 90-step drags or three complete replays. It excludes the first ten samples from the timing percentiles and skips idle redraws. Check the output for the expected face count and number of posed parts. Older previews can replay a path with zero moving parts.
+
+#### Buffer reuse and CPU measurements
+
+The earlier local review compared `7b3107e` with `bba7b60` on the same Mac. Each timing is the median of three runs. The small assembly played at the same cadence with less allocation. The larger assembly used about 48% less time per median draw.
 
 | Measurement | Before | After |
 | --- | ---: | ---: |
@@ -106,7 +132,7 @@ For an isolated CPU comparison, run the [local profiler](../tools/profile_studio
 node tools/profile_studio.mjs /path/to/project/runs/002/preview.html
 ```
 
-The profiler reads embedded model JSON and runs the checkout's renderer. It hashes every image and part ID buffer across 30 camera positions with poses, selection and section cuts. It excludes six warmup frames from timing. Compare the hashes first. They matched in all six runs. This measures CPU drawing only. Browser scheduling, overlays and display costs need a browser trace. Profile a dense assembly in the browser before changing the playback clock or resolution.
+The profiler reads embedded model JSON and runs the checkout's renderer. It hashes every image and part ID buffer across 30 camera positions with poses, selection and section cuts. It excludes six warmup frames from timing. Compare the hashes first. They matched in all six runs. This measures CPU drawing only. Use the browser check above to include scheduling and overlays.
 
 ## Reproduce a controller study
 
