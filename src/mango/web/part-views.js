@@ -1,7 +1,6 @@
 import { dimensions } from "./dimensions.js";
-import { offerChange } from "./drive.js";
 import { button, massPair, node, pair, usd } from "./elements.js";
-import { simpleReview } from "./review-views.js";
+import { simpleReview } from "./review.js";
 
 /** @typedef {import("./panels.js").View} View */
 const MOTORS = ["left_motor", "right_motor"];
@@ -63,14 +62,10 @@ export function createPartViews({
         });
         const block = node("section", "", body);
         if (board) {
-          const summary = info;
-          offerChange(offers, summary, "driver", board.boards,
-            number => read("jobs/board/" + encodeURIComponent(id) + "/" + number).catch(() => null),
-            number => {
-              inspection.leave();
-              inspection.showAll();
-              composer.swap(id, number, summary.candidate);
-            }, switchRun, board.number);
+          board.offer(offers, switchRun, () => {
+            inspection.leave();
+            inspection.showAll();
+          });
         } else if (slot) {
           drive.offer(offers, slot);
           button("Wiring and details", offers, slot === "driver" ? drive.openDriver : drive.openMotors, "wide");

@@ -83,7 +83,7 @@ function reviewPage(data) {
   }
 
   const picker = get("part"), measure = get("measure");
-  const camera = viewport(get("model"), { select() {}, escape: () => false });
+  const camera = viewport(get("model"), { escape: () => false });
   const meshes = camera.load(model);
   picker.add(new Option("Assembly", ""));
   for (const part of meshes) picker.add(new Option(part.name, part.id));

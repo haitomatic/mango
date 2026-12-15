@@ -1,4 +1,14 @@
-/** @typedef {import("./studio.js").Obstacle} Obstacle */
+/** @typedef {{measure:string,corner?:number,joint?:string,obstacle?:string,parts:string[],observed:number,limit:number,
+ * unit:string,sample:Record<string,number>}} Failure */
+/** @typedef {{at_s:number,label:string,kind:string,check?:string,first?:boolean,diagnosis?:string,parts?:string[],failure?:Failure|null}} Moment */
+/** @typedef {{available:boolean,reason?:string,duration_s:number,timestep_s:number,samples:number,
+ * channels:string[],trace:Record<string,number[]>,tool:{part:string,at:number[]}|null,
+ * target:{requirement:string,tolerance_mm:number,path:number[][]}|null,
+ * chains:Record<string,{joint:string,axis:number[],origin:number[]}[]>,
+ * placement:{status:string,worst_mm:number|null},marks:Moment[],obstacles?:Obstacle[],motor?:Partial<Motion>,tests?:Partial<Motion>[]}} Motion */
+/** @typedef {{id:string,requirement:string,clearance_mm:number,box?:{min:number[],max:number[]},
+ * cylinder?:{at:number[],radius:number,height:number}}} Obstacle */
+
 export const same = (a, b) => Math.abs(a - b) < 1e-9;
 
 // Rigid transforms as a 3x3 rotation then a translation, the same rule simulate.py replays.

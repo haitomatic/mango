@@ -1,48 +1,18 @@
-import { compareSizes } from "./dimensions.js";
-import { driverView, motorView, offerChange, partRequests } from "./drive.js";
+import { createComparison } from "./comparison.js";
+import { createDriveChanges } from "./component-changes.js";
+import { proposal } from "./diagnosis.js";
 import { button, get, human, node } from "./elements.js";
 import { createInspection } from "./inspection.js";
-import { createPartViews } from "./part-views.js";
-import { createReviewViews, overview, simpleReview } from "./review-views.js";
-import { at, outline, poses, same, sample, scene, tracked } from "./motion.js";
 import { createJobs } from "./jobs.js";
 import { createPanels } from "./panels.js";
-import { createPlayback } from "./playback.js";
-import { createReview } from "./review.js";
+import { createPartViews } from "./part-views.js";
+import { createPlaybackView } from "./playback-view.js";
+import { createReviewViews, overview } from "./review-views.js";
+import { createReview, simpleReview } from "./review.js";
 import { viewport } from "./viewport.js";
 
-/** @typedef {{id:string, mass_g:number|null, source:string}} PartMass */
-/** @typedef {{parts:PartMass[], status:string, missing:string[], centre_mm:number[], centre_bounds_mm:number[][],
- * support_mm:number[][], margin_mm:number, margin_lower_mm:number, inertia_kg_m2:number, total_g:number,
- * sourced_g:number, extras_g:number, model:string}} Balance */
-/** @typedef {{name:string,instances:string[],part_number:string|null,quantity:number,unit:string,
- * quote:{unit_cents:number,seller:string,date:string,url:string}|null,extended_cents:number|null}} Cost */
-/** @typedef {{id:string,status:string,detail:string,requirement:string|null,requirement_text:string|null,
- * shown:string|null,evidence:string,sources:string[],topic:string,parts:string[],at_s?:number|null}} Row */
-/** @typedef {{title:string,detail:string,status:string,tier:number,requirement?:string|null,
- * requirement_text?:string|null,checks:string[],parts:string[],evidence?:string,sources:string[],action:string,
- * at_s?:number|null}} Finding */
-/** @typedef {{state:string,revision:string,headline:string,finding:Finding|null,facts:Row[],
- * actions:{id:string,label:string,run?:string}[],approval:{allowed:boolean,reason:string},counts:Record<string,number>,
- * findings:Finding[],checks:Row[],candidate:string,run:string}} Decision */
-/** @typedef {{id:string,candidate:string,approved:boolean,current:boolean}} Run */
-/** @typedef {{candidate:string,history:Run[],intent:string,assumptions?:string[],downloads:string[],requirements:{id:string,text:string}[],
- * measurements?:{line:string,turn:number,sha256:string}[],
- * verification?:{result:string,plant?:string,firmware?:string},
- * drive?:{number:string,nets:number,counts:number,forward:number,quantity:number,driver?:string,pins?:string[][]},
- * decision:Decision,balance?:Balance,costs?:{lines:Cost[],known_subtotal_cents:number|null,basis:string,unpriced:string[]},
- * energy?:{duration_s:number,peak_rpm:number,energy_wh:number[]|null,repeat_runtime_h:number[]|null,auxiliary_a:number|null},
- * motion?:boolean,attempt?:string|null,attempts?:{id:string,attempt:string}[],geometry?:boolean,name?:string|null}} Summary */
-/** @typedef {{measure:string,corner?:number,joint?:string,obstacle?:string,parts:string[],observed:number,limit:number,
- * unit:string,sample:Record<string,number>}} Failure */
-/** @typedef {{at_s:number,label:string,kind:string,check?:string,first?:boolean,diagnosis?:string,parts?:string[],failure?:Failure|null}} Moment */
-/** @typedef {{available:boolean,reason?:string,duration_s:number,timestep_s:number,samples:number,
- * trace:Record<string,number[]>,tool:{part:string,at:number[]}|null,
- * target:{requirement:string,tolerance_mm:number,path:number[][]}|null,
- * chains:Record<string,{joint:string,axis:number[],origin:number[]}[]>,
- * placement:{status:string,worst_mm:number|null},marks:Moment[],obstacles?:Obstacle[],motor?:Partial<Motion>,tests?:Partial<Motion>[]}} Motion */
-/** @typedef {{id:string,requirement:string,clearance_mm:number,box?:{min:number[],max:number[]},
- * cylinder?:{at:number[],radius:number,height:number}}} Obstacle */
+/** @typedef {import("./motion.js").Motion} Motion */
+/** @typedef {import("./review.js").Row} Row */
 
 const canvas = document.querySelector("canvas");
 const view = viewport(canvas, { select: choose, escape });
@@ -77,6 +47,7 @@ const panels = createPanels({
 });
 const { start, push, close } = panels;
 const inspection = createInspection({ get, canvas, view, panels, named, say });
+const playback = createPlaybackView({ view, review, panels, inspection, named, say, read, correctable, tryCorrection });
 // On a phone the result sits below the model, so the canvas ends where the sheet starts.
 new ResizeObserver(() => document.body.style.setProperty("--result", get("result").offsetHeight + "px")).observe(
   get("result"),
@@ -84,7 +55,7 @@ new ResizeObserver(() => document.body.style.setProperty("--result", get("result
 
 /** @returns {boolean} true when Escape did something */
 function escape() {
-  if (playback) return stopMotion(), true;
+  if (playback.active) return playback.stop(), true;
   if (trialActive) return choose(null), true;
   return inspection.escape();
 }
@@ -99,7 +70,7 @@ function context() {
 }
 
 function choose(id) {
-  if (playback) return;
+  if (playback.active) return;
   if (!trialActive) return inspection.select(id);
   if (demo) {
     view.highlight(id ? [id] : []);
@@ -112,18 +83,13 @@ function result() {
   composer?.showComparison();
   const scope = { review, parts, named, panels, read, switchRun, busy: () => trialActive, drive };
   views = createReviewViews({
-    ...scope, demo, play, refresh, highlight: view.highlight, inspect: inspection.enter, correctable, correct,
+    ...scope, demo, refresh, highlight: view.highlight, inspect: inspection.enter, correctable, correct,
+    play: (event, when) => playback.play(event, scope.parts, when),
   });
   inspection.bind(parts, createPartViews({
     ...scope, inspection, composer, comparePart, evidenceList: views.evidenceList,
   }));
-  const change = lastChange?.run === review.run ? lastChange : null;
-  views.result({
-    change: change?.status === "completed"
-      ? { title: changed(change), compare: from => compareChange(change, from) } : null,
-    undo: change?.undo ? { action: undoChange, from: change.from } : null,
-    answered: composer?.answered(review.run),
-  });
+  views.result({ ...drive.resultActions(), answered: composer?.answered(review.run) });
 }
 
 // Leaving a panel while its proposed correction loads cancels that action.
@@ -133,72 +99,6 @@ async function correct(event, row, part) {
   if (current === review.info && from.isConnected && !from.closest("[hidden]")) tryCorrection(row.id, part, words);
 }
 
-// Motion playback replays the saved trace: the server has checked it against this run's files.
-// Nothing is simulated, rebuilt or written. Parts move only when the saved joints reproduce the
-// recorded tool position, and only in a preview that records its origin; otherwise paths only.
-const INK = [39, 40, 36],
-  TRACE = [200, 110, 0],
-  WALL = [102, 101, 94],
-  FAIL = [168, 50, 31];
-let playback = null,
-  motionTicket = 0;
-const clock = (s) => s.toFixed(2) + " s";
-const mm = (n) => n.toFixed(2);
-function moment(m) {
-  if (m.diagnosis) return m.kind === "test" ? "Fault test" : "Check failed";
-  if (m.kind === "failure") return human(m.check) + " fails" + (m.first ? " first" : "");
-  return m.label;
-}
-// The same instant as a recorded mark. Both come from simulation.json, so they agree exactly.
-const limit = (n, unit) => n + (unit === "deg" ? "°" : unit === "s" ? " s" : " mm");
-/** A value beside its limit, with enough decimals to show which side of it the value lies. @param {Failure} f */
-function reading(f) {
-  const digits = f.unit === "deg" ? 1 : 3;
-  const close = Math.abs(f.observed - f.limit) < 0.5 * 10 ** -digits && f.observed !== f.limit;
-  const text = f.observed.toFixed(close ? 6 : digits).replace(/0+$/, "").replace(/\.$/, "");
-  return limit(text, f.unit);
-}
-/** What a check measured at its first failure, in words. @param {Failure} f */
-function measured(f) {
-  const who = f.parts.map(named).join(", ");
-  const value = reading(f),
-    bound = limit(f.limit, f.unit);
-  if (f.measure === "path_error") return `${who} is ${value} from the requested path, beyond the ${bound} limit.`;
-  if (f.measure === "corner_error")
-    return `${who} misses corner ${f.corner}. At its closest it is ${value} away, beyond the ${bound} limit.`;
-  if (f.measure === "closure") return `${who} ends ${value} from the last point, beyond the ${bound} limit.`;
-  if (f.measure === "rotation_angle") {
-    if (f.observed * f.limit < 0) return `${who} is turning the wrong way.`;
-    return `${who} turned ${value}. It should have reached ${bound} by now.`;
-  }
-  if (f.measure === "rotation_duration") return `${who} took ${value} to turn. The requested time was ${bound}.`;
-  if (f.measure === "joint_angle") return `${human(f.joint)} reaches ${value}, its limit, moving ${who}.`;
-  if (f.measure === "gap" && f.limit === 0) return `${who} touches obstacle ${human(f.obstacle)}.`;
-  return `${who} comes within ${value} of obstacle ${human(f.obstacle)}, inside the ${bound} clearance.`;
-}
-
-/**
- * One proposed correction for a failure: what the check needs, in words the reviewer can edit.
- * @param {string} check @param {Failure|null} f @param {Row} [row]
- */
-function proposal(check, f, row) {
-  if (f) {
-    const who = f.parts.map(named).join(", "),
-      bound = limit(f.limit, f.unit);
-    if (f.measure === "path_error") return `Keep ${who} within ${bound} of the requested path.`;
-    if (f.measure === "corner_error") return `Make ${who} pass within ${bound} of corner ${f.corner}.`;
-    if (f.measure === "closure") return `Make ${who} finish within ${bound} of the last point.`;
-    if (f.measure === "rotation_duration") return `Make ${who} finish the turn in ${bound}.`;
-    if (f.measure === "rotation_angle") return f.observed * f.limit < 0
-      ? `Reverse the direction of ${who} and keep the requested speed.`
-      : `Keep ${who} turning at the requested constant speed.`;
-    if (f.measure === "joint_angle") return `Keep ${human(f.joint)} within its ${bound} limit.`;
-    return f.limit ? `Keep ${who} at least ${bound} from obstacle ${human(f.obstacle)}.`
-      : `Keep ${who} clear of obstacle ${human(f.obstacle)}.`;
-  }
-  const first = (row?.detail ?? "").split(/(?<=\.) /)[0].replace(/[^.!?]$/, "$&.");
-  return `Fix ${human(check).toLowerCase()}.` + (first ? " " + first[0].toUpperCase() + first.slice(1) : "");
-}
 // The newest run failed for the request still open, so one of its failures can be answered by a
 // correction aimed at a part it names. Returns that part, or null. The service checks all of it again.
 /** @param {string[]} ids */
@@ -218,260 +118,21 @@ async function proposalFor(row) {
       /** @type {Motion} */
       const record = await read(review.run + "/motion");
       const mark = record.available ? record.marks.find((m) => m.check === row.id && m.failure) : null;
-      if (mark) return proposal(row.id, mark.failure);
+      if (mark) return proposal(row.id, mark.failure, named);
     } catch {
       // The check's own detail still makes a proposal.
     }
   }
-  return proposal(row.id, null, row);
+  return proposal(row.id, null, named, row);
 }
 function tryCorrection(check, part, words) {
   if (trialActive || !composer?.correctable()) return say("The request is already being corrected.");
-  if (playback) stopMotion(false);
+  if (playback.active) playback.stop(false);
   if (inspection.active) inspection.leave();
   if (panels.open) close();
   composer.correct({ attempt: review.info.attempt, check, part, name: named(part), label: human(check), proposal: words });
   say(`Correcting ${human(check)} for ${named(part)}. Edit the request, then choose Correct.`);
 }
-
-/** @param {Event} e @param {number} [when] seconds to open at, such as a check's first failure */
-async function play(e, when) {
-  const from = /** @type {HTMLElement} */ (e.currentTarget);
-  const ticket = ++motionTicket, current = review.info;
-  say("Reading the saved motion…");
-  /** @type {Motion} */
-  let record;
-  try {
-    record = await read(review.run + "/motion");
-  } catch (error) {
-    record = /** @type {Motion} */ ({ available: false, reason: error.message });
-  }
-  if (ticket !== motionTicket || current !== review.info || !review.info || !from.isConnected || from.closest("[hidden]")) return;
-  const trace = record.trace;
-  const drives = record.available && trace.x_mm.some((x, i) => x !== trace.x_mm[0] || trace.y_mm[i] !== trace.y_mm[0]);
-  const showParts = record.available && Boolean(review.origin) && record.placement.status !== "mismatch";
-  if (record.available && !showParts && !record.tool && !drives)
-    record = { ...record, available: false, reason: "This run’s 3D preview predates motion playback. Rebuild to replay it." };
-  if (!record.available) {
-    say("");
-    return push({
-      title: "Motion",
-      render(body) {
-        const block = node("section", "", body, "lead");
-        node("h3", "This run’s motion can’t be replayed", block);
-        node("p", record.reason, block);
-      },
-    });
-  }
-  enter(record, showParts, drives, when);
-}
-
-function enter(ideal, showParts, drives, when) {
-  const controls = createPlayback(ideal, when, { draw: drawMotion, onTrace: setTrace });
-  const { record, opening, motor, tests } = controls;
-  const origin = showParts ? review.origin : [0, 0, 0];
-  const z = record.tool?.at[2] ?? 0;
-  const picker = /** @type {HTMLSelectElement} */ (get("fault-tests"));
-  picker.hidden = !tests.length;
-  picker.replaceChildren(new Option("Fault tests", ""));
-  tests.forEach((test, i) => picker.add(new Option(test.marks[0].label, String(i))));
-  playback = {
-    controls,
-    get record() { return controls.record; },
-    origin,
-    showParts,
-    drives,
-    stride: 1,
-    requested: (record.target?.path ?? []).map(([x, y]) => [x - origin[0], y - origin[1], z - origin[2]]),
-    walls: (record.obstacles ?? []).map((o) => ({ id: o.id, edges: outline(o, origin) })),
-    track: [],
-    restorePanel: inspection.suspend(),
-    camera: view.save(),
-    hidden: parts.filter((m) => !m.input.checked),
-    lit: "",
-  };
-  get("motion-source").hidden = !motor;
-  setTrace(record);
-  document.body.dataset.mode = "motion";
-  get("result").hidden = true;
-  view.highlight([]);
-  for (const m of parts) m.input.checked = showParts;
-  view.stage(scene(playback, parts));
-  // Look down on the floor the path is drawn on. Back restores the earlier camera.
-  if (!showParts) view.top();
-  else view.orbit(0, Math.max(0, 0.95 - view.save().tilt));
-
-  const legend = get("play-legend");
-  legend.replaceChildren();
-  const keys = playback.requested.length ? [["dashed", "Requested path"]] : [];
-  if (playback.walls.length) keys.push(["wall", playback.walls.length === 1 ? "Obstacle" : "Obstacles"]);
-  for (const [css, text] of [...keys, ["solid", "Simulated path"]]) {
-    const item = node("span", "", legend);
-    node("i", "", item, css);
-    item.append(text);
-  }
-  const note = record.placement.status === "mismatch"
-    ? `Paths only: the saved joints miss the recorded tool path by ${mm(record.placement.worst_mm)} mm.`
-    : !showParts
-      ? "Paths only: this run’s 3D preview predates motion playback. Rebuild to see the parts move."
-      : record.placement.status === "unchecked"
-        ? "This run records no tool point, so part positions are unchecked."
-        : "";
-  get("play-note").textContent = note;
-  get("play-note").hidden = !note;
-  drawMotion(controls.time, false);
-  get("playinfo").hidden = get("playbar").hidden = false;
-  if (!opening) {
-    get("play").focus();
-    return say(`Motion ready, ${clock(record.duration_s)}, paused at the start.`);
-  }
-  get("time").focus(); // Page Up and Page Down then move on to the other marked moments
-  if (opening.diagnosis) return say(opening.diagnosis);
-  say(`Motion paused where ${human(opening.check)} first fails, at ${opening.at_s.toFixed(3)} s.`);
-}
-
-// Keep the camera, requested path and playback clock shared between both recordings.
-function setTrace(record) {
-  const p = playback;
-  const { tests, ideal, motor } = p.controls;
-  const picker = /** @type {HTMLSelectElement} */ (get("fault-tests"));
-  picker.selectedIndex = tests.indexOf(record) + 1;
-  p.stride = Math.max(1, Math.ceil(record.samples / 4000));
-  p.track = [];
-  for (let i = 0; i < record.samples; i += p.stride) p.track.push(tracked(p, at(record, i)));
-  get("ideal-motion").setAttribute("aria-pressed", String(record === ideal));
-  get("motor-motion").setAttribute("aria-pressed", String(record === motor));
-  const slider = /** @type {HTMLInputElement} */ (get("time"));
-  slider.max = String(record.duration_s);
-  const ticks = get("ticks");
-  ticks.replaceChildren();
-  for (const m of record.marks) {
-    const tick = node("i", "", ticks, m.kind + (m.first ? " first" : ""));
-    tick.style.left = (100 * m.at_s) / record.duration_s + "%";
-    tick.title = moment(m);
-  }
-}
-
-function selectTrace(next) {
-  const controls = playback.controls;
-  const mark = controls.select(next);
-  if (mark) say(moment(mark) + ". " + mark.diagnosis);
-  else say(next === controls.motor ? "Showing the saved motor model." : "Showing ideal motion.");
-}
-get("fault-tests").onchange = e => {
-  const picker = /** @type {HTMLSelectElement} */ (e.target);
-  const { motor, tests } = playback.controls;
-  selectTrace(picker.value ? tests[Number(picker.value)] : motor);
-};
-get("jump-event").onclick = () => {
-  selectTrace(playback.record);
-  get("time").focus();
-};
-get("ideal-motion").onclick = () => selectTrace(playback.controls.ideal);
-get("motor-motion").onclick = () => selectTrace(playback.controls.motor);
-
-function drawMotion(time, playing) {
-  const p = playback, record = p.record;
-  const play = get("play"), label = playing ? "Pause" : "Play";
-  if (play.textContent !== label) play.textContent = label;
-  const { index, value } = sample(record, time);
-  const tool = record.tool;
-  const now = tracked(p, value);
-  /** @type {import("./viewport.js").Line[]} */
-  const lines = [];
-  if (p.requested.length) lines.push({ points: p.requested, rgb: INK, width: 1.5, dash: [6, 5] });
-  // The obstacle a failure ran into is drawn in the failure colour while that instant is shown.
-  const struck = record.marks.find((m) => m.failure?.obstacle && same(m.at_s, time))?.failure?.obstacle;
-  for (const wall of p.walls)
-    for (const points of wall.edges)
-      lines.push(wall.id === struck ? { points, rgb: FAIL, width: 2.5 } : { points, rgb: WALL, width: 1.5 });
-  lines.push({ points: [...p.track.slice(0, Math.floor(index / p.stride) + 1), now], rgb: TRACE, width: 2.5 });
-  view.pose(p.showParts ? poses(p, parts, value) : new Map(), { lines, dots: [{ at: now, rgb: TRACE }], moving: playing });
-
-  const times = record.trace.time_s;
-  const exact = record.marks.find((m) => same(m.at_s, time));
-  const here = exact ?? record.marks.find((m) => !m.diagnosis && Math.abs(m.at_s - time) < ((times[1] ?? 1) - times[0]) / 2);
-  failed(exact?.diagnosis || exact?.kind === "failure" ? exact : null);
-  get("jump-event").hidden = !record.marks[0]?.diagnosis || Boolean(exact) || playing;
-  let status;
-  if (tool) {
-    status = `${named(tool.part)} at (${mm(value("tool_x_mm"))}, ${mm(value("tool_y_mm"))}) mm`;
-    // At a path failure the card below gives the exact distance, so the rounded one is left out.
-    if (record.target && exact?.failure?.measure !== "path_error")
-      status += ` · ${mm(value("path_error_mm"))} mm from the requested path`;
-  } else if (p.drives) {
-    status = `Drive centre at (${mm(value("x_mm"))}, ${mm(value("y_mm"))}) mm`;
-  } else {
-    const joints = record.channels.filter((name) => name.endsWith("_deg") && name !== "heading_deg");
-    status = joints.map((name) => `${human(name.slice(0, -4))} ${value(name).toFixed(1)}°`).join(" · ");
-  }
-  const line = get("play-status");
-  line.replaceChildren();
-  if (here) node("b", moment(here), line).after(" · ");
-  line.append(exact?.diagnosis ? (exact.parts?.map(named).join(", ") || exact.label) : status);
-  const slider = /** @type {HTMLInputElement} */ (get("time"));
-  slider.value = String(time);
-  const shown = exact?.diagnosis || exact?.kind === "failure" ? time.toFixed(3) + " s" : clock(time); // To the millisecond
-  get("clock").textContent = `${shown} / ${clock(record.duration_s)}`;
-  if (!playing) {
-    const words = exact?.failure ? ". " + measured(exact.failure) : "";
-    const marked = here ? ", " + moment(here) : "";
-    slider.setAttribute("aria-valuetext", `${shown} of ${clock(record.duration_s)}${marked}${words}`);
-  }
-}
-// At a failing instant: what failed against its limit, the parts it concerns and how exact the pose is.
-/** @param {Moment|null} mark */
-function failed(mark) {
-  const box = get("play-failure"),
-    p = playback;
-  box.hidden = !mark;
-  const lit = (mark?.parts ?? mark?.failure?.parts ?? []).filter(id => inspection.part(id));
-  if (lit.join() !== p.lit) view.highlight(lit);
-  p.lit = lit.join();
-  if (!mark) return;
-  box.replaceChildren();
-  if (mark.diagnosis) {
-    box.textContent = mark.diagnosis;
-    return;
-  }
-  if (mark.failure) {
-    box.append(measured(mark.failure));
-    const between = !p.record.trace.time_s.some((t) => same(t, mark.at_s));
-    const how = "Exact pose at the failing instant" + (between ? ", between two saved samples." : ".");
-    node("small", how, box);
-    const part = correctable(mark.failure.parts);
-    if (part) {
-      const words = proposal(mark.check, mark.failure);
-      button("Try correction", box, () => tryCorrection(mark.check, part, words)).dataset.action = "correct";
-    }
-  } else {
-    box.append(human(mark.check) + " fails here.");
-    node("small", "Pose interpolated from the saved samples. Rebuild to record the exact pose and parts.", box);
-  }
-}
-
-function stopMotion(restore = true) {
-  motionTicket++;
-  const p = playback;
-  if (!p) return;
-  p.controls.stop();
-  playback = null;
-  document.body.dataset.mode = "";
-  get("playinfo").hidden = get("playbar").hidden = true;
-  view.stage(null);
-  for (const m of parts) m.input.checked = !p.hidden.includes(m);
-  view.restore(p.camera);
-  inspection.highlight();
-  get("result").hidden = false;
-  if (!restore) return;
-  p.restorePanel();
-}
-get("play").onclick = () => playback.controls.toggle();
-get("stop-motion").onclick = () => stopMotion();
-get("time").oninput = e => playback.controls.seek(Number(/** @type {HTMLInputElement} */ (e.target).value));
-get("time").onkeydown = e => {
-  if (playback.controls.key(e.key, e.shiftKey)) e.preventDefault();
-};
 
 async function read(route) {
   const res = await fetch(route);
@@ -492,7 +153,7 @@ async function load(id) {
   message.textContent = "Reading assembly…";
   canvas.style.visibility = "hidden";
   get("empty").hidden = true;
-  stopMotion(false);
+  playback.stop(false);
   const keepHistory = panels.key === "history";
   const keepOpener = panels.opener;
   inspection.clear();
@@ -534,7 +195,7 @@ async function refresh() {
     if (outcome === "reload") return switchRun(review.run);
     get("message").hidden = true;
     if (outcome === "same") return;
-    stopMotion();
+    playback.stop();
     const historyOpen = panels.key === "history";
 
     // Panel renderers capture evidence. Recreate them before presenting changed results.
@@ -553,7 +214,7 @@ async function refresh() {
     }
     say(simpleReview(review.info) ? overview(review.info, demo) : review.info.decision.headline);
   } catch (error) {
-    stopMotion(false);
+    playback.stop(false);
     inspection.clear();
     views = null;
     parts = [];
@@ -565,7 +226,7 @@ async function refresh() {
   }
 }
 document.addEventListener("visibilitychange", () => {
-  if (document.visibilityState === "hidden") playback?.controls.pause();
+  if (document.visibilityState === "hidden") playback.pause();
   if (document.visibilityState === "visible") {
     if (trialActive) return;
     if (review.info) refresh();
@@ -601,7 +262,7 @@ async function preview() {
   previewPending = true;
   try {
     const model = await read("doodle.json");
-    if (!trialActive || changing) return;
+    if (!trialActive || drive.pending) return;
     view.load(model);
     previewReady = true;
     get("intro").hidden = false;
@@ -633,135 +294,19 @@ function disconnected() {
   card("Studio disconnected", "Reconnect", connect);
 }
 
-let motors = [];
-let drivers = [];
-const drive = {
-  get available() { return motors.length > 0; },
-  canChangeMotors, canChangeDriver, partSearch, openDriver,
-  openMotors() {
-    push(motorView(review.info, motors, changeDrive, null, n => propose("motor", n)));
+const comparePart = createComparison(read);
+const drive = createDriveChanges({
+  review, panels, read, switchRun, comparePart, say, busy: () => trialActive,
+  submit(payload) {
+    if (inspection.active) inspection.leave();
+    else if (panels.open) close();
+    trialActive = true;
+    get("result").hidden = true;
+    message.hidden = false;
+    card(drive.pending.title, "", null, drive.kept(""));
+    return submitJob("jobs", payload);
   },
-  offer(parent, slot) {
-    offerChange(parent, review.info, slot, slot === "driver" ? drivers : motors,
-      n => propose(slot, n), changeDrive, switchRun);
-  },
-};
-/** @typedef {{job:string, operation:string, part:string, from:string, to:string, base:string,
- *   run:string|null, status:string, undo:string|null}} Change */
-/** @type {Change|null} */
-let lastChange = null;
-/** While a part change rebuilds: what it does, and the run kept on screen meanwhile. */
-let changing = null;
-/** The stage a rebuild reached, and which run the reviewer is still looking at. */
-function kept(stage) {
-  const run = changing?.run ? "Run " + changing.run + " stays on screen until the new version is ready." : "";
-  return [stage && stage + ".", run].filter(Boolean).join(" ");
-}
-/** @param {{operation:string, part:string, to:string}} change */
-function changed(change) {
-  const what = change.part === "driver" ? "Driver" : "Motors";
-  return what + (change.operation === "undo" ? " back to Pololu " : " changed to Pololu ") + change.to;
-}
-/** @param {{operation:string, part:string, to:string, base:string}} change */
-function rebuilding(change) {
-  const what = change.part === "driver" ? "driver" : "both motors";
-  return {
-    title: (change.operation === "undo" ? "Changing " + what + " back to Pololu " : "Changing " + what + " to Pololu ")
-      + change.to,
-    run: change.base.split("-")[0],
-  };
-}
-// Before and after a change, side by side: the numbers that moved, the wiring and the 3D comparison.
-async function compareChange(change, from) {
-  const current = review.info;
-  try {
-    const before = await read(change.base.split("-")[0] + "/summary");
-    if (!review.info || current !== review.info || lastChange !== change) return;
-    start(change.part === "driver"
-      ? driverView(review.info, drivers, changeDrive, comparePart, before, n => propose("driver", n))
-      : motorView(review.info, motors, changeDrive, before, n => propose("motor", n)), from);
-  } catch {
-    if (current === review.info) say("The earlier version is unavailable.");
-  }
-}
-
-function undoChange() {
-  const change = lastChange;
-  if (!change?.undo || trialActive) return;
-  if (inspection.active) inspection.leave();
-  else close();
-  trialActive = true;
-  changing = rebuilding({ operation: "undo", part: change.part, to: change.from, base: change.undo });
-  get("result").hidden = true;
-  message.hidden = false;
-  card(changing.title, "", null, kept(""));
-  submitJob("jobs", { undo: change.job, base: change.undo });
-}
-function canChangeMotors() {
-  return !trialActive && simpleReview(review.info) && review.info.drive && motors.some(m => m.number === review.info.drive.number);
-}
-
-function canChangeDriver() {
-  return canChangeMotors() && drivers.some(board => board.number === review.info.drive.driver);
-}
-
-function partSearch(body) {
-  const form = document.createElement("form");
-  form.className = "part-search";
-  form.innerHTML = `<input type="search" aria-label="Find a replacement part" maxlength="100" required>
-    <button type="submit">Check</button><div role="status"></div>`;
-  body.append(form);
-  const field = form.querySelector("input");
-  const example = motors.find(m => m.number !== review.info.drive.number);
-  field.placeholder = example ? "Try Pololu " + example.number : "Find a part";
-  const results = form.querySelector("div");
-  field.oninput = () => results.replaceChildren();
-  function preview({part, number}) {
-    if (!canChangeMotors()) return;
-    // Back should return to search, even if the temporary choice buttons are gone.
-    field.focus({ preventScroll: true });
-    if (part === "driver" && canChangeDriver())
-      push(driverView(review.info, drivers, changeDrive, comparePart, null, n => propose("driver", n), number));
-    if (part === "motor")
-      push(motorView(review.info, motors, changeDrive, null, n => propose("motor", n), number));
-  }
-  form.onsubmit = event => {
-    event.preventDefault();
-    const matches = partRequests(field.value, review.info.drive, motors, canChangeDriver() ? drivers : []);
-    if (matches.length === 1) return preview(matches[0]);
-    results.textContent = matches.length ? "Which part?" : "No match. Try a part number or choose below.";
-    for (const match of matches) {
-      const label = match.part === "driver" ? "Driver" : "Both motors";
-      button(label + " · Pololu " + match.number, results, () => preview(match), "wide").type = "button";
-    }
-  };
-}
-
-function openDriver() {
-  push(driverView(review.info, drivers, changeDrive, comparePart, null, n => propose("driver", n)));
-}
-
-/** The pre-build check of one part against the newest reviewed run. Reading it changes nothing. */
-async function propose(part, number) {
-  try {
-    const response = await fetch("jobs/proposal/" + part + "/" + encodeURIComponent(number));
-    return response.ok ? await response.json() : null;
-  } catch {
-    return null;
-  }
-}
-
-function changeDrive(number, summary, field = "motor") {
-  if (!canChangeMotors() || review.info.candidate !== summary.candidate) return;
-  if (inspection.active) inspection.leave();
-  else close();
-  trialActive = true;
-  changing = rebuilding({ operation: "revise", part: field, to: number, base: summary.candidate });
-  get("result").hidden = true;
-  message.hidden = false;
-  card(changing.title, "", null, kept(""));
-  submitJob("jobs", { [field]: number, base: summary.candidate });
-}
+});
 
 function submitJob(route, payload = {}) {
   const control = message.querySelector("button");
@@ -772,7 +317,7 @@ function submitJob(route, payload = {}) {
     rejected(status, reason) {
       if (status !== 409) return disconnected();
       if (!payload.base) return connect();
-      changing = null;
+      drive.cancel();
       const [title, note] = {
         inputs: ["Project files changed", "Your edits are safe. Start a fresh example to change parts."],
         model: ["Driver model unavailable", "Check the local driver files before starting a fresh example."],
@@ -785,39 +330,37 @@ function submitJob(route, payload = {}) {
 }
 
 function showProgress(update) {
-  if (!changing) preview();
+  if (!drive.pending) preview();
   if (update.state === "stopping") return card("Stopping Doodle…");
   const stop = () => submitJob("jobs/" + update.job + "/stop");
-  if (changing) return card(changing.title, "Stop", stop, kept(update.message));
+  if (drive.pending) return card(drive.pending.title, "Stop", stop, drive.kept(update.message));
   card(update.stage === "cad" ? "Building Doodle" : "Getting ready", "Stop", stop);
 }
 
 async function finishDemo(update, session, active) {
-  lastChange = session.change ?? null;
+  const rebuilding = Boolean(drive.pending);
+  const change = drive.finish(update, session);
   if (update.state === "interrupted") {
-    if (!changing) preview();
+    if (!drive.pending) preview();
     return card("Build stopped", "Resume", () => submitJob("jobs/" + update.job + "/resume"));
   }
   let id = update.run;
   if (update.state === "failed") {
-    changing = null;
     card("Doodle couldn’t finish");
-    const change = lastChange?.job === update.job && lastChange.status === "failed" ? lastChange : null;
     if (change) {
       trialActive = false;
       id = change.run;
-      if (!id && change.undo) return card("Doodle couldn’t finish", "Undo change", undoChange);
-      if (!id) return card("Doodle couldn’t finish", "Back to the robot", () => switchRun(review.run));
+      if (!id && change.undo) return card("Doodle couldn’t finish", "Undo change", () => drive.undo(change));
+      if (!id) return card("Doodle couldn’t finish", "Back to the robot", () => switchRun(change.base.split("-")[0]));
     } else {
       const [failed] = await read("attempts");
       if (!active() || !failed || Number(failed.id) <= Number(review.run || 0)) return;
       id = failed.id;
     }
-  } else if (previewReady || changing) {
+  } else if (previewReady || rebuilding) {
     previewCamera = view.save();
   }
   trialActive = false;
-  changing = null;
   get("intro").hidden = true;
   delete document.body.dataset.trial;
   return switchRun(id);
@@ -834,111 +377,22 @@ function connect() {
 
 async function openDemo(session, active) {
   token = session.token;
-  motors = session.motors ?? [];
-  drivers = session.drivers ?? [];
-  lastChange = session.change ?? null;
-  changing = null;
-  if (session.job && session.pending) {
+  drive.restore(session);
+  if (drive.pending) {
     // Reopened during a part change. Keep the original run on screen.
-    changing = rebuilding(session.pending);
     try {
-      const model = await read(changing.run + "/model");
+      const model = await read(drive.pending.run + "/model");
       if (!active()) return;
       parts = view.load(model);
       canvas.style.visibility = "visible";
     } catch {
-      if (active()) changing = { ...changing, run: "" };
+      if (active()) drive.previewUnavailable();
     }
   }
   if (session.job) return;
   preview();
-  card(motors.length ? "Doodle with drive motors" : "Meet Doodle",
-    motors.length ? "Build drive" : "Try Doodle", () => submitJob("jobs"));
-}
-
-// Compare a single stable part ID using two verified meshes and one shared camera.
-let comparison;
-/** @param {string} id @param {string} number @param {string} [earlier] a failed run a correction answered */
-async function comparePart(id, number, earlier) {
-  if (!comparison) {
-    const dialog = document.createElement("dialog");
-    dialog.id = "comparison";
-    dialog.setAttribute("aria-labelledby", "compare-title");
-    dialog.innerHTML = `
-      <div class="bar"><h2 id="compare-title"></h2><button aria-label="Close comparison">×</button></div>
-      <canvas tabindex="0" aria-label="Part comparison. Drag to turn, scroll to zoom."></canvas>
-      <output></output>
-      <div class="versions">
-        <button>Before</button><button>After</button>
-      </div>`;
-    document.body.append(dialog);
-    dialog.querySelector("button").onclick = () => dialog.close();
-    const camera = viewport(dialog.querySelector("canvas"), { select() {}, escape: () => false, fitAll: true });
-    comparison = { dialog, camera, generation: 0 };
-    dialog.onclose = () => { comparison.generation++; };
-  }
-  const { dialog, camera } = comparison;
-  const version = ++comparison.generation;
-  const title = dialog.querySelector("h2");
-  const controls = dialog.querySelector(".versions");
-  const output = dialog.querySelector("output");
-  const scene = dialog.querySelector("canvas");
-  controls.hidden = scene.hidden = true;
-  title.textContent = "Comparing…";
-  output.textContent = "";
-  dialog.showModal();
-  try {
-    const history = await read("runs");
-    const index = history.findIndex(row => row.id === number);
-    if (index < 0 || !(earlier || history[index + 1])) throw new Error();
-    const previous = earlier || history[index + 1].id;
-    const models = await Promise.all([previous, number].map(key => read(key + "/model")));
-    if (comparison.generation !== version) return;
-    const meshes = models.map(model => model.meshes.find(mesh => mesh.id === id));
-    if (!meshes.every(Boolean)) {
-      title.textContent = "Part missing from one version";
-      return;
-    }
-    title.textContent = meshes[1].name;
-    // Preview coordinates are relative to the assembly. Align the two part centers
-    // and fit their union once so toggling never rescales a changed dimension away.
-    const exact = models.every(model => Object.hasOwn(model.part_bounds_mm ?? {}, id));
-    const bounds = meshes.map((mesh, index) => {
-      if (exact) return models[index].part_bounds_mm[id];
-      const low = [Infinity, Infinity, Infinity], high = low.map(() => -Infinity);
-      for (const point of mesh.points) {
-        for (let k = 0; k < 3; k++) {
-          low[k] = Math.min(low[k], point[k]);
-          high[k] = Math.max(high[k], point[k]);
-        }
-      }
-      return [low, high];
-    });
-    const aligned = meshes.map((mesh, index) => {
-      const [low, high] = bounds[index];
-      const center = low.map((v, k) => (v + high[k]) / 2);
-      return { ...mesh, points: mesh.points.map(point => point.map((x, i) => x - center[i])) };
-    });
-    scene.hidden = controls.hidden = false;
-    const pair = camera.load({ size: models[1].size, meshes: aligned });
-    output.textContent = (exact ? "" : "Mesh estimate · ") + compareSizes(bounds);
-    const buttons = controls.querySelectorAll("button");
-    function show(index) {
-      pair.forEach((part, i) => {
-        part.input.checked = index === i;
-        buttons[i].setAttribute("aria-pressed", String(index === i));
-      });
-      camera.redraw();
-    }
-    buttons.forEach((button, i) => {
-      button.textContent = i ? "After" : "Before";
-      button.title = "Run " + (i ? number : previous + (earlier ? " (failed)" : ""));
-      button.onclick = () => show(i);
-    });
-    show(1);
-  } catch {
-    if (comparison.generation === version) title.textContent = "Comparison unavailable";
-  }
+  card(drive.available ? "Doodle with drive motors" : "Meet Doodle",
+    drive.available ? "Build drive" : "Try Doodle", () => submitJob("jobs"));
 }
 
 let composer;

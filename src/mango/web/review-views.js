@@ -1,12 +1,9 @@
 import { dimensions } from "./dimensions.js";
 import { button, get, human, mark, massPair, node, pair, usd } from "./elements.js";
 import { doodleQuestions, releaseAction } from "./release.js";
+import { simpleReview } from "./review.js";
 
 /** @typedef {import("./panels.js").View} View */
-
-export function simpleReview(info) {
-  return ["ready", "approved"].includes(info.decision.state) && !info.decision.counts.fail;
-}
 
 export function overview(info, demo) {
   const d = info.decision;
@@ -427,7 +424,7 @@ export function createReviewViews({
     const now = info.decision.checks.find((r) => r.id === answered.check);
     let before = "";
     try {
-      /** @type {{decision:import("./studio.js").Decision}} */
+      /** @type {{decision:import("./review.js").Decision}} */
       const earlier = await read(answered.run + "/summary");
       before = earlier.decision.checks.find((r) => r.id === answered.check)?.shown ?? "";
     } catch {

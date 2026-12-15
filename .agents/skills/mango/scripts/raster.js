@@ -4,9 +4,17 @@
 function raster(canvas, ctx, meshes, options) {
   const { zoom, yaw, tilt, panX, panY, radius, clip, selected, pick, lines = [], dots = [] } = options;
   const { width: w, height: h } = canvas;
-  const frame = ctx.createImageData(w, h),
-    pixels = frame.data;
-  const depth = new Float32Array(w * h).fill(Infinity);
+  // A moving viewport owns its scratch buffers. Standalone previews can still draw a single frame.
+  const buffers = options.buffers ?? {};
+  if (buffers.frame?.width !== w || buffers.frame?.height !== h) {
+    buffers.frame = ctx.createImageData(w, h);
+    buffers.depth = new Float32Array(w * h);
+  } else {
+    buffers.frame.data.fill(0);
+  }
+  const { frame, depth } = buffers;
+  const pixels = frame.data;
+  depth.fill(Infinity);
   const scale = (0.44 * zoom * Math.min(w, h)) / radius;
   const originX = w * (0.5 + panX),
     originY = h * (0.46 + panY);
@@ -14,41 +22,49 @@ function raster(canvas, ctx, meshes, options) {
     s = Math.sin(yaw),
     u = Math.cos(tilt),
     v = Math.sin(tilt);
-  const project = (x, y, z) => {
+  // Store screen X/Y, depth and the X coordinate used for section cuts.
+  // Meshes are drawn sequentially, so only the largest needs scratch space.
+  function project(x, y, z, out = [], i = 0) {
     const d = c * y - s * x;
-    return [originX + scale * (c * x + s * y), originY - scale * (v * d + u * z), scale * (u * d - v * z), x];
-  };
+    out[i] = originX + scale * (c * x + s * y);
+    out[i + 1] = originY - scale * (v * d + u * z);
+    out[i + 2] = scale * (u * d - v * z);
+    out[i + 3] = x;
+    return out;
+  }
   for (const [index, mesh] of meshes.entries()) {
     const { input, points, faces, rgb, offset = [0, 0, 0], pose } = mesh;
     if (!input.checked) continue;
-    const view = points.map(([x, y, z]) => {
-      if (pose)
-        [x, y, z] = [
-          pose[0] * x + pose[1] * y + pose[2] * z + pose[9],
-          pose[3] * x + pose[4] * y + pose[5] * z + pose[10],
-          pose[6] * x + pose[7] * y + pose[8] * z + pose[11],
-        ];
-      return project(x + offset[0], y + offset[1], z + offset[2]);
-    });
-    for (const [a, b, t] of faces) {
-      const [x, y, z] = view[a],
-        [bx, by, bz] = view[b],
-        [tx, ty, tz] = view[t];
-      const dx = bx - x,
-        dy = by - y,
-        dz = bz - z,
-        ex = tx - x,
-        ey = ty - y,
-        ez = tz - z;
+    const length = points.length * 4;
+    if (!buffers.vertices || buffers.vertices.length < length) buffers.vertices = new Float64Array(length);
+    const view = buffers.vertices;
+    for (let i = 0; i < points.length; i++) {
+      const [x, y, z] = points[i];
+      if (pose) {
+        project(
+          pose[0] * x + pose[1] * y + pose[2] * z + pose[9] + offset[0],
+          pose[3] * x + pose[4] * y + pose[5] * z + pose[10] + offset[1],
+          pose[6] * x + pose[7] * y + pose[8] * z + pose[11] + offset[2],
+          view, 4 * i,
+        );
+      } else project(x + offset[0], y + offset[1], z + offset[2], view, 4 * i);
+    }
+    // Selection is shared across all faces of this part.
+    const chosen = selected instanceof Set ? selected.has(mesh.id) : selected === mesh.id;
+    const color = chosen ? [48, 116, 226] : rgb;
+    for (const face of faces) {
+      const a = 4 * face[0], b = 4 * face[1], t = 4 * face[2];
+      const x = view[a], y = view[a + 1], z = view[a + 2];
+      const bx = view[b], by = view[b + 1], tx = view[t], ty = view[t + 1];
+      const dx = bx - x, dy = by - y, dz = view[b + 2] - z;
+      const ex = tx - x, ey = ty - y, ez = view[t + 2] - z;
       const nx = dy * ez - dz * ey,
         ny = dz * ex - dx * ez,
         nz = dx * ey - dy * ex;
       if (nz === 0 || (nz > 0 && clip == null)) continue; // Back face or edge-on
       const light = Math.max(0, (-0.45 * nx - 0.75 * ny - 0.48 * nz) / Math.hypot(nx, ny, nz));
-      // Selection is blue so it never reads as a warning. Studio may pass a set of part IDs.
-      const chosen = selected instanceof Set ? selected.has(mesh.id) : selected === mesh.id;
-      const color = chosen ? [48, 116, 226] : rgb;
-      const [r, g, bg] = color.map((ch) => ch * (0.53 + 0.55 * light) + 10 * light);
+      const diffuse = 0.53 + 0.55 * light, ambient = 10 * light;
+      const r = color[0] * diffuse + ambient, g = color[1] * diffuse + ambient, bg = color[2] * diffuse + ambient;
       const x0 = Math.max(0, Math.ceil(Math.min(x, bx, tx))),
         x1 = Math.min(w - 1, Math.max(x, bx, tx));
       const y0 = Math.max(0, Math.ceil(Math.min(y, by, ty))),
@@ -61,7 +77,7 @@ function raster(canvas, ctx, meshes, options) {
           const k = j * w + i,
             d = z + p * dz + q * ez;
           if (d >= depth[k]) continue;
-          if (clip != null && view[a][3] * (1 - p - q) + p * view[b][3] + q * view[t][3] > clip)
+          if (clip != null && view[a + 3] * (1 - p - q) + p * view[b + 3] + q * view[t + 3] > clip)
             continue;
           if (pick) pick[k] = index + 1;
           depth[k] = d;
