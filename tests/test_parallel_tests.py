@@ -119,6 +119,19 @@ class ParallelRunnerTests(unittest.TestCase):
         self.assertIn("OK (skipped=1)", result.stdout)
         self.assertEqual((self.folder / "setups.txt").read_text(), "x")  # setUpClass ran once
 
+    def test_worker_can_import_tools_without_pythonpath(self):
+        suite = {"test_import.py": """
+            import unittest
+            from tools import parallel_tests
+
+            class ImportTest(unittest.TestCase):
+                def test_checkout(self):
+                    self.assertTrue((parallel_tests.ROOT / "tools/parallel_tests.py").is_file())
+        """}
+        result = self.run_on(suite, "test_import", env={**os.environ, "PYTHONPATH": ""})
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("Ran 1 tests", result.stdout)
+
     def test_every_kind_of_failure_is_reported(self):
         result = self.run_on({**PASSING, **BROKEN})
         out = result.stdout

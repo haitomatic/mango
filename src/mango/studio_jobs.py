@@ -10,6 +10,7 @@ from dataclasses import asdict
 from pathlib import Path
 
 from . import board_change, drive, measurements, reference_drive, studio_release, workflow
+from . import project_store as store
 from .doodle_jobs import Doodle, DriveConflict
 from .jobs import Command, Conflict, Jobs
 
@@ -66,7 +67,7 @@ class Transport:
         if route == "jobs/session":
             session = {"token": self.token, "job": self.jobs.latest_job()}
             if self.design:
-                state = workflow.session(self.project)
+                state = store.session(self.project)
                 session["workspace"] = self.workspace.name
                 with suppress(ValueError, OSError, KeyError, TypeError):
                     slots = board_change.choices(self.project, state)
@@ -82,7 +83,7 @@ class Transport:
                     session["provider"] = workflow.provider_name(self.design.provider or state.get("provider"))
                 except RuntimeError:
                     session["provider"] = None
-            elif (state := workflow.session(self.project)).get("motor"):
+            elif (state := store.session(self.project)).get("motor"):
                 session["motors"] = drive.choices()
                 if (self.workspace / "boards").is_dir():
                     session["drivers"] = reference_drive.offered()
@@ -103,7 +104,7 @@ class Transport:
         match = re.fullmatch(r"jobs/board/([A-Za-z0-9_-]{1,64})/([0-9]{1,12})", route)
         if self.design and match:
             part, number = match.groups()
-            state = workflow.session(self.project)
+            state = store.session(self.project)
             if part not in board_change.choices(self.project, state):
                 raise KeyError
             candidate = self.design.candidate(self.project)
@@ -115,7 +116,7 @@ class Transport:
         if match:
             # Checks the newest reviewed run. Reading it never writes or starts work.
             part, number = match.groups()
-            if self.design or not workflow.session(self.project).get("motor"):
+            if self.design or not store.session(self.project).get("motor"):
                 raise KeyError
             if part == "driver" and (not (self.workspace / "boards").is_dir()
                                      or number not in {board["number"] for board in reference_drive.offered()}):
@@ -159,7 +160,7 @@ class Transport:
             fields.update(("board", "part", "base"))
             prompt, part, base = body["board"], body.get("part"), body.get("base")
             drive.driver(prompt)
-            if (not workflow.schema.identifier(part) or not isinstance(base, str)
+            if (not store.schema.identifier(part) or not isinstance(base, str)
                     or not re.fullmatch(r"[0-9]{3,}-[a-f0-9]{12}", base)):
                 raise ValueError
             operation = "swap"
@@ -183,7 +184,7 @@ class Transport:
                     fields.update(("attempt", "check", "part"))
                     attempt, check, part = body["attempt"], body.get("check"), body.get("part")
                     if (not isinstance(attempt, str) or not re.fullmatch(r"[0-9]{3,}-[a-f0-9]{12}", attempt)
-                            or not workflow.schema.identifier(check) or not workflow.schema.identifier(part)):
+                            or not store.schema.identifier(check) or not store.schema.identifier(part)):
                         raise ValueError
             elif "base" in body:
                 fields.add("base")
@@ -194,7 +195,7 @@ class Transport:
                 if "part" in body:
                     fields.add("part")
                     part = body["part"]
-                    if not workflow.schema.identifier(part):
+                    if not store.schema.identifier(part):
                         raise ValueError
         elif not operation and "undo" in body:
             fields.update(("undo", "base"))
@@ -276,7 +277,7 @@ class Transport:
             result = self.call(self.submit, route, body)
         except DriveConflict as exc:
             handler.reply(json.dumps({"reason": exc.reason}).encode(), status=409)
-        except (Conflict, workflow.locks.Busy):
+        except (Conflict, store.locks.Busy):
             handler.send_error(409)
         except KeyError:
             handler.send_error(404)
@@ -343,14 +344,14 @@ def managed(identifier=None, root=None, *, design=None, cad_dir=None, power=Fals
                 folder = workspace / "boards"
                 folder.mkdir()
                 for name, data in models.items():
-                    workflow.write(folder / name, data)
+                    store.write(folder / name, data)
     elif (workspace.is_symlink() or (workspace / "project").is_symlink()
           or (workspace / "jobs.db").is_symlink() or not (workspace / "jobs.db").is_file()
           or not (workspace / "project").is_dir()):
         raise ValueError("Unknown Studio workspace")
 
     # Separate from the project writer lock, which each build acquires itself.
-    with workflow.locks.hold(workspace), _running(workspace, design) as transport:
+    with store.locks.hold(workspace), _running(workspace, design) as transport:
         yield transport
 
 

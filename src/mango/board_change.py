@@ -2,7 +2,9 @@
 
 from copy import deepcopy
 
-from . import circuit, drive, geometry, interfaces, proposal, runner, workflow
+from . import circuit, drive, geometry, interfaces, proposal, publication, runner
+from . import project_store as store
+from .design_contract import criteria
 from .jobs import Conflict
 
 
@@ -31,9 +33,9 @@ def choices(project, state):
     """Cheap discovery only. Admission checks the full candidate under the writer lock."""
     if state.get("phase") != "done" or not state.get("circuit_files"):
         return {}
-    if not workflow.editable(project, state):
+    if not store.editable(project, state):
         return {}
-    source = workflow.design(project)
+    source = store.design(project)
     group = circuit.read(project, state["circuit_files"])
     slots = interfaces.bind(interfaces.slots(group["interfaces"]), source["plan"])
     result = {}
@@ -137,21 +139,21 @@ def preview(project, candidate, part, number):
 
 
 def prepare(project, command):
-    state = workflow.session(project)
+    state = store.session(project)
     if (state.get("phase") != "done" or not state.get("circuit_files")
-            or not workflow.editable(project, state) or runner.snapshot(project).candidate != command.base):
+            or not store.editable(project, state) or runner.snapshot(project).candidate != command.base):
         raise Conflict("Refresh the design before changing a board")
     try:
-        before = workflow.digests(project)
+        before = publication.digests(project)
         circuit.read(project, state["circuit_files"])
-        payload = workflow.design(project)
+        payload = store.design(project)
         if command.operation == "undo":
             change = state.get("board_change")
             if not change or change["operation"] != "swap" or state.get("attempt") != command.target:
                 raise ValueError("Only the latest board change can be undone")
             old = proposal.load(project, change["base"], measure=False)
             if (not old.recipe or not old.slots or change["part"] not in old.slots
-                    or workflow.criteria(old.plan) != workflow.criteria(payload["plan"])):
+                    or criteria(old.plan) != criteria(payload["plan"])):
                 raise ValueError("The original design is unavailable")
             part, number, prior = change["part"], change["from"], change["to"]
             payload["plan"] = old.plan
@@ -177,7 +179,7 @@ def prepare(project, command):
     turn = f"{part} · {label} Pololu {number}"
     state.pop("corrects", None)
     return {**state, "kind": "revision", "phase": "publish", "response": payload, "before": before,
-            "focus": part, "issue": "", "attempts_left": 0, "criteria": workflow.criteria(payload["plan"]),
+            "focus": part, "issue": "", "attempts_left": 0, "criteria": criteria(payload["plan"]),
             "turns": [*state.get("turns", []), turn], "replies": state.get("replies", {}),
             "board_change": {"part": part, "operation": command.operation, "base": command.base,
                              "from": prior, "to": number}}

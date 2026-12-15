@@ -7,6 +7,7 @@ import zlib
 from zipfile import BadZipFile, ZipFile
 
 from . import archive, runner, workflow
+from . import project_store as store
 from .jobs import Conflict
 
 
@@ -30,9 +31,9 @@ def release(transport, body, *, download):
         raise ValueError("Invalid candidate")
     project = transport.project
     try:
-        with workflow.locks.hold(project):
+        with store.locks.hold(project):
             number = candidate.split("-")[0]
-            if transport.call(transport.completed_run) != number or workflow.session(project).get("phase") != "done":
+            if transport.call(transport.completed_run) != number or store.session(project).get("phase") != "done":
                 raise Conflict("No completed job for this version")
             result = runner.snapshot(project)
             if result.candidate != candidate or result.pending:

@@ -2,7 +2,8 @@
 
 import json
 
-from . import DOODLE, drive, interfaces, proposal, reference_drive, runner, workflow
+from . import DOODLE, drive, interfaces, proposal, reference_drive, runner
+from . import project_store as store
 from .design_jobs import WorkflowAdapter
 from .jobs import Conflict, Paused
 
@@ -28,7 +29,7 @@ class Doodle(WorkflowAdapter):
     prompt = "Build the Doodle demo"
 
     def validate(self, project, command):
-        state = workflow.session(project)
+        state = store.session(project)
         revision = command.operation in {"revise", "undo"}
         if state.get("kind") != "demo" or state.get("phase") != ("done" if revision else "demo"):
             raise Conflict("Expected a pending Doodle demo")
@@ -52,12 +53,12 @@ class Doodle(WorkflowAdapter):
             for name in ("intent.txt", "plan.json", "guide.md", "model.py", "components.json", "extras"):
                 expected = {
                     path.relative_to(DOODLE): path.read_bytes()
-                    for path in runner._files(DOODLE / name)
+                    for path in store.iter_files(DOODLE / name)
                     if "__pycache__" not in path.parts
                 }
                 actual = {
                     path.relative_to(project): path.read_bytes()
-                    for path in runner._files(project / name)
+                    for path in store.iter_files(project / name)
                 }
                 if actual != expected:
                     raise Conflict("Doodle inputs changed. Start a fresh demo.")
@@ -159,7 +160,7 @@ class Doodle(WorkflowAdapter):
         current = runner.snapshot(project)
         if current.candidate or current.run is None:
             return current.candidate
-        state = workflow.session(project)
+        state = store.session(project)
         last = (state.get("changes") or [{}])[-1]
         if state.get("phase") != "done" or last.get("status") != "failed":
             return None
@@ -170,7 +171,7 @@ class Doodle(WorkflowAdapter):
         return last["base"] if row and row["candidate"] == last["base"] else None
 
     def prepare(self, project, command):
-        state = workflow.session(project)
+        state = store.session(project)
         if command.operation in {"revise", "undo"}:
             part, number, undoes = self.requested(state, command)
             before = reference_drive.selection(state)
@@ -218,7 +219,7 @@ class Doodle(WorkflowAdapter):
         """Record a finished change with its run. A failed rebuild leaves the workspace ready to undo.
         Returns False while the change stays pending, to be finished by Resume.
         """
-        state = workflow.session(project)
+        state = store.session(project)
         change = state.get("change")
         if not change or state.get("attempt") != job:
             return True
@@ -228,7 +229,7 @@ class Doodle(WorkflowAdapter):
             report = {}
             if newest.run and newest.status == "failed":
                 try:
-                    report = runner._read(newest.run / "report.json")
+                    report = store.read_object(newest.run / "report.json")
                 except (OSError, ValueError, TypeError):
                     report = {}
             if report.get("attempt") == job and not state.get("replacing"):
@@ -251,5 +252,5 @@ class Doodle(WorkflowAdapter):
         state.pop("change")
         state["changes"] = [*state.get("changes", []), {**change, "job": job, "run": run, "status": status}]
         state["phase"] = "done"
-        workflow.write_session(project, state)
+        store.write_session(project, state)
         return True

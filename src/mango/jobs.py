@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Protocol
 from uuid import uuid4
 
-from .runner import locks
+from .project_store import locks
 
 
 class Conflict(ValueError):

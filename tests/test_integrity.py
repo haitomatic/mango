@@ -17,6 +17,7 @@ from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
 from mango import cli, geometry, runner, workflow
+from mango import project_store as store
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / ".agents/skills/mango/scripts"
@@ -308,14 +309,14 @@ class InterruptionTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_interrupt_before_and_after_every_write(self):
         # Record the writes of an uninterrupted request.
-        log, original = [], workflow.write
+        log, original = [], store.write
 
         def record(path, value):
             log.append((path.name, value if isinstance(value, dict) else None))
             original(path, value)
 
         clean = self.project("clean")
-        with patch.object(workflow, "write", record):
+        with patch.object(store, "write", record):
             await self.resume(clean, AsyncMock(return_value=reply()))
         saved = next(i for i, (_, v) in enumerate(log, 1) if v and v.get("phase") == "publish")
         self.assertEqual(len(log), 9)  # session, reply, five files, built, done
@@ -337,7 +338,7 @@ class InterruptionTests(unittest.IsolatedAsyncioTestCase):
 
                     generate = AsyncMock(return_value=reply())
                     self.builds.seen.clear()
-                    with patch.object(workflow, "write", crash), self.assertRaises(Interrupt):
+                    with patch.object(store, "write", crash), self.assertRaises(Interrupt):
                         await self.resume(project, generate)
                     # A killed process can leave a temporary file next to its target.
                     (project / f"{workflow.TEMP}killed").write_text("partial")
@@ -360,7 +361,7 @@ class InterruptionTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_edit_after_a_crash_is_never_overwritten(self):
         project = self.project("edited")
-        calls, original = {"n": 0}, workflow.write
+        calls, original = {"n": 0}, store.write
 
         def crash_after_plan(path, value):
             original(path, value)
@@ -369,7 +370,7 @@ class InterruptionTests(unittest.IsolatedAsyncioTestCase):
                 raise Interrupt
 
         generate = AsyncMock(return_value=reply())
-        with patch.object(workflow, "write", crash_after_plan), self.assertRaises(Interrupt):
+        with patch.object(store, "write", crash_after_plan), self.assertRaises(Interrupt):
             await self.resume(project, generate)
         guide = project / "guide.md"
         guide.write_text("My own notes\n")  # Written by the user before resuming
@@ -397,6 +398,37 @@ class InterruptionTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(asyncio.CancelledError):
             await task
         self.assertEqual(workflow.session(project)["attempts_left"], workflow.ATTEMPTS)
+
+    async def test_locked_entry_point_rejects_an_unlocked_writer_before_work(self):
+        project = self.project("unlocked")
+        before = tree(project)
+        with patch.object(workflow.providers, "generate") as generate:
+            with self.assertRaisesRegex(RuntimeError, "project lock"):
+                await workflow.resume_locked(project, emit=mute)
+            generate.assert_not_awaited()
+        self.assertEqual(tree(project), before)
+        self.assertEqual(self.builds.seen, [])
+
+    async def test_invalid_geometry_is_repair_context_but_never_published(self):
+        project = self.project("geometry")
+        broken = json.loads(reply())
+        broken["geometry"]["base"]["steps"][0]["size"][0] = "$missing"
+        replies = iter([json.dumps(broken), reply(width=90, limit=100), reply(width=75)])
+        prompts = []
+
+        async def generate(provider, prompt, *, model):
+            self.assertFalse((project / "plan.json").exists())
+            prompts.append(prompt)
+            return next(replies)
+
+        events = []
+        with patch.object(workflow.providers, "generate", generate):
+            await workflow.resume(project, emit=mute, observe=events.append)
+        self.assertEqual(events, ["call", "invalid_plan", "call", "invalid_plan", "call", "build"])
+        self.assertIn(json.dumps(broken, ensure_ascii=False), prompts[1])
+        self.assertIn("acceptance criteria", prompts[2])
+        self.assertEqual(len(self.builds.seen), 1)
+        self.assertEqual(store.design(project)["plan"]["checks"][0]["max"], 80)
 
     async def test_repair_allowance_survives_restarts(self):
         project = self.project("allowance")

@@ -7,6 +7,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from mango import drive, interfaces, proposal, workflow
+from mango import project_store as store
 
 FIXTURE = Path(__file__).parent / "fixtures" / "inspection-cart"
 BRIEF = "Design a two-wheel inspection cart under 100 mm wide. Keep the boards 6 mm apart."
@@ -106,14 +107,14 @@ class InspectionCartTests(unittest.IsolatedAsyncioTestCase):
             with self.subTest(file=filename), tempfile.TemporaryDirectory() as root:
                 project = Path(root)
                 state = {"phase": "publish", "response": reply(), "intent": BRIEF, "before": workflow.digests(project)}
-                write = workflow.write
+                write = store.write
 
                 def stop(path, text):
                     write(path, text)
                     if path == project / filename:
                         raise InterruptedError
 
-                with patch.object(workflow, "write", side_effect=stop), self.assertRaises(InterruptedError):
+                with patch.object(store, "write", side_effect=stop), self.assertRaises(InterruptedError):
                     workflow.publish(project, state)
                 workflow.publish(project, state)
                 self.assertEqual(circuit.read(project, state["circuit_files"]), reply()["circuit"])

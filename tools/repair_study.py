@@ -34,9 +34,9 @@ class SeededModel(local_holdout.LocalModel):
         super().__init__(executable, case, log, project, rotation)
         self.seed = seed
 
-    async def generate(self, provider, prompt, *, model=None):
+    async def generate(self, provider, diagnostic, *, model=None):
         if self.previous is not None:
-            return await super().generate(provider, prompt, model=model)
+            return await super().generate(provider, diagnostic, model=model)
         self.previous = self.seed
         self.log.write_text(json.dumps(self.seed) + "\n", encoding="utf-8")
         return json.dumps(local_holdout.compile_stack(self.seed, self.case, rotation=self.rotation))

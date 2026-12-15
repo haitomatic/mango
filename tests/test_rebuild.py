@@ -16,6 +16,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from mango import reference_drive, runner, skill_module, studio, workflow
+from mango import project_store as store
 from mango.doodle_jobs import Doodle
 from mango.drive import catalog
 from mango.jobs import Command, Conflict, Jobs
@@ -41,7 +42,7 @@ def models(directory, *, power=False, board="2130"):
 
 
 def inputs(folder):
-    return {p.relative_to(folder).as_posix(): p.read_bytes() for name in INPUTS for p in runner._files(folder / name)}
+    return {p.relative_to(folder).as_posix(): p.read_bytes() for name in INPUTS for p in store.iter_files(folder / name)}
 
 
 class Builds:
@@ -85,7 +86,7 @@ class Builds:
         if attempt:
             report["attempt"] = attempt
         (run / "report.json").write_text(json.dumps(report), encoding="utf-8")
-        listing = {p.relative_to(run).as_posix(): runner._digest(p) for p in runner._files(run)}
+        listing = {p.relative_to(run).as_posix(): store.digest(p) for p in store.iter_files(run)}
         if error:
             record = {"format_version": 1, "run": number, "status": "failed", "files": listing}
             (run / "attempt.json").write_text(json.dumps(record), encoding="utf-8")
@@ -149,8 +150,8 @@ class RebuildTests(unittest.IsolatedAsyncioTestCase):
         return inputs(workflow.demo(folder, cad_dir=self.root, power=True, motor=motor, board=board))
 
     def state(self):
-        files = {p.relative_to(self.project).as_posix(): p.read_bytes() for p in runner._files(self.project)}
-        return files, workflow.session(self.project), runner.snapshot(self.project).candidate
+        files = {p.relative_to(self.project).as_posix(): p.read_bytes() for p in store.iter_files(self.project)}
+        return files, store.session(self.project), runner.snapshot(self.project).candidate
 
     def assert_matches(self, event, motor, board):
         """The run and the project hold exactly the inputs a fresh project with this selection starts from."""
@@ -178,7 +179,7 @@ class RebuildTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(inputs(self.project / "runs/005/source"), inputs(self.project / "runs/001/source"))
 
         # Each change is recorded with the job: base, kept requirements, selection and model hashes.
-        changes = workflow.session(self.project)["changes"]
+        changes = store.session(self.project)["changes"]
         self.assertEqual([(c["operation"], c["part"], c["from"], c["to"], c["run"], c["status"]) for c in changes], [
             ("revise", "driver", "2130", "2135", "002", "completed"),
             ("revise", "motor", "5133", "5135", "003", "completed"),
@@ -267,7 +268,7 @@ class RebuildTests(unittest.IsolatedAsyncioTestCase):
         # Nothing was published, and the review still shows the first run.
         self.assertEqual(sorted(p.name for p in (self.project / "runs").iterdir()), [".staging", "001"])
         self.assertEqual(runner.history(self.project)[0]["candidate"], self.first)
-        self.assertEqual(workflow.session(self.project)["change"]["to"], "2135")
+        self.assertEqual(store.session(self.project)["change"]["to"], "2135")
 
         self.builds.gate = None
         reopened = self.open_jobs()
@@ -276,14 +277,14 @@ class RebuildTests(unittest.IsolatedAsyncioTestCase):
         resume = self.submit("resume", target=job, jobs=reopened)
         self.assert_matches(await self.finish(resume, reopened), "5133", "2135")
         self.assertFalse((self.project / "runs/.staging").exists())
-        self.assertEqual(workflow.session(self.project)["changes"][-1]["status"], "completed")
+        self.assertEqual(store.session(self.project)["changes"][-1]["status"], "completed")
 
     async def test_reopen_after_a_partial_write_converges(self):
         original = reference_drive.apply_change
 
         def interrupted(project, state):
             # Killed after switching the driver geometry, before the plan and wiring.
-            workflow.write(project / "extras/driver.step", reference_drive.cached_driver(project, state["driver"]))
+            store.write(project / "extras/driver.step", reference_drive.cached_driver(project, state["driver"]))
             raise asyncio.CancelledError
 
         job = self.submit("revise", "2135", self.candidate(), part="driver")
@@ -303,7 +304,7 @@ class RebuildTests(unittest.IsolatedAsyncioTestCase):
         original = reference_drive.apply_change
 
         def full(project, state):
-            workflow.write(project / "extras/driver.step", reference_drive.cached_driver(project, state["driver"]))
+            store.write(project / "extras/driver.step", reference_drive.cached_driver(project, state["driver"]))
             raise OSError("No space left on device")
 
         job = self.submit("revise", "2135", self.candidate(), part="driver")
@@ -311,7 +312,7 @@ class RebuildTests(unittest.IsolatedAsyncioTestCase):
             event = await self.finish(job)
         self.assertEqual((event.state, event.message),
                          ("interrupted", "Inputs partly replaced. Resume to finish the change."))
-        self.assertEqual(workflow.session(self.project)["change"]["to"], "2135")
+        self.assertEqual(store.session(self.project)["change"]["to"], "2135")
         with patch.object(reference_drive, "apply_change", original):
             self.assert_matches(await self.finish(self.submit("resume", target=job)), "5133", "2135")
 
@@ -323,7 +324,7 @@ class RebuildTests(unittest.IsolatedAsyncioTestCase):
         failed = runner.snapshot(self.project)
         self.assertEqual((failed.run.name, failed.status, failed.candidate), ("002", "failed", None))
         self.assertTrue((failed.run / "attempt.json").is_file())
-        session = workflow.session(self.project)
+        session = store.session(self.project)
         self.assertEqual((session["phase"], session["driver"]), ("done", "2135"))
         self.assertEqual(session["changes"][-1]["status"], "failed")
         # The run it started from is still the version to change from or return to.
@@ -342,7 +343,7 @@ class RebuildTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(runner, "run", unavailable):
             job, event = await self.change("motor", "5135")
         self.assertEqual(event.state, "failed")
-        session = workflow.session(self.project)
+        session = store.session(self.project)
         self.assertEqual((session["phase"], session["motor"]), ("done", "5135"))
         self.assertEqual(inputs(self.project), self.fresh("5135", "2130"))
         self.assertEqual(self.candidate(), self.first)
@@ -355,7 +356,7 @@ class RebuildTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(reference_drive, "apply_change", refused):
             job, event = await self.change("motor", "5135")
         self.assertEqual(event.state, "failed")
-        session = workflow.session(self.project)
+        session = store.session(self.project)
         self.assertEqual((session["phase"], session["motor"]), ("done", "5133"))
         self.assertEqual(runner.snapshot(self.project).candidate, self.first)
         with self.assertRaisesRegex(Conflict, "Nothing to undo"):
@@ -375,7 +376,7 @@ class RebuildTests(unittest.IsolatedAsyncioTestCase):
         moved["motion"]["target"]["tolerance"] = 2
         with patch.object(reference_drive, "inputs", return_value={"plan.json": json.dumps(moved)}):
             with self.assertRaisesRegex(Conflict, "would also change the target and tolerance"):
-                Doodle.check_preserved(self.project, self.first, workflow.session(self.project), "driver", "2135")
+                Doodle.check_preserved(self.project, self.first, store.session(self.project), "driver", "2135")
 
 
 class StudioUndoTests(unittest.TestCase):

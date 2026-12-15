@@ -5,6 +5,7 @@ import json
 from runpy import run_path
 
 from . import DOODLE, interfaces, proposal, skill_module
+from . import project_store as store
 from .drive import catalog, driver, drivers, vendor_bytes
 
 
@@ -336,10 +337,8 @@ def inputs(number, power, board="2130", *, version=INPUT_VERSION):
 
 
 def configure(project, models, number="5133", board="2130"):
-    from .workflow import write
-
     for name, text in inputs(number, "regulator" in models, board).items():
-        write(project / name, text)
+        store.write(project / name, text)
     for role, data in models.items():
         (project / "extras" / f"{role}.step").write_bytes(data)
 
@@ -350,8 +349,6 @@ def validate_drive(project, state):
     A stopped swap can leave a mix of the two generated versions. Reject any third
     value, including user edits, before continuing. Never run project code here.
     """
-    from . import runner
-
     number, power = state["motor"], state["power"]
     board = state.get("driver", "2130")
     parts = catalog(number, board=board)
@@ -367,9 +364,9 @@ def validate_drive(project, state):
     for role in roles:
         expected[f"extras/{role}.step"] = parts[role]["step_sha256"]
     actual = {
-        path.relative_to(project).as_posix(): runner._digest(path)
+        path.relative_to(project).as_posix(): store.digest(path)
         for name in ("intent.txt", "model.py", "guide.md", "components.json", "plan.json", "extras")
-        for path in runner._files(project / name)
+        for path in store.iter_files(project / name)
     }
     if actual.keys() != expected.keys():
         raise ValueError("Unexpected drive files")
@@ -429,14 +426,12 @@ def cached_driver(project, number):
 
 
 def apply_change(project, state):
-    from .workflow import write
-
     target = validate_drive(project, state)
     if state.get("previous_driver"):
-        write(project / "extras/driver.step", cached_driver(project, state["driver"]))
+        store.write(project / "extras/driver.step", cached_driver(project, state["driver"]))
     for name, text in target.items():
         if (project / name).read_bytes() != text.encode():
-            write(project / name, text)
+            store.write(project / name, text)
 
 
 POWER_GUIDE = """The pack feeds Pico VSYS directly and the U3V40F6 boosts motor power.

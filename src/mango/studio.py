@@ -12,6 +12,7 @@ from pathlib import Path
 from zipfile import BadZipFile
 
 from . import SKILL, measurements, playback, runner
+from . import project_store as store
 
 ASSETS = Path(__file__).parent / "web"
 STATIC = {
@@ -84,7 +85,7 @@ def artifact(run, name, identity, context=None, history=None, failed=None, attem
 
             step = run / "assembly.step"
             try:
-                if step.is_symlink() or not step.is_file() or runner._digest(step) != hashes.get("assembly.step"):
+                if step.is_symlink() or not step.is_file() or store.digest(step) != hashes.get("assembly.step"):
                     raise ValueError("Assembly changed")
                 record = drawing(model, identity)
             except (ValueError, TypeError, OSError, KeyError, OverflowError):

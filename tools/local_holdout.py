@@ -80,7 +80,12 @@ class LocalModel:
     def installed(self):
         return list(self.PROVIDERS)
 
-    async def generate(self, provider, prompt, *, model=None):
+    @staticmethod
+    def format_request(*, issue, **_):
+        """Keep the original bridge input bytes independent of the text prompt layout."""
+        return json.dumps(issue, ensure_ascii=False)
+
+    async def generate(self, provider, diagnostic, *, model=None):
         names = sorted({s["part"] for s in self.case["checks"] if s.get("part") not in (None, "assembly")})
         request = {"brief": self.case["brief"], "names": names}
         edit = None
@@ -92,7 +97,7 @@ class LocalModel:
             if edit:
                 request = {"brief": self.case["brief"], "correction": edit}
             else:
-                request.update(previous=self.previous, problem=self.problem or prompt.rsplit("REPAIR DIAGNOSTIC\n", 1)[-1])
+                request.update(previous=self.previous, problem=self.problem or diagnostic)
         child = await asyncio.create_subprocess_exec(
             self.executable, *(["--correct"] if edit else []), stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.DEVNULL, start_new_session=True)
