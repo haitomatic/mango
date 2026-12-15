@@ -1,9 +1,10 @@
 import { matchingMeasurements, referenceTool } from "./reference.js";
 import { partRequests } from "./drive.js";
+import { createJobs } from "./jobs.js";
 import { viewport } from "./viewport.js";
 
 // A single prompt follows the user from a blank project to each revision.
-export async function design({ openRun, current, setBusy, highlight, compare, choose }) {
+export function design({ openRun, current, setBusy, highlight, compare, choose }) {
   const dock = document.createElement("div");
   dock.id = "design";
   dock.innerHTML = `
@@ -66,7 +67,11 @@ export async function design({ openRun, current, setBusy, highlight, compare, ch
   const message = document.getElementById("message");
   message.hidden = true;
   document.querySelector("canvas").style.visibility = "hidden";
-  let token, stream, action, lastJob, correction;
+  let token, action, correction;
+  const jobs = createJobs({
+    read, connected, prepare, progress, finish,
+    disconnect: () => display("Connection lost", "Reconnect", reconnect),
+  });
   let measurements = [];
   const saved = document.createElement("button");
   saved.id = "saved-measurements";
@@ -192,7 +197,7 @@ export async function design({ openRun, current, setBusy, highlight, compare, ch
     submit.disabled = !label;
     submit.hidden = !label;
     action = handler;
-    const first = !current() && !lastJob && editing;
+    const first = !current() && !jobs.job && editing;
     heading.hidden = demo.hidden = !first;
     if (first) preview();
     else starter.hidden = true;
@@ -264,8 +269,7 @@ export async function design({ openRun, current, setBusy, highlight, compare, ch
     return response.json();
   }
 
-  async function session() {
-    const data = await read("jobs/session");
+  function applySession(data) {
     if (workspace && workspace !== data.workspace) throw new Error("Workspace changed");
     if (!workspace) {
       workspace = data.workspace;
@@ -309,151 +313,118 @@ export async function design({ openRun, current, setBusy, highlight, compare, ch
       }
       list.append(item);
     }
-    return data;
   }
 
-  function offline() {
-    stream?.close();
-    display("Connection lost", "Reconnect", reconnect);
-  }
-
-  async function send(route, payload = {}, request = crypto.randomUUID()) {
+  function send(route, payload = {}) {
     if (route === "jobs" && payload.prompt && !payload.measurements) {
       const matches = matchingMeasurements(measurements, payload.prompt);
       if (matches.length) payload = {...payload, measurements: matches};
     }
-    stream?.close();
-    setBusy(true);
-    display("Saving…", "", null);
-    try {
-      const response = await fetch(route, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "X-Mango-Token": token },
-        body: JSON.stringify({ request, ...payload }),
-      });
-      if (response.status === 409) {
-        display("This design changed", "Refresh", reconnect);
-        return;
-      }
-      if (response.status === 400 || response.status === 413) {
-        display(payload.measurements ? "Check the measurements or remove them and retry." : "Try a shorter request", "Edit", edit);
-        return;
-      }
-      if (!response.ok) throw new Error();
-      const { job } = await response.json();
-      correction = null;
-      if (route === "jobs") {
-        history.hidden = false;
-        const item = document.createElement("li");
-        const named = focus?.name ?? answer?.name;
-        item.textContent = payload.undo ? "Restoring driver" : payload.board ? "Changing to Pololu " + payload.board
-          : named ? named + " · " + payload.prompt : payload.prompt;
-        if (focus) selectPart(null);
-        if (answer) aim(null);
-        list.append(item);
-        if (!payload.undo && !payload.board || payload.board && partRequests(input.value,
-          { driver: slots.get(payload.part) }, [], boards).some(choice => choice.number === payload.board)) {
-          input.value = "";
-          save("draft", null);
-          syncMeasurements();
+    return jobs.submit({ route, token, payload }, {
+      sending() {
+        setBusy(true);
+        display("Saving…", "", null);
+      },
+      retry: resend => display("Connection lost", "Retry", resend),
+      rejected(status) {
+        if (status === 409) return display("This design changed", "Refresh", reconnect);
+        if (status === 400 || status === 413) {
+          const message = payload.measurements ? "Check the measurements or remove them and retry." : "Try a shorter request";
+          return display(message, "Edit", edit);
         }
-      }
-      await follow(job);
-    } catch {
-      display("Connection lost", "Retry", () => send(route, payload, request));
-    }
+        display("Connection lost", "Reconnect", reconnect);
+      },
+      accepted() {
+        correction = null;
+        if (route === "jobs") {
+          history.hidden = false;
+          const item = document.createElement("li");
+          const named = focus?.name ?? answer?.name;
+          item.textContent = payload.undo ? "Restoring driver" : payload.board ? "Changing to Pololu " + payload.board
+            : named ? named + " · " + payload.prompt : payload.prompt;
+          if (focus) selectPart(null);
+          if (answer) aim(null);
+          list.append(item);
+          if (!payload.undo && !payload.board || payload.board && partRequests(input.value,
+            { driver: slots.get(payload.part) }, [], boards).some(choice => choice.number === payload.board)) {
+            input.value = "";
+            save("draft", null);
+            syncMeasurements();
+          }
+        }
+      },
+    });
   }
 
-  async function follow(job, snapshot = null) {
-    lastJob = job;
-    const route = "jobs/" + job;
-    const update = await read(route);
-    if (lastJob !== job) return;
-    if (update.state === "completed") {
-      display("Opening model…", "", null);
-      // Read the reply first, so the result can say what this run corrected.
-      const data = await session();
-      if (data.job !== job) return reconnect();
-      await openRun(update.run);
-      if (!current()) return display("Model unavailable", "Retry", reconnect);
-      edit();
-      return;
-    }
-    const active = snapshot ?? await session();
-    if (active.job !== job) return reconnect();
-    if (!current()) {
-      const runs = await read("runs");
-      if (runs.length) await openRun(runs[0].id);
-    }
+  function connected(data) {
+    correction = null;
+    if (data.job) return;
+    applySession(data);
+    providerAvailable = !!data.provider;
+    edit();
+    if (matchMedia("(pointer: fine)").matches) input.focus();
+  }
+
+  async function prepare(data, active) {
+    applySession(data);
     setBusy(true);
-    const show = event => {
-      if (event.state === "completed") {
-        stream?.close();
-        follow(job).catch(offline);
-      } else if (event.state === "interrupted") {
-        stream?.close();
-        session().then(data => {
-          if (lastJob !== job) return;
-          if (data.job !== job) return reconnect();
-          const reason = event.message.startsWith("Provider") ? "Check your sign-in" : "Progress saved";
-          display(reason, "Resume", () => send(route + "/resume"));
-        }).catch(offline);
-      } else if (event.state === "failed") {
-        stream?.close();
-        session().then(async data => {
-          correction = data.turns.length ? job : null;
-          // Nothing is building now. The failed run is reviewed like any other, with parts selectable.
-          setBusy(false);
-          // Show what failed: the newest failed run, when it is newer than the run on screen.
-          const [failed] = await read("attempts");
-          if (failed && Number(failed.id) > Number(current()?.decision.run ?? 0)) await openRun(failed.id);
-          display("Design needs a change", "Edit", edit);
-        }).catch(offline);
-      } else if (event.state === "stopping") {
-        display("Stopping…", "", null);
-      } else {
-        const stage = { cad: "Building in 3D", repair: "Adjusting the design", requirements: "Planning" };
-        display(stage[event.stage] || "Getting started", "Stop", () => send(route + "/stop"));
-      }
-    };
-    show(update);
-    if (["failed", "interrupted"].includes(update.state)) return;
-    const source = new EventSource(route + "/events?after=" + update.sequence);
-    stream = source;
-    source.onmessage = event => {
-      if (source === stream) show(JSON.parse(event.data));
-    };
-    source.onerror = () => {
-      if (source === stream) offline();
-    };
+    if (current()) return;
+    const runs = await read("runs");
+    if (active() && runs.length) await openRun(runs[0].id);
   }
 
-  async function reconnect() {
-    stream?.close();
+  function progress(update) {
+    if (update.state === "stopping") return display("Stopping…", "", null);
+    const stage = { cad: "Building in 3D", repair: "Adjusting the design", requirements: "Planning" };
+    display(stage[update.stage] || "Getting started", "Stop", () => send("jobs/" + update.job + "/stop"));
+  }
+
+  async function finish(update, data, active) {
+    if (update.state === "completed") {
+      // Read the reply first, so the result can say what this run corrected.
+      applySession(data);
+      display("Opening model…", "", null);
+      await openRun(update.run);
+      if (!active()) return;
+      if (!current()) return display("Model unavailable", "Retry", reconnect);
+      return edit();
+    }
+    await prepare(data, active);
+    if (!active()) return;
+    if (update.state === "interrupted") {
+      const reason = update.message.startsWith("Provider") ? "Check your sign-in" : "Progress saved";
+      return display(reason, "Resume", () => send("jobs/" + update.job + "/resume"));
+    }
+    correction = data.turns.length ? update.job : null;
+    // A failed run can be inspected and corrected like any other.
+    const [failed] = await read("attempts");
+    if (!active()) return;
+    setBusy(false);
+    if (failed && Number(failed.id) > Number(current()?.decision.run ?? 0)) await openRun(failed.id);
+    if (active()) display("Design needs a change", "Edit", edit);
+  }
+
+  function reconnect() {
     display("Opening…", "", null);
-    try {
-      const data = await session();
-      correction = null;
-      if (data.job) return await follow(data.job, data);
-      lastJob = null;
-      providerAvailable = !!data.provider;
-      edit();
-      if (matchMedia("(pointer: fine)").matches) input.focus();
-    } catch {
-      offline();
+    return jobs.connect();
+  }
+
+  // Install the editor before reopening a run so its correction actions are available on first render.
+  async function start() {
+    await reconnect();
+    const part = restore("part");
+    if (part && !input.disabled) {
+      if (part.base && part.base === current()?.candidate && typeof part.id === "string" && typeof part.name === "string") {
+        selectPart(part);
+      } else {
+        save("part", null);
+        display("Select the part again", "Edit", edit);
+      }
     }
   }
-  await reconnect();
-  const part = restore("part");
-  if (part && !input.disabled) {
-    if (part.base && part.base === current()?.candidate && typeof part.id === "string" && typeof part.name === "string") {
-      selectPart(part);
-    } else {
-      save("part", null);
-      display("Select the part again", "Edit", edit);
-    }
-  }
+
   return {
+    start,
     board(id) {
       if (!slots.has(id) || input.disabled || !["ready", "approved"].includes(current()?.decision.state)) return null;
       return { number: slots.get(id), boards };

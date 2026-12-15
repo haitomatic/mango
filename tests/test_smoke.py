@@ -79,6 +79,12 @@ class SmokeInspectionTests(unittest.TestCase):
         self.assertEqual(self.wheel(wheel_members()), [])
         self.assertEqual(self.sdist(sdist_members()), [])
 
+    def test_studio_assets_are_required_in_distributions(self):
+        from mango import studio
+
+        assets = {f"mango/web/{filename}" for filename, _ in studio.STATIC.values()}
+        self.assertEqual(assets.difference(smoke.WHEEL_REQUIRED), set())
+
     def test_broken_packaged_resources_are_detected(self):
         members = wheel_members()
         for change, expected in [

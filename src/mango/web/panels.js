@@ -4,7 +4,9 @@
 // Playback can borrow the screen and hand it back without mutating the views.
 export function createPanels({ get, canvas, context, onClose }) {
   const body = get("body");
-  const targets = () => [...body.querySelectorAll("button, a, input")];
+  const document = body.ownerDocument;
+  const targets = () => [...body.querySelectorAll("button, a, input, select, summary")];
+  const sections = () => [...body.querySelectorAll("details")];
   let opener = null;
   let stack = [];
 
@@ -13,10 +15,11 @@ export function createPanels({ get, canvas, context, onClose }) {
     if (!top) return;
     top.scroll = body.scrollTop;
     top.restore = targets().indexOf(document.activeElement);
+    top.expanded = sections().map(section => section.open);
   }
 
-  function render(scroll = 0, restore = -1) {
-    const { view } = stack.at(-1);
+  function draw() {
+    const { view, scroll, restore, expanded } = stack.at(-1);
     get("panel").hidden = false;
     document.body.dataset.panel = "open";
     context();
@@ -24,6 +27,11 @@ export function createPanels({ get, canvas, context, onClose }) {
     get("back").hidden = stack.length < 2;
     body.replaceChildren();
     view.render(body);
+    // A focused check can live inside a collapsed part or evidence section.
+    // Restore its container before measuring scroll or focusing the row.
+    if (expanded) sections().forEach((section, i) => {
+      if (i < expanded.length) section.open = expanded[i];
+    });
     body.scrollTop = scroll;
     const target = restore >= 0 ? targets()[restore] : null;
     (target || get("panel-title")).focus({ preventScroll: restore >= 0 });
@@ -40,19 +48,19 @@ export function createPanels({ get, canvas, context, onClose }) {
   function push(view) {
     remember();
     stack.push({ view, scroll: 0, restore: -1 });
-    render();
+    draw();
   }
 
   function back() {
     if (stack.length < 2) return close();
     stack.pop();
-    const top = stack.at(-1);
-    render(top.scroll, top.restore);
+    draw();
   }
 
   function dismiss() {
     stack = [];
     opener = null;
+    body.replaceChildren();
     get("panel").hidden = true;
     document.body.dataset.panel = "";
   }
@@ -71,8 +79,7 @@ export function createPanels({ get, canvas, context, onClose }) {
     return () => {
       stack = saved.stack;
       opener = saved.opener;
-      const top = stack.at(-1);
-      if (top) render(top.scroll, top.restore);
+      if (stack.length) draw();
       else canvas.focus();
     };
   }
@@ -80,7 +87,11 @@ export function createPanels({ get, canvas, context, onClose }) {
   get("back").onclick = back;
   get("close").onclick = close;
   return {
-    start, push, render, back, close, dismiss, suspend,
+    start, push, back, close, dismiss, suspend,
+    render() {
+      remember();
+      draw();
+    },
     get opener() { return opener; },
     get open() { return stack.length > 0; },
     get key() { return stack.at(-1)?.view.key; },
