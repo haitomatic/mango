@@ -2,7 +2,7 @@
 import hashlib
 import math
 
-from . import control, control_replay, plant, playback, replay_diff, skill_module, verification
+from . import control, control_replay, evidence, plant, playback, replay_diff, skill_module, verification
 
 ROOT = "verification/control/"
 
@@ -39,12 +39,12 @@ def _controller(archive):
     index = archive.index
     if not index or index["result"] == "unavailable":
         return {"status": "unavailable"}
-    data = {key: archive.json(key) for key in verification.INPUTS if key in archive.hashes}
+    data = {key: archive.json(key) for key in evidence.INPUTS if key in archive.hashes}
     slots = verification.controller_slots(data)
     if slots is None:
         raise ValueError("Missing controller interfaces")
-    source = {"candidate": index["input_id"], "manifest_sha256": archive.hashes["verification/inputs.json"],
-              "files": archive.json("verification/inputs.json")}
+    source = evidence.source(index["input_id"], archive.hashes["verification/inputs.json"],
+                             archive.json("verification/inputs.json"))
     contract, model = verification.derive(data, slots, source)
     for name, derived in (("controller.json", contract), ("plant.json", model)):
         replay_diff.record(ROOT + name, archive.json(ROOT + name), derived)
@@ -71,7 +71,7 @@ def _controller(archive):
 
 
 def reproduce(archive):
-    motion = _motion(archive, archive.json(verification.PLAN))
+    motion = _motion(archive, archive.json(evidence.PLAN))
     controller = _controller(archive)
     return {"runtime": replay_diff.runtime(), "motion": motion, "controller": controller, "not_rerun": ["cad", "compiled_firmware"],
             "status": "matched" if "matched" in (motion["status"], controller["status"]) else "unavailable"}

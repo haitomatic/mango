@@ -9,7 +9,7 @@ from contextlib import contextmanager
 from datetime import datetime
 from zipfile import BadZipFile, ZIP_DEFLATED, ZIP_STORED, ZipFile
 
-from . import interfaces, playback, runner, verification
+from . import evidence, interfaces, playback, runner
 
 MIB = 1024 * 1024
 MAX_MEMBERS = 4096
@@ -82,9 +82,9 @@ class Approved:
                 _require(hashlib.file_digest(stream, "sha256").hexdigest() == digest, f"Archived file changed: {name}")
         self.index = None
         if any(name.startswith("verification/") for name in hashes):
-            self.index = verification.check_records(self.number, hashes, self.json)
+            self.index = evidence.check_records(self.number, hashes, self.json)
             _require(self.index["result"] != "fail", "Controller checks failed")
-        verification.check_receipt(receipt, self.index)
+        evidence.check_receipt(receipt, self.index)
 
     def copy_verified(self, name, target):
         """Stream a large member to a caller-owned scratch file. Use only after success."""
@@ -120,7 +120,7 @@ def checked(path, candidate, *, replay=False):
             for name in ("source/plan.json", "source/intent.txt", "source/model.py", "assembly.step", "BOM.csv", "preview.html"):
                 _require(name in archive.hashes and bundle.getinfo(name).file_size, f"Missing required file: {name}")
             motion = {"simulation.json", "trace.csv"}
-            if archive.json(verification.PLAN).get("motion") or motion.intersection(archive.hashes):
+            if archive.json(evidence.PLAN).get("motion") or motion.intersection(archive.hashes):
                 _require(motion <= archive.hashes.keys(), "Incomplete motion evidence")
                 inputs = archive.json("simulation.json")["inputs"]
                 for name in playback.INPUTS:
@@ -128,7 +128,7 @@ def checked(path, candidate, *, replay=False):
             result = {
                 "candidate": candidate, "integrity": "verified", "files": len(archive.hashes),
                 "manual_checks": sum(row["status"] == "manual" for row in report["checks"]),
-                "verification": verification.summary(archive.index) if archive.index else None,
+                "verification": evidence.summary(archive.index) if archive.index else None,
             }
             if replay:
                 from .archive_replay import reproduce

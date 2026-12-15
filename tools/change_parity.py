@@ -33,6 +33,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
 from mango import reference_drive, runner, skill_module, studio_release, workflow  # noqa: E402
+from mango import project_store as store  # noqa: E402
 from mango.doodle_jobs import Doodle  # noqa: E402
 from mango.studio_jobs import managed  # noqa: E402
 
@@ -98,7 +99,7 @@ def canonical(name, data):
 
 
 def files(run):
-    return {p.relative_to(run).as_posix(): p for p in runner._files(run)}
+    return {p.relative_to(run).as_posix(): p for p in store.iter_files(run)}
 
 
 def compare(run, fresh):
@@ -107,7 +108,7 @@ def compare(run, fresh):
     differs = a.keys() ^ b.keys()
     for name in a.keys() & b.keys():
         # Most inputs are byte-identical. Skip expensive STEP parsing in that case.
-        if runner._digest(a[name]) == runner._digest(b[name]):
+        if store.digest(a[name]) == store.digest(b[name]):
             continue
         if canonical(name, a[name].read_bytes()) != canonical(name, b[name].read_bytes()):
             differs.add(name)

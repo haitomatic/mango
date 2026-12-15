@@ -12,14 +12,12 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from zipfile import BadZipFile, ZipFile
 
-from . import SKILL, skill_module
+from . import SKILL, evidence, skill_module
+from .project_store import digest, iter_files, locks, pending, read_object, require_lock
 from .providers import stop_process
 
-locks = skill_module("lock")
 schema = skill_module("plan")
 decision = skill_module("decision")
-STATE = ".mango.json"
-PENDING = {"design", "publish", "build", "demo"}
 STUDIES = ("balance", "costs", "energy")
 ATTEMPT = "attempt.json"  # A failed run's file hashes. Never a candidate, never approvable.
 
@@ -51,24 +49,6 @@ class Snapshot:
     missing: list[str] = field(default_factory=list)  # Recorded files that no longer match
 
 
-def _files(path: Path):
-    if path.is_symlink():
-        raise ValueError(f"Unexpected symlink at {path}")
-    if path.is_dir():
-        for child in path.iterdir():
-            if child.name not in (".DS_Store", "__pycache__"):
-                yield from _files(child)
-    elif path.is_file():
-        yield path
-    else:
-        raise ValueError(f"Expected a regular file at {path}")
-
-
-def _digest(path: Path) -> str:
-    with path.open("rb") as stream:
-        return hashlib.file_digest(stream, "sha256").hexdigest()
-
-
 def verify_evidence(run: Path, hashes: dict) -> dict | None:
     """Check the recorded verification subtree without trusting manifest paths."""
     folder = run / "verification"
@@ -77,17 +57,14 @@ def verify_evidence(run: Path, hashes: dict) -> dict | None:
         return  # Earlier candidates and designs without a controller.
     if folder.is_symlink() or not folder.is_dir():
         raise ValueError("Missing or invalid controller evidence")
-    actual = {p.relative_to(run).as_posix(): _digest(p) for p in _files(folder)}
+    actual = {p.relative_to(run).as_posix(): digest(p) for p in iter_files(folder)}
     if not expected or actual != expected:
         raise ValueError("Controller evidence changed. Rebuild before replay.")
-    from .verification import INPUTS, check_binding
-
-    inputs = {name: hashes[name] for name in INPUTS if name in hashes}
-    index = check_binding(run, hashes)
-    for name, digest in inputs.items():
+    index = evidence.check_binding(run, hashes)
+    for name, expected_digest in evidence.input_hashes(hashes).items():
         path = run / name
         if (any((run / parent).is_symlink() for parent in path.relative_to(run).parents)
-                or path.is_symlink() or not path.is_file() or _digest(path) != digest):
+                or path.is_symlink() or not path.is_file() or digest(path) != expected_digest):
             raise ValueError(f"Controller input changed: {name}")
     return index
 
@@ -96,25 +73,23 @@ def _candidate(project: Path, latest: Path) -> str:
     # Match the skill's manifest format so browsing needs no subprocess. The
     # helper independently verifies this ID and every file again on approval.
     manifest = latest / "manifest.json"
-    artifacts = {p.relative_to(latest).as_posix(): _digest(p) for p in _files(latest) if p != manifest}
+    artifacts = {p.relative_to(latest).as_posix(): digest(p) for p in iter_files(latest) if p != manifest}
     listing = manifest.read_bytes()
     recorded = json.loads(listing)
     if artifacts != recorded:
         names = sorted(k for k in artifacts.keys() | recorded.keys() if artifacts.get(k) != recorded.get(k))
         raise EvidenceChanged("Candidate contents changed. Rebuild before approval.", names)
     if any(key.startswith("verification/") for key in recorded):
-        from .verification import review
-
-        review(latest, recorded)
+        evidence.review(latest, recorded)
     inputs = ["intent.txt", "plan.json", "model.py", "guide.md"]
     for optional in ("components.json", "extras"):
         if (project / optional).exists() or (project / optional).is_symlink():
             inputs.append(optional)
     try:
         source = {
-            f"source/{p.relative_to(project).as_posix()}": _digest(p)
+            f"source/{p.relative_to(project).as_posix()}": digest(p)
             for name in inputs
-            for p in _files(project / name)
+            for p in iter_files(project / name)
         }
     except ValueError as exc:
         # A removed or linked design file is a design change, not a change to the run.
@@ -122,15 +97,6 @@ def _candidate(project: Path, latest: Path) -> str:
     if source != {k: v for k, v in artifacts.items() if k.startswith("source/")}:
         raise DesignChanged("Design changed. Rebuild before approval.")
     return f"{latest.name}-{hashlib.sha256(listing).hexdigest()[:12]}"
-
-
-def _read(path: Path) -> dict:
-    if path.is_symlink() or not path.is_file():
-        raise ValueError(f"Missing or invalid {path.name}")
-    data = json.loads(path.read_bytes())
-    if not isinstance(data, dict):
-        raise TypeError(f"Invalid {path.name}")
-    return data
 
 
 def attempt_files(data: bytes, run: str) -> dict[str, str]:
@@ -197,16 +163,6 @@ def recorded_failure(project: Path, attempt: str, check: str) -> dict:
     return {"run": run.name, "job": report.get("attempt"), "row": row, "failure": failure}
 
 
-def pending(project: Path) -> str:
-    """Describe the change a session is still working on. Read as data, never executed."""
-    with suppress(OSError, ValueError, TypeError):
-        state = _read(project / STATE)
-        if state.get("phase") in PENDING:
-            request = state.get("request") or str(state.get("intent", "")).rsplit("Revision: ", 1)[-1]
-            return " ".join(str(request).split())[:200] or "Design request"
-    return ""
-
-
 def history(project: Path) -> list[dict]:
     """Every run, newest first, with the status and ID it recorded. Only the latest is rechecked.
 
@@ -220,10 +176,10 @@ def history(project: Path) -> list[dict]:
     for path in sorted(numbered, key=lambda p: int(p.name), reverse=True):
         row = {"run": path.name, "status": "incomplete", "candidate": None, "attempt": None, "archive": None}
         with suppress(OSError, ValueError, TypeError):
-            row["status"] = str(_read(path / "report.json").get("status", "incomplete"))
+            row["status"] = str(read_object(path / "report.json").get("status", "incomplete"))
         manifest = path / "manifest.json"
         if row["status"] == "review" and manifest.is_file() and not manifest.is_symlink():
-            row["candidate"] = f"{path.name}-{_digest(manifest)[:12]}"
+            row["candidate"] = f"{path.name}-{digest(manifest)[:12]}"
         elif row["status"] == "failed":
             with suppress(OSError, ValueError, TypeError):
                 row["attempt"] = attempt_id(path)
@@ -246,12 +202,10 @@ def approved_archive(project: Path, number: str, candidate: str) -> Path | None:
             raise EvidenceChanged(
                 "Release belongs to a different candidate. Rebuild.", [f"releases/{archive.name}"]
             )
-        from .verification import check_receipt
-
         index = project / "runs" / number / "verification/index.json"
         if index.parent.is_symlink() or index.is_symlink():
             raise ValueError("Invalid controller checks")
-        check_receipt(receipt, _read(index) if index.exists() else None)
+        evidence.check_receipt(receipt, read_object(index) if index.exists() else None)
         return archive
     return None
 
@@ -261,7 +215,7 @@ def snapshot(project: Path) -> Snapshot:
     project = project.resolve()
     result = Snapshot(project, None, project.name, pending=pending(project))
     with suppress(OSError, ValueError, TypeError):
-        name = _read(project / "plan.json").get("name")
+        name = read_object(project / "plan.json").get("name")
         if isinstance(name, str) and name.strip():
             result.name = name
 
@@ -278,7 +232,7 @@ def snapshot(project: Path) -> Snapshot:
         if latest.is_symlink():
             raise ValueError("Expected a local run directory")
         result.run = latest
-        report = _read(latest / "report.json")
+        report = read_object(latest / "report.json")
         schema.format_version(report, f"Run {latest.name} report.json", schema.REPORT_FORMAT)
         checks = report.get("checks", [])
         if not isinstance(checks, list) or not all(isinstance(c, dict) for c in checks):
@@ -315,11 +269,11 @@ def studies(run: Path) -> dict:
     found = {}
     for name in STUDIES:
         with suppress(OSError, ValueError, TypeError):
-            found[name] = _read(run / f"{name}.json")
+            found[name] = read_object(run / f"{name}.json")
     with suppress(OSError, ValueError, TypeError):
-        found["components"] = _read(run / "source" / "components.json")
+        found["components"] = read_object(run / "source" / "components.json")
     with suppress(OSError, ValueError, TypeError):
-        found["simulation"] = _read(run / "simulation.json")
+        found["simulation"] = read_object(run / "simulation.json")
     return found
 
 
@@ -328,7 +282,7 @@ def summarize(result: Snapshot, surface=decision.TERMINAL) -> dict:
     plan, found = {}, {}
     if result.run:
         with suppress(OSError, ValueError, TypeError):
-            plan = _read(result.run / "source" / "plan.json")
+            plan = read_object(result.run / "source" / "plan.json")
         found = studies(result.run)
     state = {
         "run": result.run.name if result.run else None,
@@ -366,8 +320,7 @@ async def run(
     if action == "status":
         return await _helper(project, action, candidate, emit, None)
     if locked:
-        if not locks.held(project):
-            raise RuntimeError("The project lock must be held for this operation.")
+        require_lock(project)
         return await _helper(project, action, candidate, emit, project, attempt, recipe_only)
     with locks.hold(project):
         return await _helper(project, action, candidate, emit, project, attempt, recipe_only)

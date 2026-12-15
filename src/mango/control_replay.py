@@ -16,8 +16,10 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 from . import control
+from . import plant as plants
 from .control import Move
-from .virtual_controller import Sample, bridge, initial, signals, step
+from .replay_io import columns, observations, row, shares
+from .virtual_controller import Sample, bridge, initial, step
 
 FORMAT = 2  # Format 2 adds the closed-loop section
 WAIT_TICKS = 10  # Pause between the forward and reverse halves of the reverse scenario
@@ -61,41 +63,6 @@ def scenarios(config):
     ]
 
 
-def columns(config):
-    names = ["tick", "state", "move", "events", "fault"]
-    for a in config.actuators:
-        names += [f"{a.id}.{field}" for field in ("target", "setpoint", "observed", "drive", "output")]
-    names += [pin for a in config.actuators for pin in a.control]
-    return names
-
-
-def _shares(share):
-    return " ".join(f"{name}:{value}" for name, value in share.items())
-
-
-def _reading(scenario, index, position, tick):
-    """What the encoder reports: the plant position, reversed or short of lost counts if the case says so."""
-    seen = -position if index in scenario.reversed else position
-    return seen - sum(n for i, start, n in scenario.missed if i == index and tick >= start)
-
-
-def row(config, tick, state, result, counts):
-    """One trace row: the controller's state, outputs and pin levels after `tick`."""
-    values = [tick, state.mode, state.move + 1 if state.mode == "running" else "", " ".join(result.events),
-              state.fault]
-    pins = {}
-    for i, (levels, share) in enumerate(signals(config, result)):
-        pins.update(levels)
-        values += [
-            "" if result.target is None else result.target[i],
-            "" if result.setpoint is None else result.setpoint[i],
-            "" if counts[i] is None else counts[i],
-            result.drive[i],
-            _shares(share),
-        ]
-    return values + [pins[pin] for a in config.actuators for pin in a.control]
-
-
 def run(config, scenario):
     """Replay one scenario. Returns the canonical CSV text."""
     if scenario.program is not None:
@@ -107,8 +74,7 @@ def run(config, scenario):
     writer = csv.writer(out, lineterminator="\n")
     writer.writerow(columns(config))
     for tick in range(scenario.ticks):
-        counts = tuple(None if tick >= silent.get(i, scenario.ticks) else _reading(scenario, i, p, tick)
-                       for i, p in enumerate(position))
+        counts = observations(scenario, tick, position, silent)
         state, result = step(state, tick, Sample(counts, scenario.events.get(tick, ())), config)
         writer.writerow(row(config, tick, state, result, counts))
         # Ideal plant: a driven actuator reaches its setpoint by the next tick.
@@ -151,12 +117,12 @@ def _decoded(contract, row):
         rest = 1000 - abs(drive)
         stopped = share in ({"brake": 1000}, {"coast": 1000})
         shown = row[a["id"] + ".output"]
-        if _shares(share) != shown:
+        if shares(share) != shown:
             return f"tick {row['tick']} {a['id']} output {shown} differs from its pins"
         if drive and (moving != drive or share.get("brake", 0) != rest):
-            return f"tick {row['tick']} {a['id']} pins give {_shares(share)} for drive {drive}"
+            return f"tick {row['tick']} {a['id']} pins give {shares(share)} for drive {drive}"
         if not drive and not stopped:
-            return f"tick {row['tick']} {a['id']} pins give {_shares(share)} while stopped"
+            return f"tick {row['tick']} {a['id']} pins give {shares(share)} while stopped"
     return None
 
 
@@ -268,8 +234,6 @@ def replay(contract, plant=None):
             "checks": [{"id": key, "result": "pass" if ok else "fail", "detail": detail}
                        for key, ok, detail in findings],
         })
-    from . import plant as plants
-
     closed, closed_traces = plants.study(contract, plant or {"status": "unresolved",
                                                               "reason": "No motor model was given."})
     traces.update(closed_traces)
@@ -293,8 +257,6 @@ def replay(contract, plant=None):
 
 def save(out, contract, report, traces, plant=None):
     """Write the contract, report, traces and any plant record into a new or empty directory."""
-    from . import plant as plants
-
     out = Path(out)
     if out.exists() and (not out.is_dir() or any(out.iterdir())):
         raise ValueError(f"{out} already has files. Choose a new folder.")
@@ -309,8 +271,6 @@ def save(out, contract, report, traces, plant=None):
 
 def summary(contract, report, plant=None):
     """Plain lines for the terminal: one per scenario, then what the replay cannot show."""
-    from . import plant as plants
-
     driver = contract["driver"]
     scheme = {"in_in": "IN/IN", "phase_enable": "PHASE/ENABLE"}[driver["control"]]
     tick_ms = contract["clock"]["tick_us"] / 1000

@@ -10,6 +10,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from mango import DOODLE, drive, interfaces, reference_drive, skill_module, workflow
+from mango import project_store as store
 from mango.interfaces import Incompatible, InterfaceError
 from mango.studio_jobs import managed
 from test_studio_jobs import api
@@ -39,7 +40,7 @@ def boxes(plan, records):
 
 def record_base(project, number="001"):
     """Record the project's current inputs as a reviewed run, as a build leaves it. Returns the candidate ID."""
-    from mango import runner, studio
+    from mango import studio
 
     run = project / "runs" / number
     plan = json.loads((project / "plan.json").read_text(encoding="utf-8"))
@@ -52,7 +53,7 @@ def record_base(project, number="001"):
         + b"</script>",
     }
     for name in ("intent.txt", "plan.json", "model.py", "guide.md", "components.json", "extras"):
-        for path in runner._files(project / name):
+        for path in store.iter_files(project / name):
             payloads["source/" + path.relative_to(project).as_posix()] = path.read_bytes()
     for name, data in payloads.items():
         (run / name).parent.mkdir(parents=True, exist_ok=True)
@@ -241,7 +242,7 @@ class JobBoundaryTests(unittest.TestCase):
         self.enterContext(patch.object(reference_drive, "driver", side_effect=lambda n: fixture(board=n)["driver"]))
         self.enterContext(patch.object(reference_drive, "load_models", return_value=models))
         self.project = workflow.demo(root / "drive", cad_dir=root)
-        workflow.write_session(self.project, {**workflow.session(self.project), "phase": "done"})
+        store.write_session(self.project, {**store.session(self.project), "phase": "done"})
         (root / "boards").mkdir()
         (root / "boards" / "driver-2135.step").write_bytes(b"2135")
         self.adapter = Doodle()

@@ -348,6 +348,8 @@ Doodle's demo replays its square in every build. The largest corner error is 0.1
 
 ## Contribute
 
+The [design workflow](ARCHITECTURE.md) shows where to change validation, repair, project files and Studio recovery.
+
 ```sh
 uv sync --frozen --python 3.12
 uv run --frozen python tools/parallel_tests.py

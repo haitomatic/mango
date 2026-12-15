@@ -11,7 +11,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from zipfile import BadZipFile
 
-from . import SKILL, measurements, playback, runner
+from . import SKILL, evidence, measurements, playback, runner
+from . import project_store as store
 
 ASSETS = Path(__file__).parent / "web"
 STATIC = {
@@ -19,6 +20,8 @@ STATIC = {
     "studio.css": ("studio.css", "text/css"),
     "reference.js": ("reference.js", "text/javascript"),
     "composer.js": ("composer.js", "text/javascript"),
+    "panels.js": ("panels.js", "text/javascript"),
+    "review.js": ("review.js", "text/javascript"),
     "studio.js": ("studio.js", "text/javascript"),
     "dimensions.js": ("dimensions.js", "text/javascript"),
     "drive.js": ("drive.js", "text/javascript"),
@@ -84,7 +87,7 @@ def artifact(run, name, identity, context=None, history=None, failed=None, attem
 
             step = run / "assembly.step"
             try:
-                if step.is_symlink() or not step.is_file() or runner._digest(step) != hashes.get("assembly.step"):
+                if step.is_symlink() or not step.is_file() or store.digest(step) != hashes.get("assembly.step"):
                     raise ValueError("Assembly changed")
                 record = drawing(model, identity)
             except (ValueError, TypeError, OSError, KeyError, OverflowError):
@@ -127,14 +130,12 @@ def artifact(run, name, identity, context=None, history=None, failed=None, attem
     if "measurements" in summary:
         summary["measurements"].sort(key=lambda row: row["turn"])
     if not attempt and any(key.startswith("verification/") for key in hashes):
-        from . import verification
-
         try:
             index = runner.verify_evidence(run, hashes)
             if index["result"] == "fail":
                 missing.append("controller checks")
             else:
-                summary["verification"] = verification.summary(index)
+                summary["verification"] = evidence.summary(index)
         except (ValueError, OSError):
             missing.append("controller checks")
     plan = optional(run, "source/plan.json", hashes, missing) or {}

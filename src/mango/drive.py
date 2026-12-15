@@ -7,7 +7,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from zipfile import ZipFile
 
-from . import runner, skill_module
+from . import skill_module
 
 
 def _catalog():
@@ -110,6 +110,8 @@ def compare(parts, slots, counts):
 
 def study(project, cad_dir=None):
     import build123d as cad
+
+    from . import runner
 
     snapshot = runner.snapshot(project)
     if snapshot.pending or not snapshot.candidate:

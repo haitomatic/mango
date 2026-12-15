@@ -258,6 +258,15 @@ class ClosedLoopTests(unittest.TestCase):
                 for case in report["cases"]:
                     self.assertEqual(hashlib.sha256(traces[case["trace"]].encode()).hexdigest(), case["trace_sha256"])
 
+    def test_direct_case_replay_matches_the_study_including_inertia(self):
+        contract, model, _, traces = self.studies["5133"]
+        config = control.load(contract)
+        heavy = next(case for case in plant.cases(config, model) if case.name == "heavy")
+        direct = plant.run(config, model, heavy)
+        self.assertEqual(direct.trace, traces["traces/plant-heavy.csv"])
+        self.assertEqual(direct.world, traces["traces/plant-heavy-world.csv"])
+        self.assertNotEqual(direct.world, traces["traces/plant-nominal-world.csv"])
+
     def test_studies_are_deterministic(self):
         contract, model, report, traces = self.studies["5133"]
         again, retraced = plant.study(copy.deepcopy(contract), copy.deepcopy(model))

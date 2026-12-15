@@ -13,6 +13,7 @@ from textual.screen import ModalScreen
 from textual.widgets import Button, Input, OptionList, RichLog, Static
 
 from . import providers, runner, workflow
+from . import project_store as store
 from .cli import open_preview
 
 GOLD, MINT, MUTED, PAPER, RED = "#ffb446", "#8adbb5", "#99a69f", "#f1f2e9", "#ff8f7e"
@@ -196,7 +197,7 @@ class Studio(App):
         self.provider_label()
         self.show_page("home")
         try:
-            self.paths = workflow.projects()[:15]
+            self.paths = store.projects()[:15]
         except OSError:
             self.paths = []
             self.notify("Could not read recent projects.", severity="warning")
@@ -319,10 +320,10 @@ class Studio(App):
         self.show_page("details")
         self.result = result = runner.snapshot(self.project)
         try:
-            state = workflow.session(self.project)
+            state = store.session(self.project)
         except (OSError, TypeError, ValueError) as exc:
             message, state = str(exc), {}
-        pending = state.get("phase") in runner.PENDING
+        pending = state.get("phase") in store.PENDING
         if pending and not self.override and state.get("provider") in providers.PROVIDERS:
             self.provider = state["provider"]
             self.provider_label()

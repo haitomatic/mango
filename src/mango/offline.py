@@ -87,14 +87,15 @@ def render(verified_zip):
 
 
 def export(project, destination):
-    from . import runner, studio_release, workflow
+    from . import runner, studio_release
+    from . import project_store as store
 
     if destination.suffix.lower() != ".html":
         raise ValueError("Choose a new .html file with --out.")
     target = destination.resolve()
     if any(target.is_relative_to(project.resolve() / folder) for folder in ("runs", "extras", "releases")):
         raise ValueError("Save the review outside the project’s source and release folders.")
-    with workflow.locks.hold(project):
+    with store.locks.hold(project):
         result = runner.snapshot(project)
         if not result.archive or result.pending or result.status != "approved":
             raise ValueError("Approve the current design before saving an offline review.")

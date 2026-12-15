@@ -14,6 +14,7 @@ from rich.console import Console
 from rich.text import Text
 
 from . import providers, runner, workflow
+from . import project_store as store
 
 HELP = """Design
   mango "A tabletop robot that waves a flag"
@@ -362,7 +363,7 @@ def main(argv=None):
         if action == "login":
             return subprocess.call(providers.login_command(workflow.provider_name(args[0])))
         if action == "list":
-            paths = workflow.projects()
+            paths = store.projects()
             for path in paths:
                 result = runner.snapshot(path)
                 status = "pending" if result.pending else result.status

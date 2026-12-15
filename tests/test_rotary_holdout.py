@@ -1,9 +1,12 @@
 """Exercise the frozen scoring rules without requiring a native language model."""
 import json
 import math
+import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
+from mango import design_contract
 from tools import local_holdout, rotary_check, trials
 
 CASE = Path(__file__).resolve().parents[1] / "benchmarks/holdouts/turntable-v1.json"
@@ -20,6 +23,15 @@ class RotaryTests(unittest.TestCase):
         for provider, count, seconds in [("codex", 3, 120), ("on_device", 1, 120), ("on_device", 3, 121)]:
             with self.assertRaises(ValueError):
                 trials.protocol(self.case, provider, count, seconds)
+
+    def test_bridge_diagnostic_is_independent_of_the_text_prompt(self):
+        issue = 'Rim missed by 2°\nREPAIR DIAGNOSTIC\n"check rotation"'
+        with tempfile.TemporaryDirectory() as folder:
+            project = Path(folder)
+            backend = local_holdout.LocalModel(None, self.case, None, project, None)
+            with patch.object(design_contract, "instructions", side_effect=AssertionError("unused contract")):
+                diagnostic = design_contract.request(backend, project, "brief", {}, issue, None)
+        self.assertEqual(diagnostic, json.dumps(issue, ensure_ascii=False))
 
     def test_first_off_arc_sample(self):
         rows = []
@@ -49,8 +61,6 @@ class RotaryTests(unittest.TestCase):
         self.assertEqual(motion["commands"][0]["counts"]["drive"], -45)
 
     def test_interventions_cannot_clear_missed_or_unrepaired_faults(self):
-        import tempfile
-        from unittest.mock import patch
         from tools import qualify
 
         with tempfile.TemporaryDirectory() as temp:

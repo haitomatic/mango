@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 from zipfile import ZipFile
 
-from mango import archive, archive_replay, studio_release
+from mango import archive, archive_replay, evidence, studio_release
 from mango.jobs import Conflict
 from test_verification_history import seal
 from unittest.mock import patch
@@ -131,6 +131,41 @@ class EvidenceTests(unittest.TestCase):
         path.unlink()
         with self.assertRaisesRegex(ValueError, "Missing controller checks"):
             verification.review(self.run, seal(self.run))
+
+    def test_missing_and_cross_wired_trace_references_are_rejected(self):
+        self.project(True)
+        with patch("mango.firmware_build.host_compiler", return_value=None):
+            verification.stage(self.run)
+        path = self.run / "verification/control/controller-report.json"
+        original = path.read_bytes()
+        for error in ("missing", "swapped", "unreferenced"):
+            with self.subTest(error=error):
+                report = json.loads(original)
+                cases = report["closed_loop"]["cases"]
+                if error == "missing":
+                    del cases[0]["world"]
+                elif error == "swapped":
+                    for key in ("trace", "trace_sha256"):
+                        cases[0][key], cases[1][key] = cases[1][key], cases[0][key]
+                else:
+                    cases.pop()
+                path.write_text(json.dumps(report))
+                hashes = seal(self.run)
+                with self.assertRaisesRegex(ValueError, "Trace"):
+                    evidence.review(self.run, hashes)
+                self.assertIsNone(runner.snapshot(self.project_dir).candidate)
+
+        path.write_bytes(original)
+        hashes = seal(self.run)
+        reads = []
+
+        def read_json(name):
+            reads.append(name)
+            return json.loads((self.run / name).read_bytes())
+
+        index = evidence.check_records(self.run.name, hashes, read_json)
+        self.assertEqual(index["result"], "partial")
+        self.assertEqual(len(reads), len(set(reads)))
 
     def test_legacy_receipts(self):
         verification.check_receipt({}, None)

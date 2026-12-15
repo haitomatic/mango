@@ -1,8 +1,7 @@
 """Local workflow adapters for trusted workspaces. Jobs owns the writer lock."""
 
-import json
-
-from . import board_change, runner, workflow
+from . import board_change, design_contract, publication, runner, workflow
+from . import project_store as store
 from .jobs import Conflict, Paused, Stage
 
 
@@ -14,7 +13,7 @@ class WorkflowAdapter:
         return runner.snapshot(project).candidate
 
     def resumable(self, project, attempt):
-        state = workflow.session(project)
+        state = store.session(project)
         return (
             state.get("kind") in self.kinds
             and state.get("phase") in self.phases
@@ -23,13 +22,13 @@ class WorkflowAdapter:
         )
 
     def recover(self, project, job):
-        state = workflow.session(project)
+        state = store.session(project)
         if state.get("kind") not in self.kinds or state.get("attempt") != job:
             return None
         result = runner.snapshot(project)
         if not result.candidate:
             return None
-        report = json.loads((result.run / "report.json").read_text(encoding="utf-8"))
+        report = store.read_object(result.run / "report.json")
         if report.get("attempt") != job:
             return None
         if state.get("phase") in self.phases:
@@ -37,22 +36,22 @@ class WorkflowAdapter:
         return result.run.name
 
     async def execute(self, project, job, command, progress):
-        workflow.clean(project)
+        store.clean(project)
         if command.operation == "resume":
             published = self.recover(project, command.target)
             if published:
                 return published
-            state = workflow.session(project)
+            state = store.session(project)
         else:
             state = self.prepare(project, command)
-        workflow.write_session(project, {**state, "attempt": job})
+        store.write_session(project, {**state, "attempt": job})
         try:
-            result = await workflow._resume(
-                project, lambda _: None, None, None, attempt=job,
+            result = await workflow.resume_locked(
+                project, emit=lambda _: None, attempt=job,
                 stage=lambda name: progress(Stage[name.upper()]),
             )
         except RuntimeError as exc:
-            if workflow.session(project).get("phase") == "design" and self.resumable(project, job):
+            if store.session(project).get("phase") == "design" and self.resumable(project, job):
                 raise Paused from exc
             raise
         return result.run.name
@@ -84,11 +83,11 @@ def brief(found, project):
             f" It first failed at {number(row['at_s'])} s, measuring {number(failure['observed'])} "
             f"{failure['unit']} against a limit of {number(failure['limit'])} {failure['unit']}."
         )
-    return workflow.redact(text, project)
+    return design_contract.redact(text, project)
 
 
 def selected_part(project, part_id):
-    for part in workflow.design(project)["plan"]["parts"]:
+    for part in store.design(project)["plan"]["parts"]:
         if part["id"] == part_id:
             return part
     raise Conflict("This version does not contain that part")
@@ -97,34 +96,34 @@ def selected_part(project, part_id):
 class Design(WorkflowAdapter):
     supports_swap = True
     kinds = ("design", "revision")
-    phases = ("design", "publish", "build")
+    phases = store.DESIGN_PHASES
 
     def __init__(self, provider=None, model=None):
         self.provider = provider
         self.model = model
 
     def validate(self, project, command):
-        state = workflow.session(project)
+        state = store.session(project)
         if command.operation == "create":
             if any(path.name != ".mango" for path in project.iterdir()):
                 raise Conflict("Create requires an empty workspace")
         elif command.operation == "revise":
             if state.get("kind") not in self.kinds or state.get("phase") != "done":
                 raise Conflict("Expected a completed design")
-            if not workflow.editable(project, state):
+            if not store.editable(project, state):
                 raise Conflict("Custom models require a separate project")
             if command.part:
                 selected_part(project, command.part)
         elif command.operation == "correct":
             if (state.get("attempt") != command.target or state.get("phase") != "design"
-                    or state.get("inputs") != workflow.digests(project)):
+                    or state.get("inputs") != publication.digests(project)):
                 raise Conflict("The failed request has changed")
             if command.attempt:
                 answered_failure(project, command)
                 selected_part(project, command.part)
         elif command.operation == "resume":
             if state.get("phase") in {"design", "build"}:
-                if state.get("inputs") != workflow.digests(project):
+                if state.get("inputs") != publication.digests(project):
                     raise Conflict("Project changed since the request was saved")
         elif command.operation in {"swap", "undo"}:
             board_change.prepare(project, command)
@@ -132,7 +131,7 @@ class Design(WorkflowAdapter):
     def prepare(self, project, command):
         if command.operation in {"swap", "undo"}:
             return board_change.prepare(project, command)
-        previous = workflow.session(project)
+        previous = store.session(project)
         provider = self.provider or previous.get("provider")
         model = self.model if self.provider else self.model or previous.get("model")
         state = workflow.design_request(command.prompt, provider, model)
@@ -166,5 +165,5 @@ class Design(WorkflowAdapter):
         state["replies"] = previous.get("replies", {})
         if command.measurements:
             state["measurements"] = command.measurements
-        state["inputs"] = workflow.digests(project)
+        state["inputs"] = publication.digests(project)
         return state

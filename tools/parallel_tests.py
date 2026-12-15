@@ -79,7 +79,11 @@ def plan(suite):
 
 
 def prepare(start):
-    sys.path.insert(0, str(start))  # As `unittest discover -s tests` does
+    # Running this file puts tools/ on sys.path. Both discovery and fresh workers
+    # need its parent for package imports, just like unittest from the checkout.
+    for path in (str(ROOT), str(start)):
+        if path not in sys.path:
+            sys.path.insert(0, path)
 
 
 def describe(test):
