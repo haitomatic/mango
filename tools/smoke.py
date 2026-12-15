@@ -80,6 +80,8 @@ WHEEL_REQUIRED = (
     "mango/web/offline.html",
     "mango/web/offline.js",
     "mango/web/motion.js",
+    "mango/web/panels.js",
+    "mango/web/review.js",
     "mango/web/studio.js",
     "mango/web/viewport.js",
     "mango/web/studio.css",

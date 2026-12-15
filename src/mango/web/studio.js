@@ -2,6 +2,8 @@ import { compareSizes, dimensions } from "./dimensions.js";
 import { driverView, motorView, offerChange, partRequests } from "./drive.js";
 import { doodleQuestions, releaseAction } from "./release.js";
 import { at, locate, outline, poses, same, sample, scene, tracked } from "./motion.js";
+import { createPanels } from "./panels.js";
+import { createReview } from "./review.js";
 import { viewport } from "./viewport.js";
 
 /** @typedef {{id:string, mass_g:number|null, source:string}} PartMass */
@@ -36,29 +38,13 @@ import { viewport } from "./viewport.js";
  * placement:{status:string,worst_mm:number|null},marks:Moment[],obstacles?:Obstacle[],motor?:Partial<Motion>,tests?:Partial<Motion>[]}} Motion */
 /** @typedef {{id:string,requirement:string,clearance_mm:number,box?:{min:number[],max:number[]},
  * cylinder?:{at:number[],radius:number,height:number}}} Obstacle */
-/** @typedef {{title:string, render:(body:HTMLElement)=>void, scroll?:number, restore?:number}} View */
+/** @typedef {import("./panels.js").View} View */
 
 const get = (id) => document.getElementById(id);
 const canvas = document.querySelector("canvas");
 const view = viewport(canvas, { select: choose, escape });
-/** @type {Summary|null} */
-let info = null;
-/** @type {Run[]} */
-let runs = [];
-let partBounds = null;
-let parts = [],
-  selected = null,
-  request = 0,
-  run = "",
-  inspecting = false,
-  isolated = null,
-  tool = "";
-/** @type {View[]} */
-let stack = [];
-/** @type {HTMLElement|null} */
-let opener = null;
-/** Where the preview's origin sits in the plan's coordinates, when the build recorded it. */
-let frameOrigin = null;
+const review = createReview(read);
+let parts = [], selected = null, inspecting = false, isolated = null, tool = "";
 
 function node(tag, text, parent, css = "") {
   const element = document.createElement(tag);
@@ -109,57 +95,18 @@ function say(text) {
   get("announce").textContent = text;
 }
 
-// One temporary panel. Opening a task replaces it; Back returns one level and Close restores focus.
-function render(scroll = 0, restore = -1) {
-  const current = stack.at(-1);
-  get("panel").hidden = false;
-  document.body.dataset.panel = "open";
-  context();
-  get("panel-title").textContent = current.title;
-  get("back").hidden = stack.length < 2;
-  const body = get("body");
-  body.replaceChildren();
-  current.render(body);
-  body.scrollTop = scroll;
-  // Back returns focus to the row that opened the view, so a keyboard user keeps their place.
-  const target = restore >= 0 ? body.querySelectorAll("button, a, input")[restore] : null;
-  /** @type {HTMLElement} */ (target || get("panel-title")).focus({ preventScroll: restore >= 0 });
-}
-/** @param {View} next @param {HTMLElement|null} from */
-function start(next, from) {
-  opener = from ?? /** @type {HTMLElement} */ (document.activeElement);
-  stack = [next];
-  render();
-}
-/** @param {View} next */
-function push(next) {
-  const top = stack.at(-1);
-  top.scroll = get("body").scrollTop;
-  top.restore = [...get("body").querySelectorAll("button, a, input")].indexOf(document.activeElement);
-  stack.push(next);
-  render();
-}
-function back() {
-  if (stack.length < 2) return close();
-  stack.pop();
-  render(stack.at(-1).scroll, stack.at(-1).restore);
-}
-function close() {
-  stack = [];
-  get("panel").hidden = true;
-  document.body.dataset.panel = "";
-  if (!inspecting) get("context").textContent = "";
-  view.highlight(selected ? [selected] : []);
-  const target = opener && opener.isConnected && !opener.closest("[hidden]") ? opener : canvas;
-  opener = null;
-  target.focus();
-}
-get("back").onclick = back;
+const panels = createPanels({
+  get, canvas, context,
+  onClose() {
+    if (!inspecting) get("context").textContent = "";
+    view.highlight(selected ? [selected] : []);
+  },
+});
+const { start, push, render, close } = panels;
 // On a phone the result sits below the model, so the canvas ends where the sheet starts.
 new ResizeObserver(() => document.body.style.setProperty("--result", get("result").offsetHeight + "px")).observe(
   get("result"),
 );
-get("close").onclick = close;
 
 /** @returns {boolean} true when Escape did something */
 function escape() {
@@ -167,8 +114,7 @@ function escape() {
   if (trialActive) return choose(null), true;
   if (tool) return done(), true;
   if (!get("menu").hidden) return menu(false), true;
-  if (stack.length > 1) return back(), true;
-  if (stack.length) return close(), true;
+  if (panels.open) return panels.back(), true;
   if (inspecting) return leave(), true;
   if (selected) return choose(null), true;
   return false;
@@ -180,11 +126,11 @@ document.addEventListener("keydown", (e) => {
 
 // The default state: the model, one sentence and up to three actions.
 function simpleReview() {
-  return ["ready", "approved"].includes(info.decision.state) && !info.decision.counts.fail;
+  return ["ready", "approved"].includes(review.info.decision.state) && !review.info.decision.counts.fail;
 }
 
 function overview() {
-  const d = info.decision;
+  const d = review.info.decision;
   const traced = demo && d.checks.some(row => row.id === "motion_path" && row.status === "pass");
   if (traced) return "Doodle traced the square in simulation.";
   if (d.checks.some(row => row.id === "motion_path" && row.status === "pass"))
@@ -196,7 +142,7 @@ function overview() {
 
 function result() {
   composer?.showComparison();
-  const d = info.decision;
+  const d = review.info.decision;
   const simple = simpleReview();
   get("headline").textContent = simple ? "Your 3D model is ready" : d.headline;
   const finding = d.finding;
@@ -217,7 +163,7 @@ function result() {
       review: (e) => start(reviewView(), e.currentTarget),
       inspect: (e) => inspect(e.currentTarget),
       export: (e) => start(exportView(), e.currentTarget),
-      latest: () => switchRun(runs[0].id),
+      latest: () => switchRun(review.runs[0].id),
       // A failed run and the reviewable run name each other. Both open read-only.
       attempt: () => switchRun(action.run),
       reviewable: () => switchRun(action.run),
@@ -235,8 +181,8 @@ function result() {
   const part = first ? correctable(first.parts) : null;
   if (part) {
     const fix = button("Try correction", row, async () => {
-      const id = run, words = await proposalFor(first);
-      if (id === run) tryCorrection(first.id, part, words);
+      const current = review.info, words = await proposalFor(first);
+      if (current === review.info) tryCorrection(first.id, part, words);
     }, "primary");
     fix.dataset.action = "correct";
     row.prepend(fix);
@@ -252,9 +198,9 @@ function result() {
     compare.dataset.action = "compare";
     row.prepend(compare);
   }
-  const answered = simple ? composer?.answered(run) : null;
+  const answered = simple ? composer?.answered(review.run) : null;
   if (answered) confirmFix(answered);
-  get("revision").textContent = simple && runs.length === 1 && d.state === "ready" ? "" : d.revision;
+  get("revision").textContent = simple && review.runs.length === 1 && d.state === "ready" ? "" : d.revision;
   get("context").textContent = "";
   get("result").hidden = false;
 }
@@ -266,8 +212,8 @@ function inspect(from) {
   get("viewbar").hidden = false;
   get("result").hidden = true;
   context();
-  start(selected ? partView(selected) : partsView(), from);
-  opener = get("actions").querySelector("[data-action=inspect]") ?? from;
+  const opener = from === canvas ? canvas : get("actions").querySelector("[data-action=inspect]") ?? from;
+  start(selected ? partView(selected) : partsView(), opener);
 }
 function leave() {
   inspecting = false;
@@ -277,16 +223,14 @@ function leave() {
   get("viewbar").hidden = true;
   if (isolated) showAll();
   choose(null, false);
-  stack = [];
-  get("panel").hidden = true;
-  document.body.dataset.panel = "";
+  panels.dismiss();
   get("context").textContent = "";
   get("result").hidden = false;
   /** @type {HTMLElement} */ (get("actions").querySelector("[data-action=inspect]") ?? canvas).focus();
 }
 // While the result card is out of view, the header keeps the leading finding as context.
 function context() {
-  const finding = info?.decision.finding;
+  const finding = review.info?.decision.finding;
   get("context").textContent = finding && !simpleReview() ? finding.title : "";
 }
 get("fit").onclick = () => view.fit();
@@ -350,8 +294,8 @@ function choose(id, announce = true) {
   view.highlight(id ? [id] : []);
   if (announce) say(id ? "Selected " + named(id) : "Selection cleared");
   if (!id) return;
-  if (!inspecting) return inspect(canvas), void (opener = canvas);
-  start(partView(id), opener ?? canvas);
+  if (!inspecting) return inspect(canvas);
+  start(partView(id), panels.opener ?? canvas);
 }
 function showAll() {
   for (const m of parts) m.input.checked = true;
@@ -417,7 +361,7 @@ function partView(id) {
       });
       const block = node("section", "", body);
       if (board) {
-        const summary = info;
+        const summary = review.info;
         offerChange(offers, summary, "driver", board.boards,
           number => read("jobs/board/" + encodeURIComponent(id) + "/" + number).catch(() => null),
           number => {
@@ -426,48 +370,48 @@ function partView(id) {
             composer.swap(id, number, summary.candidate);
           }, switchRun, board.number);
       } else if (slot) {
-        offerChange(offers, info, slot, slot === "driver" ? drivers : motors, n => propose(slot, n), changeDrive,
+        offerChange(offers, review.info, slot, slot === "driver" ? drivers : motors, n => propose(slot, n), changeDrive,
           switchRun);
         button("Wiring and details", offers, slot === "driver" ? openDriver
-          : () => push(motorView(info, motors, changeDrive, null, n => propose("motor", n))), "wide");
-      } else if ((id === "driver" || MOTORS.includes(id)) && info.drive && motors.length && !trialActive) {
-        const reviewable = info.decision.actions.find(action => action.id === "reviewable");
+          : () => push(motorView(review.info, motors, changeDrive, null, n => propose("motor", n))), "wide");
+      } else if ((id === "driver" || MOTORS.includes(id)) && review.info.drive && motors.length && !trialActive) {
+        const reviewable = review.info.decision.actions.find(action => action.id === "reviewable");
         if (reviewable) {
           node("p", "Changes start from the last reviewed version.", block, "quiet");
           button("Open run " + reviewable.run, block, () => switchRun(reviewable.run), "wide");
         }
       }
       const changes = node("div", "", block, "part-actions");
-      if (info.candidate && Object.hasOwn(partBounds ?? {}, id)) {
-        button("Dimensions", changes, () => dimensions(read, run, info.candidate, parts, id, named(id)));
+      if (review.info.candidate && Object.hasOwn(review.bounds ?? {}, id)) {
+        button("Dimensions", changes, () => dimensions(read, review.run, review.info.candidate, parts, id, named(id)));
       }
       if (canEdit) {
         button("Change this part", changes, () => {
           leave();
           showAll();
-          composer.selectPart({ id, name: named(id), base: info.candidate });
+          composer.selectPart({ id, name: named(id), base: review.info.candidate });
         }, board ? "" : "primary");
       }
-      if (!info.attempt && runs.some(row => Number(row.id) < Number(run))) {
-        button("Compare", changes, () => comparePart(id, run));
+      if (!review.info.attempt && review.runs.some(row => Number(row.id) < Number(review.run))) {
+        button("Compare", changes, () => comparePart(id, review.run));
       }
       const details = node("details", "", block);
       node("summary", "Technical details", details);
       if (named(id) !== part.name) pair(details, "Name", part.name);
       pair(details, "Part ID", part.id);
-      const exact = Object.hasOwn(partBounds ?? {}, id);
-      const [low, high] = exact ? partBounds[id] : [part.low, part.high];
+      const exact = Object.hasOwn(review.bounds ?? {}, id);
+      const [low, high] = exact ? review.bounds[id] : [part.low, part.high];
       pair(details, "Size", high.map((v, k) => +(v - low[k]).toFixed(3)).join(" × ") + " mm",
         exact ? "STEP bounds" : "Mesh estimate");
-      const body_ = info.balance?.parts?.find((row) => row.id === id);
+      const body_ = review.info.balance?.parts?.find((row) => row.id === id);
       if (body_)
         pair(details, "Mass", body_.mass_g ? body_.mass_g + " g" : "Unknown",
           body_.mass_g == null ? "Missing" : body_.source === "estimated" ? "Estimated" : "From records");
-      const line = info.costs?.lines.find((row) => row.instances.includes(id));
+      const line = review.info.costs?.lines.find((row) => row.instances.includes(id));
       if (line?.part_number) pair(details, "Part number", line.part_number, "From records");
       if (line) pair(details, "Unit price", line.quote ? usd(line.quote.unit_cents) : "Unpriced",
         line.quote ? `${line.quote.seller}, ${line.quote.date}` : "");
-      const related = info.decision.checks.filter((row) => row.parts.includes(id));
+      const related = review.info.decision.checks.filter((row) => row.parts.includes(id));
       if (related.length) evidenceList(details, "Checks about this part", related);
     },
   };
@@ -494,18 +438,18 @@ function evidenceView(row) {
       node("p", row.detail, block);
       if (row.requirement) pair(block, "Requirement", row.requirement, row.requirement_text ?? "");
       if (row.shown) pair(block, "Observed", row.shown);
-      if (fixed?.run === run && fixed.check === row.id)
+      if (fixed?.run === review.run && fixed.check === row.id)
         pair(block, "Before", fixed.before, "Run " + fixed.from + " · failed");
       pair(block, "Evidence", row.evidence);
-      pair(block, "Revision", info.decision.revision.split(" · ")[0], info.candidate);
+      pair(block, "Revision", review.info.decision.revision.split(" · ")[0], review.info.candidate);
       if (row.parts.length) pair(block, "Parts", row.parts.map(named).join(", "));
-      if (info.motion && row.at_s != null)
+      if (review.info.motion && row.at_s != null)
         button(`Show first failure, ${row.at_s.toFixed(3)} s`, block, (e) => play(e, row.at_s)).dataset.action = "failure";
       const part = row.status === "fail" ? correctable(row.parts) : null;
       if (part) {
         button("Try correction", block, async () => {
-          const id = run, words = await proposalFor(row);
-          if (id === run) tryCorrection(row.id, part, words);
+          const current = review.info, words = await proposalFor(row);
+          if (current === review.info) tryCorrection(row.id, part, words);
         }).dataset.action = "correct";
       }
       study(body, row.id);
@@ -515,8 +459,8 @@ function evidenceView(row) {
 }
 // The estimates behind the balance and energy checks, with the assumptions they rest on.
 function study(body, id) {
-  const b = info.balance,
-    e = info.energy;
+  const b = review.info.balance,
+    e = review.info.energy;
   if (id === "static_balance" && b?.status === "estimate") {
     const block = node("section", "", body);
     node("h3", "Estimate", block);
@@ -541,9 +485,9 @@ function files(body, names) {
   const block = node("section", "", body);
   node("h3", "Supporting files", block);
   for (const name of names) {
-    if (info.downloads.includes(name)) {
+    if (review.info.downloads.includes(name)) {
       const link = node("a", name, block, "file");
-      link.href = run + "/" + name;
+      link.href = review.run + "/" + name;
       link.download = name;
     } else node("p", name + (name.endsWith(".json") || name.endsWith(".csv") ? " · in the run folder" : ""), block, "file");
   }
@@ -557,27 +501,27 @@ function reviewView() {
     render(body) {
       const block = node("section", "", body, "lead");
       node("h3", overview(), block);
-      if (info.motion) button("Play motion", block, play, "primary").dataset.action = "motion";
+      if (review.info.motion) button("Play motion", block, play, "primary").dataset.action = "motion";
       if (demo) {
-        const questions = doodleQuestions(info);
+        const questions = doodleQuestions(review.info);
         if (questions.length) {
           node("h3", "Still to check in real life", block);
           const list = node("ul", "", block);
           for (const question of questions) node("li", question, list);
         }
-      } else if (info.decision.finding) {
-        node("h3", info.decision.finding.title, block);
+      } else if (review.info.decision.finding) {
+        node("h3", review.info.decision.finding.title, block);
       }
-      if (!trialActive) releaseAction(body, info, push, refresh);
+      if (!trialActive) releaseAction(body, review.info, push, refresh);
       const links = node("div", "", body, "rows");
-      if (frameOrigin && info.candidate && !trialActive)
-        button("Dimensions", links, () => dimensions(read, run, info.candidate, parts, null, "Assembly dimensions"));
+      if (review.origin && review.info.candidate && !trialActive)
+        button("Dimensions", links, () => dimensions(read, review.run, review.info.candidate, parts, null, "Assembly dimensions"));
       if (canChangeMotors())
-        button("Drive motors", links, () => push(motorView(info, motors, changeDrive, null, n => propose("motor", n))));
+        button("Drive motors", links, () => push(motorView(review.info, motors, changeDrive, null, n => propose("motor", n))));
       if (canChangeDriver()) button("Motor driver", links, openDriver);
-      if (info.costs) button("Estimated cost", links, () => push(costsView()));
-      if (runs.length + (info.attempts?.length ?? 0) > 1) button("History", links, () => push(historyView()));
-      if (info.decision.actions.some(action => action.id === "export"))
+      if (review.info.costs) button("Estimated cost", links, () => push(costsView()));
+      if (review.runs.length + (review.info.attempts?.length ?? 0) > 1) button("History", links, () => push(historyView()));
+      if (review.info.decision.actions.some(action => action.id === "export"))
         button("Files", links, () => push(exportView()));
       button("Technical details", links, () => push(technicalView())).dataset.action = "details";
     },
@@ -586,7 +530,7 @@ function reviewView() {
 
 /** @returns {View} */
 function technicalView() {
-  const d = info.decision;
+  const d = review.info.decision;
   return {
     title: "Technical details",
     render(body) {
@@ -599,8 +543,8 @@ function technicalView() {
         if (finding.requirement) node("p", `${finding.requirement} · ${finding.requirement_text ?? ""}`, block, "quiet");
         if (finding.parts.length) node("p", "Parts: " + finding.parts.map(named).join(", "), block, "quiet");
         view.highlight(finding.parts.filter((id) => parts.some((m) => m.id === id)));
-        const lead = finding.checks.length === 1 && finding.checks[0] === "static_balance" && info.balance;
-        const replay = info.motion && (finding.at_s != null || finding.checks.includes("controller_verification"));
+        const lead = finding.checks.length === 1 && finding.checks[0] === "static_balance" && review.info.balance;
+        const replay = review.info.motion && (finding.at_s != null || finding.checks.includes("controller_verification"));
         if (replay) {
           const show = button("Show the failure", block, (e) => play(e, finding.at_s), "primary");
           show.dataset.action = "failure";
@@ -613,11 +557,11 @@ function technicalView() {
         }
       }
       if (d.facts.length) evidenceList(body, "Results", d.facts);
-      if (info.measurements?.length) {
+      if (review.info.measurements?.length) {
         const section = node("section", "", body);
         const details = node("details", "", section);
-        node("summary", "Reference measurements (" + info.measurements.length + ")", details);
-        for (const item of info.measurements) {
+        node("summary", "Reference measurements (" + review.info.measurements.length + ")", details);
+        for (const item of review.info.measurements) {
           node("p", item.line, details);
           node("small", "Request " + item.turn + " · " + item.sha256.slice(0, 12), details);
         }
@@ -630,16 +574,16 @@ function technicalView() {
       /** @type {Array<[string,string,()=>View]>} */
       const tasks = [
         ["Checks", `${counts.fail} failed · ${counts.manual} open · ${counts.pass} passed`, checksView],
-        ["Costs", info.costs ? costLine() : "No saved estimate", costsView],
-        ["History", `${runs.length} reviewable run${runs.length === 1 ? "" : "s"}` +
-          (info.attempts?.length ? ` · ${info.attempts.length} failed` : ""), historyView],
+        ["Costs", review.info.costs ? costLine() : "No saved estimate", costsView],
+        ["History", `${review.runs.length} reviewable run${review.runs.length === 1 ? "" : "s"}` +
+          (review.info.attempts?.length ? ` · ${review.info.attempts.length} failed` : ""), historyView],
       ];
       for (const [title, note, make] of tasks) {
         const item = button("", list, () => push(make()));
         node("span", title, item);
         node("small", note, item);
       }
-      if (info.motion) {
+      if (review.info.motion) {
         const item = button("", list, play);
         item.dataset.action = "motion";
         node("span", "Motion", item);
@@ -648,14 +592,14 @@ function technicalView() {
       const note = node("p", "", body, "quiet");
       note.textContent = d.approval.allowed
         ? document.documentElement.dataset.workspace === "review"
-          ? `Read-only review. To approve in the terminal: mango approve PROJECT ${info.candidate}.`
+          ? `Read-only review. To approve in the terminal: mango approve PROJECT ${review.info.candidate}.`
           : "Return to Review to approve this design."
         : "Approval: " + d.approval.reason;
     },
   };
 }
 const costLine = () =>
-  `${usd(info.costs.known_subtotal_cents)} priced so far · ${info.costs.unpriced.length} unpriced`;
+  `${usd(review.info.costs.known_subtotal_cents)} priced so far · ${review.info.costs.unpriced.length} unpriced`;
 /** @returns {View} */
 function groupView(finding) {
   return {
@@ -666,7 +610,7 @@ function groupView(finding) {
         pair(block, "Requirement", finding.requirement, finding.requirement_text ?? "");
         pair(block, "Evidence", finding.evidence);
       }
-      evidenceList(body, "Checks", info.decision.checks.filter((row) => finding.checks.includes(row.id)));
+      evidenceList(body, "Checks", review.info.decision.checks.filter((row) => finding.checks.includes(row.id)));
       files(body, finding.sources);
     },
   };
@@ -678,10 +622,10 @@ function checksView() {
     render(body) {
       const brief = node("details", "", body, "brief");
       node("summary", "Original brief", brief);
-      node("p", info.intent, brief);
+      node("p", review.info.intent, brief);
       const rank = { fail: 0, manual: 1, pass: 2 };
-      const rows = [...info.decision.checks].sort((a, b) => (rank[a.status] ?? 3) - (rank[b.status] ?? 3));
-      for (const requirement of info.requirements) {
+      const rows = [...review.info.decision.checks].sort((a, b) => (rank[a.status] ?? 3) - (rank[b.status] ?? 3));
+      for (const requirement of review.info.requirements) {
         const mine = rows.filter((row) => row.requirement === requirement.id);
         if (mine.length) evidenceList(body, `${requirement.id} · ${requirement.text}`, mine);
       }
@@ -695,7 +639,7 @@ function costsView() {
   return {
     title: "Costs",
     render(body) {
-      const cost = info.costs;
+      const cost = review.info.costs;
       const block = node("section", "", body);
       if (!cost) return void node("p", "This run has no saved price estimate.", block);
       node("h3", costLine(), block);
@@ -730,13 +674,14 @@ function quoteView(line) {
 /** @returns {View} */
 function historyView() {
   return {
+    key: "history",
     title: "History",
     render(body) {
       const list = node("div", "", body, "rows");
       list.dataset.rows = "runs";
       // Failed runs that kept their evidence sit among the reviewable ones, newest first.
-      const failed = (info.attempts ?? []).map((row) => ({ id: row.id, failed: true }));
-      const rows = [...runs, ...failed].sort((a, b) => Number(b.id) - Number(a.id));
+      const failed = (review.info.attempts ?? []).map((row) => ({ id: row.id, failed: true }));
+      const rows = [...review.runs, ...failed].sort((a, b) => Number(b.id) - Number(a.id));
       for (const row of rows) {
         const item = button("", list, () => switchRun(row.id));
         node("span", "Run " + row.id, item);
@@ -744,14 +689,14 @@ function historyView() {
           ? ["Failed · not reviewable"]
           : [row.current ? "Latest" : "Previous revision", row.approved ? "Approved" : ""];
         node("small", notes.filter(Boolean).join(" · "), item);
-        if (row.id === run) item.setAttribute("aria-current", "true");
+        if (row.id === review.run) item.setAttribute("aria-current", "true");
       }
     },
   };
 }
 /** @returns {View} */
 function massView() {
-  const b = info.balance;
+  const b = review.info.balance;
   return {
     title: "Mass inputs",
     render(body) {
@@ -777,9 +722,9 @@ function massView() {
 /** @returns {View} */
 function exportView() {
   return {
-    title: info.decision.state === "approved" ? "Files" : "Draft files",
+    title: review.info.decision.state === "approved" ? "Files" : "Draft files",
     render(body) {
-      if (!trialActive) releaseAction(body, info, null, refresh);
+      if (!trialActive) releaseAction(body, review.info, null, refresh);
       const labels = {
         "assembly.step": "3D model", "costs.csv": "Cost estimate", "connections.csv": "Wiring",
         "quantities.csv": "Parts list", "energy.csv": "Power use", "balance.json": "Balance",
@@ -788,10 +733,10 @@ function exportView() {
       list.dataset.rows = "files";
       const details = node("details", "", body, "brief");
       node("summary", "Technical details", details);
-      for (const file of [...info.downloads, "manifest.json"]) {
+      for (const file of [...review.info.downloads, "manifest.json"]) {
         const link = node("a", labels[file] || file, labels[file] ? list : details, "file");
         if (labels[file]) node("small", file.split(".").pop().toUpperCase(), link);
-        link.href = run + "/" + file;
+        link.href = review.run + "/" + file;
         link.download = file;
       }
       node("p", "STEP keeps the original part positions. The 3D view centers them for display.", details, "quiet");
@@ -912,9 +857,9 @@ function proposal(check, f, row) {
 // correction aimed at a part it names. Returns that part, or null. The service checks all of it again.
 /** @param {string[]} ids */
 function correctable(ids) {
-  if (trialActive || !composer?.correctable() || !info?.attempt || info.attempts?.[0]?.attempt !== info.attempt)
+  if (trialActive || !composer?.correctable() || !review.info?.attempt || review.info.attempts?.[0]?.attempt !== review.info.attempt)
     return null;
-  if (runs.some((row) => Number(row.id) > Number(run))) return null;
+  if (review.runs.some((row) => Number(row.id) > Number(review.run))) return null;
   return ids.find((id) => parts.some((m) => m.id === id)) ?? null;
 }
 /**
@@ -922,10 +867,10 @@ function correctable(ids) {
  * @param {Row} row @returns {Promise<string>}
  */
 async function proposalFor(row) {
-  if (info.motion && row.at_s != null) {
+  if (review.info.motion && row.at_s != null) {
     try {
       /** @type {Motion} */
-      const record = await read(run + "/motion");
+      const record = await read(review.run + "/motion");
       const mark = record.available ? record.marks.find((m) => m.check === row.id && m.failure) : null;
       if (mark) return proposal(row.id, mark.failure);
     } catch {
@@ -939,8 +884,8 @@ async function proposalFor(row) {
 let fixed = null;
 /** @param {{run:string, check:string}} answered */
 async function confirmFix(answered) {
-  const id = run,
-    now = info.decision.checks.find((r) => r.id === answered.check);
+  const current = review.info,
+    now = review.info.decision.checks.find((r) => r.id === answered.check);
   let before = "";
   try {
     /** @type {{decision:Decision}} */
@@ -949,8 +894,8 @@ async function confirmFix(answered) {
   } catch {
     // The earlier run may be unreadable now. The result still names it.
   }
-  if (id !== run || !now) return;
-  fixed = before ? { run: id, check: now.id, from: answered.run, before } : null;
+  if (current !== review.info || !now) return;
+  fixed = before ? { run: review.run, check: now.id, from: answered.run, before } : null;
   get("mark").replaceChildren();
   mark(now.status, get("mark"));
   get("finding-title").textContent = `${human(now.id)} ${now.status === "pass" ? "passes" : "changed"}.`;
@@ -962,28 +907,27 @@ function tryCorrection(check, part, words) {
   if (trialActive || !composer?.correctable()) return say("The request is already being corrected.");
   if (playback) stopMotion(false);
   if (inspecting) leave();
-  if (stack.length) close();
-  composer.correct({ attempt: info.attempt, check, part, name: named(part), label: human(check), proposal: words });
+  if (panels.open) close();
+  composer.correct({ attempt: review.info.attempt, check, part, name: named(part), label: human(check), proposal: words });
   say(`Correcting ${human(check)} for ${named(part)}. Edit the request, then choose Correct.`);
 }
 
 /** @param {Event} e @param {number} [when] seconds to open at, such as a check's first failure */
 async function play(e, when) {
   const from = /** @type {HTMLElement} */ (e.currentTarget);
-  const ticket = ++motionTicket,
-    id = run;
+  const ticket = ++motionTicket, current = review.info;
   say("Reading the saved motion…");
   /** @type {Motion} */
   let record;
   try {
-    record = await read(id + "/motion");
+    record = await read(review.run + "/motion");
   } catch (error) {
     record = /** @type {Motion} */ ({ available: false, reason: error.message });
   }
-  if (ticket !== motionTicket || id !== run || !info || !from.isConnected) return;
+  if (ticket !== motionTicket || current !== review.info || !review.info || !from.isConnected) return;
   const trace = record.trace;
   const drives = record.available && trace.x_mm.some((x, i) => x !== trace.x_mm[0] || trace.y_mm[i] !== trace.y_mm[0]);
-  const showParts = record.available && Boolean(frameOrigin) && record.placement.status !== "mismatch";
+  const showParts = record.available && Boolean(review.origin) && record.placement.status !== "mismatch";
   if (record.available && !showParts && !record.tool && !drives)
     record = { ...record, available: false, reason: "This run’s 3D preview predates motion playback. Rebuild to replay it." };
   if (!record.available) {
@@ -1001,12 +945,7 @@ async function play(e, when) {
 }
 
 function enter(record, showParts, drives, when) {
-  const top = stack.at(-1);
-  if (top) {
-    top.scroll = get("body").scrollTop;
-    top.restore = [...get("body").querySelectorAll("button, a, input")].indexOf(document.activeElement);
-  }
-  const origin = showParts ? frameOrigin : [0, 0, 0];
+  const origin = showParts ? review.origin : [0, 0, 0];
   const z = record.tool?.at[2] ?? 0;
   const ideal = record;
   const motor = ideal.motor ? { ...ideal, ...ideal.motor } : null;
@@ -1033,17 +972,13 @@ function enter(record, showParts, drives, when) {
     requested: (record.target?.path ?? []).map(([x, y]) => [x - origin[0], y - origin[1], z - origin[2]]),
     walls: (record.obstacles ?? []).map((o) => ({ id: o.id, edges: outline(o, origin) })),
     track: [],
-    stack,
-    opener,
+    restorePanel: panels.suspend(),
     camera: view.save(),
     hidden: parts.filter((m) => !m.input.checked),
     lit: "",
   };
   get("motion-source").hidden = !motor;
   setTrace(record);
-  stack = [];
-  get("panel").hidden = true;
-  document.body.dataset.panel = "";
   document.body.dataset.mode = "motion";
   get("result").hidden = true;
   view.highlight([]);
@@ -1259,10 +1194,7 @@ function stopMotion(restore = true) {
   view.highlight(selected ? [selected] : []);
   get("result").hidden = false;
   if (!restore) return;
-  stack = p.stack;
-  opener = p.opener;
-  if (stack.length) render(stack.at(-1).scroll, stack.at(-1).restore);
-  else canvas.focus();
+  p.restorePanel();
 }
 get("play").onclick = () => (playback.playing ? pause() : resume());
 get("stop-motion").onclick = () => stopMotion();
@@ -1301,12 +1233,10 @@ async function read(route) {
 function switchRun(id) {
   composer?.clear();
   // Versions of one robot share the camera, so a change stays where the reviewer was looking.
-  if (info && canvas.style.visibility === "visible" && !previewCamera) previewCamera = view.save();
-  run = id;
-  return load();
+  if (review.info && canvas.style.visibility === "visible" && !previewCamera) previewCamera = view.save();
+  return load(id);
 }
-async function load() {
-  const n = ++request;
+async function load(id) {
   const message = get("message");
   // A run opened from the result card or the demo keeps keyboard focus on the new result's actions.
   const fromDemo = message.contains(document.activeElement) || get("actions").contains(document.activeElement);
@@ -1315,28 +1245,20 @@ async function load() {
   canvas.style.visibility = "hidden";
   get("empty").hidden = true;
   stopMotion(false);
-  const keep = stack.at(-1)?.title ?? "";
-  const keepOpener = opener;
+  const keepHistory = panels.key === "history";
+  const keepOpener = panels.opener;
   if (inspecting) leave();
-  else if (stack.length) close();
+  else if (panels.open) close();
   get("result").hidden = true;
-  info = null;
+  fixed = null;
   parts = [];
   selected = null;
   isolated = null;
   try {
-    const summary = await read((run || "latest") + "/summary");
-    if (n !== request) return;
-    const id = run || summary.decision.run;
-    // A build that stopped before CAD has no model. Its summary is the whole diagnosis.
-    const model = summary.geometry === false ? null : await read(id + "/model");
-    if (n !== request) return;
-    run = id;
-    info = summary;
-    runs = summary.history;
+    const opened = await review.open(id);
+    if (!opened) return;
+    const { info: summary, model } = opened;
     parts = view.load(model ?? { size: [1, 1, 1], meshes: [] });
-    partBounds = model?.part_bounds_mm ?? null;
-    frameOrigin = Array.isArray(model?.origin_mm) ? model.origin_mm : null;
     if (previewCamera) {
       view.restore(previewCamera);
       previewCamera = null;
@@ -1349,29 +1271,27 @@ async function load() {
     get("empty").hidden = Boolean(model);
     message.hidden = true;
     if (fromDemo) get("actions").querySelector("button")?.focus({ preventScroll: true });
-    say(simpleReview() ? overview() : info.decision.headline);
-    if (keep === "History") {
+    say(simpleReview() ? overview() : review.info.decision.headline);
+    if (keepHistory) {
       start(reviewView(), keepOpener);
       push(historyView());
     }
   } catch (error) {
-    if (n === request) message.textContent = error.message;
+    message.textContent = error.message;
   }
 }
 // Returning to the tab rechecks the open run: the design may have been edited or rebuilt meanwhile.
 async function refresh() {
-  if (!info) return;
-  const n = ++request;
+  if (!review.info) return;
   try {
-    const summary = await read(run + "/summary");
-    if (n !== request || !info) return;
+    const outcome = await review.refresh();
+    if (!outcome) return;
+    if (outcome === "reload") return switchRun(review.run);
     get("message").hidden = true;
-    const changed = JSON.stringify(summary) !== JSON.stringify(info);
-    info = summary;
-    runs = summary.history;
-    if (!changed) return;
+    if (outcome === "same") return;
     stopMotion();
-    const historyOpen = stack.at(-1)?.title === "History";
+    fixed = null;
+    const historyOpen = panels.key === "history";
 
     // Panel renderers capture evidence. Recreate them before presenting changed results.
     const focused = document.activeElement?.getAttribute("data-action");
@@ -1379,8 +1299,8 @@ async function refresh() {
     if (inspecting) {
       get("result").hidden = true;
       context();
-      if (stack.length) start(selected ? partView(selected) : partsView(), canvas);
-    } else if (stack.length) {
+      if (panels.open) start(selected ? partView(selected) : partsView(), canvas);
+    } else if (panels.open) {
       start(reviewView(), get("actions").querySelector("[data-action=review]"));
       if (historyOpen) push(historyView());
     } else if (focused) {
@@ -1388,13 +1308,13 @@ async function refresh() {
       const target = actions.querySelector(`[data-action="${focused}"]`) || actions.querySelector("button");
       /** @type {HTMLElement|null} */ (target)?.focus();
     }
-    say(simpleReview() ? overview() : info.decision.headline);
+    say(simpleReview() ? overview() : review.info.decision.headline);
   } catch (error) {
-    if (n !== request) return;
     stopMotion(false);
     if (inspecting) leave();
-    else if (stack.length) close();
-    info = null;
+    else if (panels.open) close();
+    parts = [];
+    selected = isolated = fixed = null;
     canvas.style.visibility = "hidden";
     get("empty").hidden = true;
     get("result").hidden = true;
@@ -1406,7 +1326,7 @@ document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "hidden") pause();
   if (document.visibilityState === "visible") {
     if (trialActive) return;
-    if (info) refresh();
+    if (review.info) refresh();
     else if (!trialActive && !get("message").hidden) load();
   }
 });
@@ -1503,14 +1423,15 @@ function rebuilding(change) {
 }
 // Before and after a change, side by side: the numbers that moved, the wiring and the 3D comparison.
 async function compareChange(change, from) {
+  const current = review.info;
   try {
     const before = await read(change.base.split("-")[0] + "/summary");
-    if (!info || lastChange !== change) return;
+    if (!review.info || current !== review.info || lastChange !== change) return;
     start(change.part === "driver"
-      ? driverView(info, drivers, changeDrive, comparePart, before, n => propose("driver", n))
-      : motorView(info, motors, changeDrive, before, n => propose("motor", n)), from);
+      ? driverView(review.info, drivers, changeDrive, comparePart, before, n => propose("driver", n))
+      : motorView(review.info, motors, changeDrive, before, n => propose("motor", n)), from);
   } catch {
-    say("The earlier version is unavailable.");
+    if (current === review.info) say("The earlier version is unavailable.");
   }
 }
 
@@ -1527,11 +1448,11 @@ function undoChange() {
   submitJob("jobs", crypto.randomUUID(), { undo: change.job, base: change.undo });
 }
 function canChangeMotors() {
-  return !trialActive && simpleReview() && info.drive && motors.some(m => m.number === info.drive.number);
+  return !trialActive && simpleReview() && review.info.drive && motors.some(m => m.number === review.info.drive.number);
 }
 
 function canChangeDriver() {
-  return canChangeMotors() && drivers.some(board => board.number === info.drive.driver);
+  return canChangeMotors() && drivers.some(board => board.number === review.info.drive.driver);
 }
 
 function partSearch(body) {
@@ -1541,7 +1462,7 @@ function partSearch(body) {
     <button type="submit">Check</button><div role="status"></div>`;
   body.append(form);
   const field = form.querySelector("input");
-  const example = motors.find(m => m.number !== info.drive.number);
+  const example = motors.find(m => m.number !== review.info.drive.number);
   field.placeholder = example ? "Try Pololu " + example.number : "Find a part";
   const results = form.querySelector("div");
   field.oninput = () => results.replaceChildren();
@@ -1550,13 +1471,13 @@ function partSearch(body) {
     // Back should return to search, even if the temporary choice buttons are gone.
     field.focus({ preventScroll: true });
     if (part === "driver" && canChangeDriver())
-      push(driverView(info, drivers, changeDrive, comparePart, null, n => propose("driver", n), number));
+      push(driverView(review.info, drivers, changeDrive, comparePart, null, n => propose("driver", n), number));
     if (part === "motor")
-      push(motorView(info, motors, changeDrive, null, n => propose("motor", n), number));
+      push(motorView(review.info, motors, changeDrive, null, n => propose("motor", n), number));
   }
   form.onsubmit = event => {
     event.preventDefault();
-    const matches = partRequests(field.value, info.drive, motors, canChangeDriver() ? drivers : []);
+    const matches = partRequests(field.value, review.info.drive, motors, canChangeDriver() ? drivers : []);
     if (matches.length === 1) return preview(matches[0]);
     results.textContent = matches.length ? "Which part?" : "No match. Try a part number or choose below.";
     for (const match of matches) {
@@ -1567,7 +1488,7 @@ function partSearch(body) {
 }
 
 function openDriver() {
-  push(driverView(info, drivers, changeDrive, comparePart, null, n => propose("driver", n)));
+  push(driverView(review.info, drivers, changeDrive, comparePart, null, n => propose("driver", n)));
 }
 
 /** The pre-build check of one part against the newest reviewed run. Reading it changes nothing. */
@@ -1581,7 +1502,7 @@ async function propose(part, number) {
 }
 
 function changeDrive(number, summary, field = "motor") {
-  if (!canChangeMotors() || info.candidate !== summary.candidate) return;
+  if (!canChangeMotors() || review.info.candidate !== summary.candidate) return;
   if (inspecting) leave();
   else close();
   trialActive = true;
@@ -1653,11 +1574,11 @@ async function watch(job) {
       // A rebuild that fails is kept as a failed run. Open it to show which check failed.
       Promise.all([read("attempts"), refreshChange()]).then(([[failed]]) => {
         const change = lastChange?.job === job && lastChange.status === "failed" ? lastChange : null;
-        const id = change ? change.run : failed && Number(failed.id) > Number(run ?? 0) ? failed.id : null;
+        const id = change ? change.run : failed && Number(failed.id) > Number(review.run ?? 0) ? failed.id : null;
         if (change) trialActive = false;  // The change is over. Another change or an undo may start.
         if (!id) {
           if (change?.undo) card("Doodle couldn’t finish", "Undo change", undoChange);
-          else if (change) card("Doodle couldn’t finish", "Back to the robot", () => switchRun(run));
+          else if (change) card("Doodle couldn’t finish", "Back to the robot", () => switchRun(review.run));
           return;
         }
         get("intro").hidden = true;
@@ -1820,7 +1741,7 @@ async function startWorkspace() {
       choose,
       compare: comparePart,
       highlight: id => view.highlight(id ? [id] : []),
-      current: () => info,
+      current: () => review.info,
       openRun: switchRun,
       setBusy(busy) {
         trialActive = busy;

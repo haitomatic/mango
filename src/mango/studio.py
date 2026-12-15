@@ -20,6 +20,8 @@ STATIC = {
     "studio.css": ("studio.css", "text/css"),
     "reference.js": ("reference.js", "text/javascript"),
     "composer.js": ("composer.js", "text/javascript"),
+    "panels.js": ("panels.js", "text/javascript"),
+    "review.js": ("review.js", "text/javascript"),
     "studio.js": ("studio.js", "text/javascript"),
     "dimensions.js": ("dimensions.js", "text/javascript"),
     "drive.js": ("drive.js", "text/javascript"),
