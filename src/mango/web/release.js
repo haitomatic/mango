@@ -153,7 +153,7 @@ function confirmation(body, summary, refresh) {
   });
 }
 
-/** @param {HTMLElement} body @param {import("./studio.js").Summary} summary */
+/** @param {HTMLElement} body @param {import("./review.js").Summary} summary */
 export function releaseAction(body, summary, open, refresh) {
   const mode = document.documentElement.dataset.workspace;
   if (!["design", "example", "doodle"].includes(mode) || !summary.candidate) return;

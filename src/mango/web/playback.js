@@ -31,15 +31,17 @@ export function createPlayback(ideal, when, { draw, onTrace }, scheduler = windo
     if (frame !== null) seek(time);
   }
 
-  function schedule() {
+  function advance() {
+    // The viewport batches draws on the next animation frame. Queue its paint
+    // first so the next clock tick can't overwrite a pose that hasn't drawn yet.
+    draw(time, true);
     const id = scheduler.requestAnimationFrame(now => {
       if (frame !== id) return;
       // Do not skip a long section of the path after a stalled frame.
       time += Math.max(0, Math.min(0.25, (now - last) / 1000));
       last = now;
       if (time >= record.duration_s) return seek(record.duration_s);
-      schedule();
-      draw(time, true);
+      advance();
     });
     frame = id;
   }
@@ -48,8 +50,7 @@ export function createPlayback(ideal, when, { draw, onTrace }, scheduler = windo
     if (frame !== null) return pause();
     if (time >= record.duration_s) time = 0;
     last = scheduler.performance.now();
-    schedule();
-    draw(time, true);
+    advance();
   }
 
   // Switching recordings preserves elapsed time unless the user is visiting a diagnosis.

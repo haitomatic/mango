@@ -87,6 +87,38 @@ test("pause, scrub, resume and close discard queued frames even after a restart"
   assert.equal(frames.size, 0);
 });
 
+test("each playback pose reaches the viewport before the clock advances again", () => {
+  const queue = new Map(), painted = [];
+  let serial = 0, pending = false, pose;
+  const scheduler = {
+    performance: { now: () => 0 },
+    requestAnimationFrame(fn) { queue.set(++serial, fn); return serial; },
+    cancelAnimationFrame(id) { queue.delete(id); },
+  };
+  // Like the viewport, batch all redraw requests within a frame into one paint.
+  function draw(time) {
+    pose = time;
+    if (pending) return;
+    pending = true;
+    scheduler.requestAnimationFrame(() => {
+      pending = false;
+      painted.push(pose);
+    });
+  }
+  function tick(now) {
+    for (const [id, callback] of [...queue]) {
+      if (queue.delete(id)) callback(now);
+    }
+  }
+  const controls = createPlayback(ideal, undefined, { draw }, scheduler);
+  controls.toggle();
+  for (const now of [16, 32, 48, 64]) tick(now);
+  controls.pause();
+  tick(80);
+  assert.deepEqual(painted, [0, 0.016, 0.032, 0.048, 0.064]);
+  assert.equal(queue.size, 0);
+});
+
 test("switching traces preserves playback, clamps shorter traces and pauses on a fault", () => {
   const { controls: c, drawn, frames, traces } = playback({ ...ideal, motor }, 0.15);
   c.toggle();

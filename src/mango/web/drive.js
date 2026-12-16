@@ -1,3 +1,5 @@
+import { button } from "./elements.js";
+
 /** What a motor pair trades against the current one. */
 function motorNote(motor, active) {
   const rated = motor.rpm + " rpm unloaded at " + motor.voltage + " V.";
@@ -298,6 +300,34 @@ export function driverView(summary, boards, change, compare, previous = null, pr
         result.append(button);
       }
     },
+  };
+}
+
+export function renderPartSearch(body, drive, motors, drivers, select) {
+  const form = document.createElement("form");
+  form.className = "part-search";
+  form.innerHTML = `<input type="search" aria-label="Find a replacement part" maxlength="100" required>
+    <button type="submit">Check</button><div role="status"></div>`;
+  body.append(form);
+  const field = form.querySelector("input");
+  const example = motors.find(m => m.number !== drive.number);
+  field.placeholder = example ? "Try Pololu " + example.number : "Find a part";
+  const results = form.querySelector("div");
+  field.oninput = () => results.replaceChildren();
+  function preview(match) {
+    // Back should return to search, even if the temporary choice buttons are gone.
+    field.focus({ preventScroll: true });
+    select(match);
+  }
+  form.onsubmit = event => {
+    event.preventDefault();
+    const matches = partRequests(field.value, drive, motors, drivers);
+    if (matches.length === 1) return preview(matches[0]);
+    results.textContent = matches.length ? "Which part?" : "No match. Try a part number or choose below.";
+    for (const match of matches) {
+      const label = match.part === "driver" ? "Driver" : "Both motors";
+      button(label + " · Pololu " + match.number, results, () => preview(match), "wide").type = "button";
+    }
   };
 }
 

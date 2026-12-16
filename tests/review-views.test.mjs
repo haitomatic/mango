@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { checkGroups, historyRows, overview, simpleReview } from "../src/mango/web/review-views.js";
+import { checkGroups, historyRows, overview } from "../src/mango/web/review-views.js";
+import { simpleReview } from "../src/mango/web/review.js";
 
 test("history interleaves attempts with versions and keeps selection separate from latest", () => {
   const info = {

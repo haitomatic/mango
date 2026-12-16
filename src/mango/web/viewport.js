@@ -1,4 +1,5 @@
 /** @typedef {{id:string,name:string,color:string,points:number[][],faces:number[][]}} Mesh */
+/** @typedef {Mesh & {input:{checked:boolean},low:number[],high:number[],center:number[],rgb:number[]}} Part */
 /** @typedef {{yaw:number,tilt:number,zoom:number,panX:number,panY:number,spread:number,cut:number|null}} View */
 /** @typedef {{points:number[][],rgb:number[],width?:number,dash?:number[]}} Line */
 /** @typedef {{at:number[],rgb:number[],size?:number}} Dot */
@@ -7,7 +8,7 @@
 /**
  * Draw an assembly on a 2D canvas and turn pointer and key input into camera moves.
  * @param {HTMLCanvasElement} canvas
- * @param {{select:(id:string|null)=>void, escape:()=>boolean, fitAll?:boolean}} hooks
+ * @param {{select?:(id:string|null)=>void, escape:()=>boolean, fitAll?:boolean}} hooks
  */
 export function viewport(canvas, hooks) {
   const ctx = canvas.getContext("2d");
@@ -31,6 +32,8 @@ export function viewport(canvas, hooks) {
   // While a scene is staged the camera holds still around it and parts move by pose.
   /** @type {Scene|null} */
   let stage = null;
+  // Reuse scratch storage while the camera or model is moving. Release it on the idle redraw.
+  let buffers;
   /** @type {{lines:Line[],dots:Dot[],moving:boolean}} */
   let overlay = { lines: [], dots: [], moving: false };
   function draw() {
@@ -38,15 +41,21 @@ export function viewport(canvas, hooks) {
     if (!canvas.clientWidth || !canvas.clientHeight) return;
     const w = canvas.clientWidth,
       h = canvas.clientHeight;
-    const ratio = Math.min(drag || overlay.moving ? 0.8 : 1.6, Math.sqrt(1600000 / (w * h)));
-    canvas.width = Math.round(w * ratio);
-    canvas.height = Math.round(h * ratio);
-    camera.pick = new Uint32Array(canvas.width * canvas.height);
+    const moving = drag || overlay.moving;
+    const ratio = Math.min(moving ? 0.8 : 1.6, Math.sqrt(1600000 / (w * h)));
+    const widthPx = Math.round(w * ratio), heightPx = Math.round(h * ratio);
+    if (canvas.width !== widthPx) canvas.width = widthPx;
+    if (canvas.height !== heightPx) canvas.height = heightPx;
+    buffers = moving ? buffers ?? {} : undefined;
+    // Staged playback ignores clicks. Clear old IDs before reusing a normal frame.
+    if (stage || !hooks.select) camera.pick = null;
+    else if (camera.pick?.length === widthPx * heightPx) camera.pick.fill(0);
+    else camera.pick = new Uint32Array(widthPx * heightPx);
     camera.clip = cut == null || stage ? null : (width * cut) / 100;
     const offset = stage ? stage.center.map((v) => -v) : [0, 0, 0];
     const lines = overlay.lines.map((line) => ({ ...line, offset }));
     const dots = overlay.dots.map((dot) => ({ ...dot, offset }));
-    window.raster(canvas, ctx, meshes, { ...camera, lines, dots });
+    window.raster(canvas, ctx, meshes, { ...camera, lines, dots, buffers });
   }
   function redraw() {
     if (!pending) requestAnimationFrame(draw);
@@ -126,7 +135,7 @@ export function viewport(canvas, hooks) {
     else orbit(-dx * 0.009, dy * 0.009);
   };
   canvas.onpointerup = (e) => {
-    if (drag?.moved < 4 && camera.pick && !stage) {
+    if (drag?.moved < 4 && hooks.select && camera.pick && !stage) {
       const x = Math.floor((e.offsetX * canvas.width) / canvas.clientWidth);
       const y = Math.floor((e.offsetY * canvas.height) / canvas.clientHeight);
       hooks.select(meshes[camera.pick[y * canvas.width + x] - 1]?.id ?? null);
@@ -235,9 +244,11 @@ export function viewport(canvas, hooks) {
       camera.selected = ids.length ? new Set(ids) : null;
       redraw();
     },
-    /** @param {{size:number[],meshes:Mesh[]}} model */
+    /** @param {{size:number[],meshes:Mesh[]}} model @returns {Part[]} */
     load(model) {
       width = model.size[0];
+      camera.pick = null;
+      buffers = undefined;
       stage = null;
       overlay = { lines: [], dots: [], moving: false };
       camera.selected = null;

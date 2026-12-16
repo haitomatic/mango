@@ -1,5 +1,5 @@
 import { matchingMeasurements, referenceTool } from "./reference.js";
-import { partRequests } from "./drive.js";
+import { createBoardChanges } from "./component-changes.js";
 import { createJobs } from "./jobs.js";
 import { viewport } from "./viewport.js";
 
@@ -29,7 +29,9 @@ export function design({ openRun, current, setBusy, highlight, compare, choose }
   const demo = /** @type {HTMLButtonElement} */ (document.getElementById("try-doodle"));
   const shortcut = document.getElementById("compare-change");
   const undo = document.getElementById("undo-board");
-  let boards = [], slots = new Map(), undoJob = null;
+  const changes = createBoardChanges({
+    current, enabled: () => !input.disabled, read, submit: payload => send("jobs", payload),
+  });
   const target = document.getElementById("target-part");
   let focus = null;
   // A recorded failure this correction answers: the failed run, its check and one part it names.
@@ -144,8 +146,8 @@ export function design({ openRun, current, setBusy, highlight, compare, choose }
     const run = current()?.decision.run;
     const reply = Object.values(replies).find(item => item.run === run && item.part);
     shortcut.hidden = !reply || input.disabled || !!focus || !!answer || !!correction;
-    undo.hidden = shortcut.hidden || !undoJob || !["ready", "approved"].includes(current()?.decision.state);
-    undo.onclick = () => send("jobs", { undo: undoJob, base: current().candidate });
+    undo.onclick = shortcut.hidden ? null : changes.undoAction();
+    undo.hidden = !undo.onclick;
     shortcut.onclick = reply ? () => compare(reply.part, run, reply.corrects?.run) : null;
   }
   /** @type {Record<string, {run:string, part?:string, corrects?:{run:string, attempt:string, check:string}}>} */
@@ -235,12 +237,9 @@ export function design({ openRun, current, setBusy, highlight, compare, choose }
       }
       if (correction) return send("jobs", { prompt, correct: correction });
       // Exact catalog requests preview the same checked choice as selecting the board in 3D.
-      if (base && slots.size) {
-        const matches = [...slots].filter(([id, driver]) => (!focus || focus.id === id)
-          && partRequests(prompt, { driver }, [], boards).some(choice => choice.number !== driver));
-        if (matches.length === 1) return choose(matches[0][0]);
-        if (matches.length > 1) return display("Select a driver on the model", "Back", edit);
-      }
+      const matches = changes.matches(prompt, focus);
+      if (matches.length === 1) return choose(matches[0]);
+      if (matches.length > 1) return display("Select a driver on the model", "Back", edit);
       if (focus) {
         if (base !== focus.base) {
           selectPart(null);
@@ -279,9 +278,7 @@ export function design({ openRun, current, setBusy, highlight, compare, choose }
       if (Array.isArray(records)) measurements = records.filter(item => typeof item?.line === "string");
     }
     token = data.token;
-    boards = data.drivers ?? [];
-    slots = new Map(Object.entries(data.slots ?? {}));
-    undoJob = data.undoBoard;
+    changes.restore(data);
     replies = data.replies ?? {};
     history.hidden = !data.turns.length;
     list.replaceChildren();
@@ -345,8 +342,7 @@ export function design({ openRun, current, setBusy, highlight, compare, choose }
           if (focus) selectPart(null);
           if (answer) aim(null);
           list.append(item);
-          if (!payload.undo && !payload.board || payload.board && partRequests(input.value,
-            { driver: slots.get(payload.part) }, [], boards).some(choice => choice.number === payload.board)) {
+          if (changes.consumesDraft(payload, input.value)) {
             input.value = "";
             save("draft", null);
             syncMeasurements();
@@ -425,13 +421,7 @@ export function design({ openRun, current, setBusy, highlight, compare, choose }
 
   return {
     start,
-    board(id) {
-      if (!slots.has(id) || input.disabled || !["ready", "approved"].includes(current()?.decision.state)) return null;
-      return { number: slots.get(id), boards };
-    },
-    swap(part, board, base) {
-      if (current()?.candidate === base && !input.disabled) return send("jobs", { part, board, base });
-    },
+    board: changes.board,
     showComparison,
     selectPart,
     clear() {
