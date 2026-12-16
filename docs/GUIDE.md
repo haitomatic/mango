@@ -348,7 +348,7 @@ Doodle's demo replays its square in every build. The largest corner error is 0.1
 
 ## Contribute
 
-The [design workflow](ARCHITECTURE.md) shows where to change validation, repair, project files and Studio recovery. The [desktop study](DESKTOP.md) compares an existing project in two read-only windows.
+The [design workflow](ARCHITECTURE.md) shows where to change validation, repair, project files and Studio recovery. The [desktop architecture decision](DESKTOP.md) explains why Mango will use system webviews and how to repeat the local rendering, memory and package comparisons.
 
 ```sh
 uv sync --frozen --python 3.12

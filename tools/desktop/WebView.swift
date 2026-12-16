@@ -6,6 +6,7 @@ struct Settings: Decodable {
     let width: Int
     let height: Int
     let inspect: Bool
+    let profile: Bool
 }
 
 func fail(_ reason: String) -> Never {
@@ -34,7 +35,10 @@ final class Window: NSObject, WKNavigationDelegate, NSWindowDelegate {
         window.delegate = self
         window.title = "Mango Studio"
         window.center()
+        // A browser closing just before this host launches can return focus to another app.
+        NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
+        window.orderFrontRegardless()
         // Occluded web views can load the scene while suspending animation frames.
         DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [self] in
             if !measured && !window.occlusionState.contains(.visible) { fail("study-hidden") }
@@ -62,7 +66,7 @@ final class Window: NSObject, WKNavigationDelegate, NSWindowDelegate {
     }
 
     func webView(_ view: WKWebView, didFinish navigation: WKNavigation!) {
-        view.callAsyncJavaScript("return await (" + scene + ")()", arguments: [:],
+        view.callAsyncJavaScript("return await (" + scene + ")(profile)", arguments: ["profile": settings.profile],
                                 in: nil, in: .page) { [self] response in
             guard case let .success(value) = response, var result = value as? [String: Any]
                 else { fail("WebKit could not complete the Studio study.") }
@@ -88,6 +92,5 @@ app.setActivationPolicy(.regular)
 var host: Window?
 DispatchQueue.main.async {
     host = Window(settings, scene: scene)
-    app.activate(ignoringOtherApps: true)
 }
 app.run()

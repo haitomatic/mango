@@ -8,7 +8,7 @@ if (process.argv.includes("--check")) {
 }
 
 async function run() {
-  const { url, width, height, scale, inspect } = JSON.parse(fs.readFileSync(0, "utf8"));
+  const { url, width, height, scale, inspect, profile } = JSON.parse(fs.readFileSync(0, "utf8"));
   const origin = new URL(url).origin;
   const browser = await chromium.launch({ headless: false });
   try {
@@ -19,7 +19,7 @@ async function run() {
       ? route.continue() : route.abort());
     await page.goto(url);
     const scene = fs.readFileSync(path.join(__dirname, "scene.js"), "utf8");
-    const result = await page.evaluate("(" + scene + ")()");
+    const result = await page.evaluate("(" + scene + ")(" + Boolean(profile) + ")");
     console.log(JSON.stringify({ ...result, version: browser.version() }));
     if (inspect) await page.waitForEvent("close", { timeout: 0 });
   } finally {

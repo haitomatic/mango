@@ -1,5 +1,5 @@
 // Both hosts evaluate this function after the read-only Studio page loads.
-async () => {
+async profile => {
   window.studyStage = "review";
   let hidden = false;
   const checkVisibility = () => { if (document.hidden) hidden = true; };
@@ -16,13 +16,21 @@ async () => {
   await next();
   const original = window.raster;
   window.studyStage = "orbit";
-  const times = [], intervals = [];
+  const times = [], intervals = [], stages = [];
   let previous, first, shape;
   window.raster = (target, ctx, meshes, camera) => {
+    if (target !== canvas) return original(target, ctx, meshes, camera);
+    const totals = {};
     const start = performance.now();
-    original(target, ctx, meshes, camera);
-    if (target !== canvas) return;
+    let mark = start;
+    function onStage(name) {
+      const now = performance.now();
+      totals[name] = (totals[name] ?? 0) + now - mark;
+      mark = now;
+    }
+    original(target, ctx, meshes, profile ? { ...camera, onStage } : camera);
     times.push(performance.now() - start);
+    if (profile) stages.push(totals);
     if (previous !== undefined) intervals.push(start - previous);
     previous = start;
     if (!shape) {
@@ -76,5 +84,7 @@ async () => {
     candidate: (await summary.json()).candidate, ...shape, coverage, focusRestored, hidden,
     pixels: Array.from(new Uint8Array(digest), value => value.toString(16).padStart(2, "0")).join(""),
     first, drawMs: stats(times), intervalMs: stats(intervals),
+    stageMs: profile ? Object.fromEntries(Object.keys(stages[0]).map(key =>
+      [key, stats(stages.map(row => row[key]))])) : null,
   };
 }

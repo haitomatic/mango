@@ -2,6 +2,8 @@
 
 The terminal and Studio advance the same request in `.mango.json`. The session records what Mango can safely do next. A numbered run records what Mango actually built and checked. Approval names one specific candidate from those runs.
 
+The [desktop architecture](DESKTOP.md) keeps Studio in a system webview and runs the same Python service locally. The current desktop prototypes open existing projects for read-only comparisons.
+
 ## Where to make changes
 
 | Responsibility | Code | Local tests |
