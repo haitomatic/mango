@@ -14,3 +14,8 @@ __pycache__/
 /.local-cad/
 # Local cross-compilers and SDKs for firmware builds
 /.local-tools/
+
+# Tauri build output and the locally staged desktop runtime
+/desktop/target/
+/desktop/gen/
+/desktop/runtime/

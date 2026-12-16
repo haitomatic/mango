@@ -94,6 +94,10 @@ Approval records your design decision. Any manual checks remain open. A folder o
 
 If another tab changes the design, refresh and review the current version before confirming again. If a download fails verification, keep the original archive for investigation. Check the version with `mango status PROJECT` and rebuild from trusted inputs when needed. Never replace the files inside an approved ZIP.
 
+## Open a saved project on the Mac
+
+With the [local desktop preview](DESKTOP.md#open-a-saved-project-on-macos), open **Mango.app** and choose your project folder or its `plan.json` file. Use **⌘O** to switch folders. You can inspect the 3D model and play a saved run offline. Use browser Studio for new builds, changes and approvals.
+
 ## Review without Studio
 
 After approval, choose **Save offline review** in Studio or run the following command from your terminal.
@@ -348,7 +352,7 @@ Doodle's demo replays its square in every build. The largest corner error is 0.1
 
 ## Contribute
 
-The [design workflow](ARCHITECTURE.md) shows where to change validation, repair, project files and Studio recovery. The [desktop architecture decision](DESKTOP.md) explains why Mango will use system webviews and how to repeat the local rendering, memory and package comparisons.
+The [design workflow](ARCHITECTURE.md) shows where to change validation, repair, project files and Studio recovery. The [desktop architecture decision](DESKTOP.md) explains why Mango uses a system webview and how to repeat the local rendering, memory and package comparisons.
 
 ```sh
 uv sync --frozen --python 3.12

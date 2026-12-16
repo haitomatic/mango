@@ -4,7 +4,68 @@
 
 M6.1 selected this architecture on 15 December 2026. On the test Mac, separating the renderer’s inner loops cut the dense assembly’s median WebKit draw from 128 ms to 16 ms. The system webview also used less resident memory and saved 173 MiB in the test installer. Bundling Chromium would give us more control over browser versions, at a substantial cost on this machine.
 
-## What we measured
+## Open a saved project on macOS
+
+M6.2A is a local **read-only** Tauri 2 app. Open **Mango.app** and choose **Open project folder**, or select the project's `plan.json` file. The folder must contain a saved Studio run. A recorded failed attempt can also be inspected. You can reopen an existing version, orbit the model, inspect parts and play saved motion without an account or an internet connection.
+
+| Action | Shortcut |
+| --- | --- |
+| Open or switch project folders | ⌘O |
+| Select a project file | ⇧⌘O |
+| Close Review | Escape |
+| Quit and stop the local service | ⌘Q |
+
+Canceling either picker leaves your current project open. If a folder has no recorded build, choose a different folder or build it first in browser Studio. Editing, approvals, archive creation and sign-in remain in the existing workflows.
+
+## Build and run from a checkout
+
+Use Rust 1.92 or newer, Xcode Command Line Tools, a uv-managed standalone Python 3.12 and Tauri CLI 2. The reference build used Tauri 2.13.1 on Apple silicon. Dependency preparation needs a connection on an empty machine. The app runs offline after installation.
+
+```sh
+uv sync --frozen --python 3.12 --managed-python
+cargo fetch --locked --manifest-path desktop/Cargo.toml
+npm install --prefix .local-tools/tauri --no-fund --no-audit @tauri-apps/cli@2.13.1
+```
+
+From the repository root, build the local app with the helper so it includes its private runtime.
+
+```sh
+.venv/bin/python -I tools/build_desktop.py --tauri .local-tools/tauri/node_modules/.bin/tauri
+open desktop/target/release/bundle/macos/Mango.app
+```
+
+If `cargo tauri` is installed, omit `--tauri` and its path. The [bundle helper](../tools/build_desktop.py) builds a fresh wheel offline and stages a standalone interpreter, the standard library and Mango. It checks imports both before and after bundling. The local app measured 42.58 MiB. It reads previously generated geometry and motion, so it omits the CAD kernel and build dependencies included in the earlier size study. This is a development bundle for the build machine. Signing for distribution, notarization and other platforms remain open.
+
+For development, the debug binary can use the checkout’s `.venv`. The packaged release always uses its own interpreter. Run either command below with a project path to bypass the picker.
+
+```sh
+cargo run --offline --locked --manifest-path desktop/Cargo.toml -- /path/to/project
+desktop/target/release/bundle/macos/Mango.app/Contents/MacOS/mango-desktop /path/to/project/plan.json
+```
+
+### Session boundaries
+
+- The [host](../desktop/src/main.rs) starts with a bundled launcher. Its two links request native pickers. Page code cannot supply a filesystem path. The host registers no commands or remote [Tauri capabilities](https://v2.tauri.app/security/capabilities/).
+- The [session](../desktop/src/session.rs) starts a child with isolated Python imports and bytecode writes disabled. It sends the selected absolute path over stdin and accepts only a bounded, canonical loopback URL over stdout. The startup timeout is 15 seconds. The session address stays out of process arguments and logs.
+- The [child](../src/mango/desktop.py) starts a fresh [Studio server](../src/mango/studio.py) for that project. It binds to IPv4 loopback on an ephemeral port, uses a random 192-bit path token and validates Host and Origin. It serves recorded artifacts through existing integrity checks. It exposes no job or write endpoints.
+- The private webview permits navigation to the current session root and known artifact downloads. It denies new windows. The old service stays available until the replacement starts. Closing its control pipe requests shutdown. After two seconds the host terminates and reaps only its own unresponsive child. If a running service exits unexpectedly, Mango returns to the launcher.
+
+### Local acceptance
+
+```sh
+cargo test --offline --locked --manifest-path desktop/Cargo.toml
+cargo clippy --offline --locked --manifest-path desktop/Cargo.toml --all-targets --all-features -- -D warnings
+.venv/bin/python tools/parallel_tests.py -j 3 test_desktop test_desktop_study test_web_studio test_studio_jobs
+cargo run --offline --locked --manifest-path desktop/Cargo.toml --features smoke -- /path/to/doodle/plan.json /path/to/power
+```
+
+Run the optional debug smoke test with two reviewable projects and keep the window visible. It checks the launcher, model loading, 40 keyboard turns, pixel coverage, Review focus and shutdown of the previous listener. A hidden window reports a skipped orbit. Repeat in the foreground before recording a rendering pass.
+
+On 16 December 2026, the visible native test passed on Doodle and Doodle Power. Both native panels opened and canceled. The bundled service served 17,899 and 288,439 faces respectively, plus recorded motion and STEP files. Neither project changed. Normal quit and forced host termination both left no child process. Interrupting the child separately returned the host to the launcher with a recovery message. The macOS app was exercised locally. Windows, Linux, mixed-display scaling and signed installation remain unverified.
+
+Before expanding project access, repeat with an invalid folder and a missing runtime. Confirm cancellation preserves the current view, failures expose no session address and reopening creates a fresh session.
+
+## M6.1 comparison
 
 An Apple M3 Mac with 16 GiB RAM running macOS 26.7.4 opened the same two projects in an AppKit WKWebView and a Playwright-managed Chromium window. Both used a 1120 × 700 viewport, 2× display scale and a 1786 × 896 canvas. The [original six runs](../benchmarks/results/desktop-macos.jsonl) used the wheel from [PR #53](https://github.com/keivalya/mango/pull/53). The [follow-up results](../benchmarks/results/desktop-macos-m61.jsonl) include a diagnostic run on the original loops and 18 paired runs on one new installed wheel.
 
@@ -69,10 +130,9 @@ Use the same reviewable version, display, power settings and wheel for each pair
 
 Use `--inspect` for hands-on exploration and close each window to continue. Use `--engine webkit` or `--engine chromium` to diagnose a single client. Chromium alone can run on a compatible POSIX desktop. The runner checks installed Studio assets against the wheel and serves each window from a fresh read-only loopback session. It passes the private URL over standard input. An invalid comparison exits 1. A single client cannot establish cross-engine parity, and matching images alone cannot establish engineering correctness.
 
-## M6.2 handoff
+## Next steps
 
-1. **Host.** Target Tauri 2 for a small cross-platform window using WKWebView on macOS, WebView2 on Windows and WebKitGTK on Linux. M6.1 measured the macOS engine prototypes only. Validate the real wrapper’s file picker, keyboard navigation, display changes and offline startup before enabling project changes.
-2. **Local service.** Start the packaged Python service as a child process. Give the window a fresh session through a private channel, restrict navigation to the session origin and keep credentials, filesystem access and provider execution in the service. Tear down owned processes on close and recover from either process exiting.
-3. **Continuity.** Open a CLI project, resume a paused job, reopen it in the terminal and compare evidence. Race two edits against one candidate and verify exactly one succeeds. Preserve drafts on cancellation and restart.
-4. **Platform decision.** Repeat the dense scene and memory study on each native host. Investigate any pixel, focus or recovery failure, or sustained Power p95 draws over a proposed 33 ms budget. Keep browser Studio available while fixing gaps. Reconsider a bundled browser on a platform only if its system webview cannot meet those requirements.
-5. **Release.** Re-run [native qualification](GUIDE.md#qualify-a-software-release) on the same release wheel and reference archives. The previous wheel still lacks Linux and Windows reports. Verify clean install, update, rollback, uninstall and project preservation separately on each platform.
+1. **M6.2B, project continuity.** Keep read-only review available. Add an explicit managed session using the same job operations, project locks and evidence checks as browser Studio. Restore a paused CLI job and compare its resulting candidate and evidence in the terminal. Race two edits against one version and require exactly one successful write.
+2. **Recovery.** Preserve the user's draft through service interruption, cancellation and restart. Test file dialogs, Unicode and long paths, mixed display scaling, offline launch and process cleanup with the packaged host on each platform.
+3. **Portability.** Repeat the dense scene, memory and package measurements natively. Investigate image or focus differences and sustained Power p95 draws over the proposed 33 ms budget. Keep browser Studio available while resolving gaps.
+4. **Release.** Re-run [native qualification](GUIDE.md#qualify-a-software-release) on the same release wheel and reference archives. The previous wheel still lacks Linux and Windows reports. Verify clean install, update, rollback, uninstall and project preservation separately on each platform.
