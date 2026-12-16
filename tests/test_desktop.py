@@ -1,6 +1,7 @@
 """Exercise the isolated desktop child over its actual pipes and loopback socket."""
 
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -12,6 +13,7 @@ from urllib.parse import urlsplit
 from mango import workflow
 from mango.desktop import project_root
 from test_web_studio import make_run
+from test_workflow import BRIEF
 
 
 class DesktopTests(unittest.TestCase):
@@ -129,3 +131,104 @@ class DesktopTests(unittest.TestCase):
         self.assertEqual(replacement.wait(timeout=5), 0)
         self.assertEqual(marker.read_bytes(), saved)
         self.assertFalse((project / "runs").exists())
+
+    @unittest.skipUnless(os.name == "posix", "Fixture CLI uses a POSIX shebang")
+    def test_edit_child_discovers_changed_path_and_never_leaks_env_sentinels(self):
+        from mango import providers
+
+        fake_home = self.root / "home"
+        fake_home.mkdir()
+        fake_bin = self.root / "bin"
+        fake_bin.mkdir()
+        system_dirs = (Path("/opt/homebrew/bin"), Path("/usr/local/bin"))
+        chosen = next(
+            (name for name in providers.PROVIDERS if not any((folder / name).exists() for folder in system_dirs)),
+            None,
+        )
+        if chosen is None:
+            self.skipTest("All provider CLIs are installed in default macOS locations")
+        cli_path = fake_bin / chosen
+        cli_path.write_text(f"#!{sys.executable}\nprint('ok')\n", encoding="utf-8")
+        cli_path.chmod(0o700)
+        old_path = os.environ.get("PATH", "")
+        try:
+            os.environ["PATH"] = str(fake_bin)
+            project = workflow.begin(BRIEF, chosen, destination=self.root / "ChangedPath")
+        finally:
+            os.environ["PATH"] = old_path
+        cli_path.unlink()
+
+        sentinel = "SENTINEL_DESKTOP_CHILD_ENV_999"
+        env = {
+            **os.environ,
+            "HOME": str(fake_home),
+            "PATH": str(fake_bin),
+            "OPENAI_API_KEY": sentinel,
+            "ANTHROPIC_API_KEY": sentinel,
+            "GEMINI_API_KEY": sentinel,
+        }
+        child = subprocess.Popen(
+            [sys.executable, "-IB", "-m", "mango.desktop"],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            cwd=self.root, env=env,
+        )
+        self.addCleanup(self.cleanup_child, child)
+        child.stdin.write(json.dumps({"mode": "edit", "project": str(project)}).encode() + b"\n")
+        child.stdin.flush()
+        first_line = child.stdout.readline().decode().strip()
+        self.assertNotIn(sentinel, first_line)
+        url = urlsplit(first_line)
+
+        status, raw, _ = self.request(url, "jobs/session")
+        self.assertEqual(status, 200)
+        self.assertNotIn(sentinel.encode(), raw)
+        before = json.loads(raw)
+        self.assertEqual(before["account"]["provider"], chosen)
+        self.assertFalse(before["account"]["available"])
+        self.assertEqual(before["account"]["state"], "missing")
+
+        # Installing the CLI onto PATH is picked up live by the same running service.
+        cli_path.write_text(f"#!{sys.executable}\nprint('ok')\n", encoding="utf-8")
+        cli_path.chmod(0o700)
+        status, raw, _ = self.request(url, "jobs/session")
+        self.assertEqual(status, 200)
+        after = json.loads(raw)
+        self.assertTrue(after["account"]["available"])
+        self.assertEqual(after["account"]["state"], "installed")
+
+        child.stdin.close()
+        self.assertEqual(child.wait(timeout=5), 0)
+        self.assertEqual(child.stdout.read(), b"")
+        self.assertEqual(child.stderr.read(), b"")
+
+    def test_create_mode_reserves_nothing_on_open_and_rejects_existing_or_nested_targets(self):
+        dest = self.root / "Brand New Robot"
+        # Existing project or folder is refused cleanly with "exists" and zero changes.
+        child = self.start({"mode": "create", "project": str(self.project)})
+        self.assertEqual(child.wait(timeout=5), 1)
+        self.assertEqual(child.stdout.read(), b"exists\n")
+        self.assertEqual(child.stderr.read(), b"")
+        # Nesting inside an existing project's runs folder is refused with "unsupported".
+        child = self.start({"mode": "create", "project": str(self.project / "runs" / "nested")})
+        self.assertEqual(child.wait(timeout=5), 1)
+        self.assertEqual(child.stdout.read(), b"unsupported\n")
+        self.assertEqual(child.stderr.read(), b"")
+        # Opening a fresh destination starts blank design Studio without creating the folder.
+        child = self.start({"mode": "create", "project": str(dest)})
+        url = urlsplit(child.stdout.readline().decode().strip())
+        self.assertFalse(dest.exists())
+        status, html, _ = self.request(url, "")
+        self.assertEqual(status, 200)
+        self.assertIn(b'data-workspace="design"', html)
+        status, raw, _ = self.request(url, "jobs/session")
+        self.assertEqual(status, 200)
+        session = json.loads(raw)
+        self.assertIsNone(session["job"])
+        self.assertFalse(session["example"])
+        self.assertEqual(session["turns"], [])
+        self.assertEqual(json.loads(self.request(url, "runs")[1]), [])
+        child.stdin.close()
+        self.assertEqual(child.wait(timeout=5), 0)
+        self.assertFalse(dest.exists())
+        self.assertEqual(child.stdout.read(), b"")
+        self.assertEqual(child.stderr.read(), b"")

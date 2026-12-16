@@ -18,6 +18,7 @@ ASSETS = Path(__file__).parent / "web"
 STATIC = {
     "": ("index.html", "text/html"),
     "studio.css": ("studio.css", "text/css"),
+    "account.js": ("account.js", "text/javascript"),
     "reference.js": ("reference.js", "text/javascript"),
     "composer.js": ("composer.js", "text/javascript"),
     "comparison.js": ("comparison.js", "text/javascript"),
@@ -424,7 +425,11 @@ def server(project, *, trial=None):
             self.end_headers()
             self.wfile.write(data)
 
-    httpd = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    class _Server(ThreadingHTTPServer):
+        def handle_error(self, *_):
+            pass  # Never write request tokens, paths or tracebacks to stderr.
+
+    httpd = _Server(("127.0.0.1", 0), Handler)
     return httpd, f"http://127.0.0.1:{httpd.server_port}{prefix}"
 
 

@@ -82,6 +82,84 @@ print("ignore diagnostic output", file=sys.stderr)
         with self.assertRaisesRegex(RuntimeError, "usage limit"):
             await providers.generate("gemini", "test")
 
+    async def test_signed_out_and_expired_states_stay_sanitized(self):
+        sentinel = "SENTINEL_SECRET_TOKEN_98765"
+        self.command("codex", f"sys.exit('Not logged in: Bearer {sentinel}')")
+        with self.assertRaises(providers.ProviderError) as signed_out:
+            await providers.generate("codex", "test")
+        self.assertEqual(signed_out.exception.code, "signed_out")
+        self.assertEqual(signed_out.exception.provider, "codex")
+        self.assertIn("codex login", str(signed_out.exception))
+        self.assertNotIn(sentinel, str(signed_out.exception))
+
+        self.command("claude", f"print('token expired {sentinel}')\nsys.exit(1)")
+        with self.assertRaises(providers.ProviderError) as expired:
+            await providers.generate("claude", "test")
+        self.assertEqual(expired.exception.code, "expired")
+        self.assertEqual(expired.exception.provider, "claude")
+        self.assertIn("claude auth login", str(expired.exception))
+        self.assertNotIn(sentinel, str(expired.exception))
+
+        with self.assertRaises(providers.ProviderError) as missing:
+            await providers.generate("gemini", "test")
+        self.assertEqual(missing.exception.code, "missing")
+        self.assertEqual(missing.exception.provider, "gemini")
+
+    def test_status_separates_availability_from_sign_in_and_never_switches_providers(self):
+        self.assertEqual(providers.status()["state"], "missing")
+        self.assertFalse(providers.status()["available"])
+        self.command("claude", "print('ok')")
+        # Availability is live on PATH, and a configured missing provider stays missing.
+        pinned = providers.status("codex", model="o3-mini")
+        self.assertEqual(pinned["provider"], "codex")
+        self.assertEqual(pinned["model"], "o3-mini")
+        self.assertFalse(pinned["available"])
+        self.assertEqual(pinned["state"], "missing")
+        self.assertEqual(pinned["installed"], ["claude"])
+        available = providers.status("claude", model="sonnet")
+        self.assertTrue(available["available"])
+        self.assertEqual(available["state"], "installed")
+        self.assertEqual(available["login"], "claude auth login")
+        self.assertEqual(available["model"], "sonnet")
+
+    def test_launch_login_uses_only_installed_supported_command(self):
+        with self.assertRaises(providers.ProviderError) as missing:
+            providers.launch_login("codex")
+        self.assertEqual(missing.exception.code, "missing")
+        with self.assertRaisesRegex(RuntimeError, "Choose"):
+            providers.launch_login("unknown")
+        self.command("codex", "print('ok')")
+        with patch.object(providers, "_open_terminal", return_value=True) as launcher:
+            result = providers.launch_login("codex")
+        self.assertEqual(
+            result,
+            {"provider": "codex", "label": "Codex", "login": "codex login", "launched": True},
+        )
+        launcher.assert_called_once_with([os.path.abspath(self.root / "codex"), "login"])
+
+    def test_open_terminal_cleans_up_on_failed_launch_and_quotes_script(self):
+        if sys.platform != "darwin":
+            self.skipTest("macOS .command launcher test")
+        captured = self.root / "captured.txt"
+        self.command(
+            "open",
+            f"""
+import pathlib, stat
+script = pathlib.Path(sys.argv[-1])
+mode = stat.S_IMODE(script.stat().st_mode)
+pathlib.Path({str(captured)!r}).write_text(f"{{mode:o}}\\n" + script.read_text())
+script.unlink()
+script.parent.rmdir()
+""",
+        )
+        self.assertTrue(providers._open_terminal(["/opt/bin/codex", "login"]))
+        text = captured.read_text()
+        self.assertTrue(text.startswith("700\n#!/bin/sh\n"))
+        self.assertIn("exec /opt/bin/codex login", text)
+        self.assertIn('rm -f -- "$0"', text)
+        self.command("open", "sys.exit(1)")
+        self.assertFalse(providers._open_terminal(["/opt/bin/codex", "login"]))
+
     async def test_gemini_at_reference_stays_text(self):
         self.command("gemini", "print(sys.stdin.read())")
         self.assertEqual(await providers.generate("gemini", "Look @part"), r"Look \@part")

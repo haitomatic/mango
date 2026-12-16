@@ -9,7 +9,7 @@ from contextlib import ExitStack, contextmanager, suppress
 from dataclasses import asdict
 from pathlib import Path
 
-from . import board_change, drive, measurements, reference_drive, studio_release, workflow
+from . import board_change, drive, measurements, providers, reference_drive, studio_release, workflow
 from . import project_store as store
 from .doodle_jobs import Doodle
 from .jobs import Command, Conflict, Jobs, Rejection
@@ -63,11 +63,38 @@ class Transport:
                 return event.run
         return None
 
+    def _account(self, state, latest_job):
+        """Live provider availability and in-memory recovery state. Never saved to project files."""
+        preferred = self.design.provider or state.get("provider")
+        model = self.design.model if self.design.provider else self.design.model or state.get("model")
+        info = providers.status(preferred, model)
+        if info["available"] and latest_job:
+            with suppress(Conflict):
+                last = self.jobs.status(latest_job)
+                if last.state == "interrupted":
+                    code = providers.error_code(last.message)
+                    if code and code != "missing":
+                        info["state"] = code
+        info["needs_provider"] = state.get("phase") not in {"publish", "build"}
+        return info
+
+    def project_state(self):
+        return store.session(self.project)
+
+    def login_target(self):
+        """Resolve the project's configured provider for login without switching accounts."""
+        state = self.project_state()
+        preferred = self.design.provider or state.get("provider")
+        info = providers.status(preferred)
+        if not info["provider"] or not info["available"] or info["provider"] not in providers.LOGIN_COMMANDS:
+            raise Rejection("provider", "Provider unavailable")
+        return info["provider"]
+
     def read(self, route):
         if route == "jobs/session":
             session = {"token": self.token, "job": self.jobs.latest_job()}
             if self.design:
-                state = store.session(self.project)
+                state = self.project_state()
                 session["workspace"] = self.jobs.project_id
                 with suppress(ValueError, OSError, KeyError, TypeError):
                     slots = board_change.choices(self.project, state)
@@ -79,10 +106,9 @@ class Transport:
                             session["undoBoard"] = state["attempt"]
                 session["turns"] = workflow.conversation(state)
                 session["replies"] = state.get("replies", {})
-                try:
-                    session["provider"] = workflow.provider_name(self.design.provider or state.get("provider"))
-                except RuntimeError:
-                    session["provider"] = None
+                account = self._account(state, session["job"])
+                session["provider"] = account["provider"] if account["available"] else None
+                session["account"] = account
             elif (state := store.session(self.project)).get("motor"):
                 session["motors"] = drive.choices()
                 if (self.workspace / "boards").is_dir():
@@ -266,6 +292,15 @@ class Transport:
                 record["receipt"] = measurements.inspected(record, self.measurement_key)
                 return handler.reply(json.dumps(record).encode())
             body = json.loads(data.decode("utf-8"))
+            if route == "jobs/provider/login" and self.design:
+                if body != {}:
+                    raise ValueError
+                selected = self.call(self.login_target)
+                try:
+                    launched = providers.launch_login(selected)
+                except providers.ProviderError as exc:
+                    raise Rejection("provider", "Provider unavailable") from exc
+                return handler.reply(json.dumps(launched).encode())
             if route in {"jobs/approve", "jobs/bundle", "jobs/offline"}:
                 download = route != "jobs/approve"
                 result = studio_release.release(self, body, download=download)

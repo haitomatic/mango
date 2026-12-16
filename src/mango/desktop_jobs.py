@@ -18,6 +18,10 @@ class Unsupported(ValueError):
     """The selected folder can only be reviewed."""
 
 
+class Exists(ValueError):
+    """The destination folder already exists."""
+
+
 def _identity(project, state):
     # Older CLI requests have no attempt ID. Bind Resume to exactly what was opened.
     if "attempt" in state:
@@ -41,11 +45,44 @@ class ProjectDesign(Design):
         if state.get("kind") not in self.kinds or not store.editable(project, {}):
             raise Conflict("Reopen the project in review")
         super().validate(project, command)
-        if command.operation in {"revise", "correct"}:
-            try:
-                workflow.provider_name(state.get("provider"))
-            except RuntimeError as exc:
-                raise Rejection("provider", "Provider unavailable") from exc
+
+
+class ProjectCreate(ProjectDesign):
+    """Reserve a brand-new desktop destination folder only when creation is submitted."""
+
+    reserves_folder = True
+
+    def reserve(self, project, command, owner):
+        if not command.prompt.strip():
+            raise Conflict("Expected a design prompt")
+        try:
+            workflow.provider_name(self.provider)
+        except RuntimeError as exc:
+            raise Rejection("provider", "Provider unavailable") from exc
+        parent = project.parent
+        if parent.is_symlink() or not parent.is_dir():
+            raise Conflict("Choose an existing destination folder")
+        try:
+            project.mkdir(parents=False, exist_ok=False)
+        except FileExistsError as exc:
+            raise Rejection("exists", "That folder already exists") from exc
+
+        def rollback():
+            # Only remove the empty folder if admission failed before the job started.
+            if not (project / store.STATE).exists():
+                with suppress(OSError):
+                    (project / ".mango" / "lock").unlink(missing_ok=True)
+                with suppress(OSError):
+                    (project / ".mango").rmdir()
+                with suppress(OSError):
+                    project.rmdir()
+
+        owner.callback(rollback)
+
+    def validate(self, project, command):
+        if command.operation == "create":
+            return Design.validate(self, project, command)
+        super().validate(project, command)
 
 
 class ProjectDemo(Doodle):
@@ -67,9 +104,15 @@ class DesktopTransport(studio_jobs.Transport):
         runs = self.project / "runs"
         return (marker.st_ino, marker.st_mtime_ns, runs.stat().st_mtime_ns if runs.is_dir() else None)
 
+    def _unreserved(self):
+        return bool(getattr(self.design, "reserves_folder", False) and self.jobs.latest_job() is None)
+
+    def project_state(self):
+        return {} if self._unreserved() else store.session(self.project)
+
     def refresh(self):
         """Import an external writer's last saved state. Never run a job on open."""
-        if self.jobs.tasks or self.last_seen == self._revision():
+        if self._unreserved() or self.jobs.tasks or self.last_seen == self._revision():
             return
         with store.locks.hold(self.project):
             revision = self._revision()
@@ -104,13 +147,28 @@ class DesktopTransport(studio_jobs.Transport):
                 self.refresh()
         data = super().read(route)
         if route == "jobs/session" and self.design:
+            data["example"] = False
             data["draft"] = ""
             with suppress(OSError, UnicodeError):
                 data["draft"] = self.read_draft()
         return data
 
+    def _ensure_draft_dir(self):
+        home = Path.home()
+        for folder in (
+            home / ".mango",
+            home / ".mango" / "desktop",
+            home / ".mango" / "desktop" / "drafts",
+            self.draft.parent,
+        ):
+            if folder.is_symlink():
+                raise ValueError("Use a local drafts folder")
+            folder.mkdir(mode=0o700, exist_ok=True)
+
     def read_draft(self):
-        if self.draft.is_symlink() or not self.draft.is_file() or self.draft.stat().st_size > 12000:
+        if any(p.is_symlink() for p in (self.draft, self.draft.parent, self.draft.parent.parent)):
+            return ""
+        if not self.draft.is_file() or self.draft.stat().st_size > 12000:
             return ""
         return self.draft.read_text(encoding="utf-8")
 
@@ -120,7 +178,7 @@ class DesktopTransport(studio_jobs.Transport):
                 raise ValueError
             if not all(isinstance(s, str) and len(s) <= 3000 and "\0" not in s for s in body.values()):
                 raise ValueError
-            self.draft.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            self._ensure_draft_dir()
             with store.locks.hold(self.draft.parent):
                 if self.read_draft() != body["previous"]:
                     raise Conflict("Draft changed in another window")
@@ -129,8 +187,11 @@ class DesktopTransport(studio_jobs.Transport):
                 else:
                     self.draft.unlink(missing_ok=True)
             return {}
-        if route == "jobs/example" or (route == "jobs" and isinstance(body, dict)
-                                       and not ({"base", "correct"} & body.keys())):
+        if route == "jobs/example":
+            raise Conflict("Open an existing project to edit it")
+        if (route == "jobs" and isinstance(body, dict)
+                and not ({"base", "correct"} & body.keys())
+                and not getattr(self.design, "reserves_folder", False)):
             raise Conflict("Open an existing project to edit it")
         return super().submit(route, body)
 
@@ -148,5 +209,32 @@ def editing(project):
     if kind not in (*Design.kinds, *Doodle.kinds):
         raise Unsupported
     design = ProjectDesign() if kind in Design.kinds else None
+    with studio_jobs._running(project.parent, design, transport_type=DesktopTransport, project=project) as transport:
+        yield transport
+
+
+def destination_path(selection):
+    """Validate a new desktop project path without creating any folder on disk."""
+    if not isinstance(selection, str) or not selection or "\0" in selection:
+        raise ValueError("Choose a local destination folder.")
+    path = Path(selection)
+    if not path.is_absolute() or not path.name or path.name in {".", ".."}:
+        raise ValueError("Choose a new project folder name.")
+    parent = path.parent
+    if parent.is_symlink() or not parent.is_dir():
+        raise ValueError("Choose an existing parent folder.")
+    if (parent / store.STATE).exists() or parent.name in {".mango", "runs", "releases"}:
+        raise Unsupported("Choose a folder outside existing Mango projects.")
+    resolved = parent.resolve(strict=True) / path.name
+    if resolved.exists() or resolved.is_symlink():
+        raise Exists("That folder already exists.")
+    return resolved
+
+
+@contextmanager
+def creating(destination, *, provider=None, model=None):
+    """Open the blank Studio composer for a new project. Reserves no folder until submission."""
+    project = destination_path(str(destination))
+    design = ProjectCreate(provider, model)
     with studio_jobs._running(project.parent, design, transport_type=DesktopTransport, project=project) as transport:
         yield transport

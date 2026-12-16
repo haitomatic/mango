@@ -1,14 +1,18 @@
 """Exercise terminal and Studio handoffs with local replies and real CAD builds."""
 
 import asyncio
+import io
 import json
+import os
+import sys
 import tempfile
 import threading
 import unittest
+import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
-from mango import desktop_jobs, evidence, reference_drive, runner, verification, workflow
+from mango import desktop_jobs, evidence, providers, reference_drive, runner, verification, workflow
 from mango import project_store as store
 from test_control import fake_project
 from test_inspection_cart import BRIEF as CART_BRIEF, reply
@@ -216,3 +220,375 @@ class DesktopJobsTests(unittest.TestCase):
         with self.assertRaises(desktop_jobs.Unsupported), desktop_jobs.editing(self.project):
             self.fail("Accepted a custom compiler")
         self.generate.assert_not_awaited()
+
+
+@unittest.skipUnless(os.name == "posix", "Fixture provider commands use a POSIX shebang")
+class DesktopAccountRecoveryTests(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.home = self.root / "home"
+        self.home.mkdir()
+        self.bin = self.root / "bin"
+        self.bin.mkdir()
+        self.enterContext(patch("mango.desktop_jobs.Path.home", return_value=self.home))
+        self.enterContext(patch.dict(os.environ, {"PATH": str(self.bin), "HOME": str(self.home)}))
+
+    def install_fixture(self, name, body):
+        path = self.bin / name
+        path.write_text(f"#!{sys.executable}\nimport json, os, sys\n" + body, encoding="utf-8")
+        path.chmod(0o700)
+        return path
+
+    def test_missing_installed_signed_out_and_expired_provider_recovery(self):
+        # Start a project with an explicit model while codex is installed, then remove codex.
+        mode_file = self.root / "provider-mode.txt"
+        received_model = self.root / "received-model.txt"
+        self.install_fixture(
+            "codex",
+            f"""
+mode = open({str(mode_file)!r}).read().strip()
+args = sys.argv[1:]
+if "--model" in args:
+    open({str(received_model)!r}, "w").write(args[args.index("--model") + 1])
+if mode == "signed_out":
+    print("Error: not logged in · Bearer SENTINEL_AUTH_OUT", file=sys.stderr)
+    sys.exit(1)
+if mode == "expired":
+    print("Session expired · refresh_token=SENTINEL_EXPIRED", file=sys.stderr)
+    sys.exit(1)
+print({response()!r})
+""",
+        )
+        project = workflow.begin(BRIEF, "codex", model="explicit-model", destination=self.root / "Recovery")
+        (self.bin / "codex").unlink()
+        # Another provider on PATH must never replace the project's own provider.
+        self.install_fixture("claude", "print('wrong provider')")
+
+        with desktop_jobs.editing(project) as editor, api(project, editor) as call:
+            session = call("jobs/session")[1]
+            self.assertIsNone(session["provider"])
+            self.assertEqual(session["account"]["provider"], "codex")
+            self.assertEqual(session["account"]["model"], "explicit-model")
+            self.assertFalse(session["account"]["available"])
+            self.assertEqual(session["account"]["state"], "missing")
+            self.assertTrue(session["account"]["needs_provider"])
+            paused = session["job"]
+            # Missing provider blocks resume on design phase and blocks login launch.
+            self.assertEqual(call(f"jobs/{paused}/resume", {"request": "missing-resume"}), (409, {"reason": "provider"}))
+            self.assertEqual(call("jobs/provider/login", {}), (409, {"reason": "provider"}))
+
+            # Installing codex makes availability flip immediately without claiming sign-in.
+            self.install_fixture(
+                "codex",
+                f"""
+mode = open({str(mode_file)!r}).read().strip()
+args = sys.argv[1:]
+if "--model" in args:
+    open({str(received_model)!r}, "w").write(args[args.index("--model") + 1])
+if mode == "signed_out":
+    print("Error: not logged in · Bearer SENTINEL_AUTH_OUT", file=sys.stderr)
+    sys.exit(1)
+if mode == "expired":
+    print("Session expired · refresh_token=SENTINEL_EXPIRED", file=sys.stderr)
+    sys.exit(1)
+print({response()!r})
+""",
+            )
+            mode_file.write_text("signed_out", encoding="utf-8")
+            installed = call("jobs/session")[1]
+            self.assertEqual(installed["provider"], "codex")
+            self.assertTrue(installed["account"]["available"])
+            self.assertEqual(installed["account"]["state"], "installed")
+
+            # Signed-out failure pauses cleanly without consuming attempts or saving account state.
+            status, attempt1 = call(f"jobs/{paused}/resume", {"request": "try-1"})
+            self.assertEqual(status, 202)
+            call(f"jobs/{attempt1['job']}/events")
+            after_out = call("jobs/session")[1]
+            self.assertEqual(after_out["account"]["state"], "signed_out")
+            self.assertEqual(store.session(project)["attempts_left"], workflow.ATTEMPTS)
+            self.assertNotIn("signed_out", (project / store.STATE).read_text(encoding="utf-8"))
+
+            # Login endpoint validates body/token and launches only the project's provider.
+            self.assertEqual(call("jobs/provider/login", {"provider": "claude"})[0], 400)
+            self.assertEqual(call("jobs/provider/login", {}, **{"X-Mango-Token": "wrong"})[0], 403)
+            with patch.object(providers, "_open_terminal", return_value=True) as launcher:
+                status, launched = call("jobs/provider/login", {})
+            self.assertEqual(status, 200)
+            self.assertEqual(launched, {"provider": "codex", "label": "Codex", "login": "codex login", "launched": True})
+            launcher.assert_called_once_with([str((self.bin / "codex").resolve()), "login"])
+
+            # Canceling login and retrying still reports signed_out and preserves full attempts.
+            status, attempt2 = call(f"jobs/{attempt1['job']}/resume", {"request": "try-2"})
+            self.assertEqual(status, 202)
+            call(f"jobs/{attempt2['job']}/events")
+            self.assertEqual(call("jobs/session")[1]["account"]["state"], "signed_out")
+            self.assertEqual(store.session(project)["attempts_left"], workflow.ATTEMPTS)
+
+            # Expired session is distinguished separately from signed_out.
+            mode_file.write_text("expired", encoding="utf-8")
+            status, attempt3 = call(f"jobs/{attempt2['job']}/resume", {"request": "try-3"})
+            self.assertEqual(status, 202)
+            call(f"jobs/{attempt3['job']}/events")
+            self.assertEqual(call("jobs/session")[1]["account"]["state"], "expired")
+            self.assertEqual(store.session(project)["attempts_left"], workflow.ATTEMPTS)
+
+        # Restart after expired session: no account state in .mango.json and no auto-call on reopen.
+        self.assertNotIn("expired", (project / store.STATE).read_text(encoding="utf-8"))
+        mode_file.write_text("ok", encoding="utf-8")
+        with desktop_jobs.editing(project) as editor, api(project, editor) as call:
+            reopened = call("jobs/session")[1]
+            self.assertEqual(reopened["account"]["state"], "installed")
+            self.assertEqual(reopened["account"]["model"], "explicit-model")
+            self.assertFalse((project / "runs").exists())
+            status, done = call(f"jobs/{reopened['job']}/resume", {"request": "finish"})
+            self.assertEqual(status, 202)
+            call(f"jobs/{done['job']}/events")
+            self.assertEqual(call("jobs/" + done["job"])[1]["state"], "completed")
+            self.assertEqual(received_model.read_text(encoding="utf-8"), "explicit-model")
+            self.assertEqual(call("latest/summary")[1]["candidate"][:4], "001-")
+            with api(project) as review:
+                self.assertEqual(review("jobs/provider/login", {}, **{"X-Mango-Token": editor.token})[0], 404)
+
+    def test_draft_survives_missing_provider_login_cancellation_and_restart(self):
+        self.install_fixture("codex", f"print({response(75)!r})")
+        project = workflow.begin(BRIEF, "codex", destination=self.root / "DraftFlow")
+        asyncio.run(workflow.resume(project, emit=lambda _: None))
+        draft = "Make the base plate 68 mm wide and keep the height"
+        (self.bin / "codex").unlink()
+
+        with desktop_jobs.editing(project) as editor, api(project, editor) as call:
+            base = call("latest/summary")[1]["candidate"]
+            self.assertEqual(call("jobs/draft", {"previous": "", "text": draft})[0], 202)
+            # Blocked submit while missing leaves the draft untouched.
+            self.assertEqual(
+                call("jobs", {"request": "missing", "prompt": draft, "base": base}),
+                (409, {"reason": "provider"}),
+            )
+            self.assertEqual(call("jobs/session")[1]["draft"], draft)
+            # Install codex and launch login (then simulate cancel without submitting).
+            self.install_fixture("codex", f"print({response(68)!r})")
+            with patch.object(providers, "_open_terminal", return_value=False):
+                status, launched = call("jobs/provider/login", {})
+            self.assertEqual(status, 200)
+            self.assertFalse(launched["launched"])
+            self.assertEqual(call("jobs/session")[1]["draft"], draft)
+
+        # Restart desktop editor: draft survives cleanly and then completes the revision.
+        with desktop_jobs.editing(project) as editor, api(project, editor) as call:
+            session = call("jobs/session")[1]
+            self.assertEqual(session["draft"], draft)
+            base = call("latest/summary")[1]["candidate"]
+            status, job = call("jobs", {"request": "apply", "prompt": draft, "base": base})
+            self.assertEqual(status, 202)
+            call(f"jobs/{job['job']}/events")
+            self.assertEqual(call("jobs/" + job["job"])[1]["state"], "completed")
+            self.assertEqual(call("latest/summary")[1]["candidate"][:4], "002-")
+
+    def test_fake_sentinel_secrets_never_leak_into_logs_session_project_or_exports(self):
+        sentinels = [
+            "SENTINEL_OPENAI_KEY_A1B2C3",
+            "SENTINEL_ANTHROPIC_KEY_D4E5F6",
+            "SENTINEL_GEMINI_KEY_G7H8I9",
+            "SENTINEL_STDERR_BEARER_J0K1L2",
+            "SENTINEL_STDOUT_COOKIE_M3N4O5",
+            "SENTINEL_CRED_FILE_P6Q7R8",
+        ]
+        # Plant fake credential stores under HOME and fake API keys in env.
+        for rel in (".codex/auth.json", ".claude/.credentials.json", ".gemini/oauth_creds.json"):
+            target = self.home / rel
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(json.dumps({"token": sentinels[5]}), encoding="utf-8")
+        self.enterContext(patch.dict(os.environ, {
+            "OPENAI_API_KEY": sentinels[0],
+            "ANTHROPIC_API_KEY": sentinels[1],
+            "GEMINI_API_KEY": sentinels[2],
+            "CODEX_API_KEY": sentinels[0],
+            "CLAUDE_CODE_OAUTH_TOKEN": sentinels[1],
+        }))
+
+        mode_file = self.root / "secret-mode.txt"
+        self.install_fixture(
+            "codex",
+            f"""
+mode = open({str(mode_file)!r}).read().strip()
+if mode == "signed_out":
+    print("stdout leak {sentinels[4]}")
+    print("not logged in {sentinels[3]}", file=sys.stderr)
+    sys.exit(1)
+if mode == "expired":
+    print("token expired {sentinels[3]} {sentinels[4]}", file=sys.stderr)
+    sys.exit(1)
+print("stderr secret {sentinels[3]}", file=sys.stderr)
+print({response()!r})
+""",
+        )
+        project = workflow.begin(BRIEF, "codex", destination=self.root / "Secrets")
+        observed = []
+
+        with desktop_jobs.editing(project) as editor, api(project, editor) as call:
+            paused = call("jobs/session")[1]["job"]
+            for mode, req in (("signed_out", "s1"), ("expired", "s2"), ("ok", "s3")):
+                mode_file.write_text(mode, encoding="utf-8")
+                status, started = call(f"jobs/{paused}/resume", {"request": req})
+                self.assertEqual(status, 202)
+                paused = started["job"]
+                observed.append(call(f"jobs/{paused}/events")[1])
+                observed.append(json.dumps(call(f"jobs/{paused}")[1]).encode())
+                observed.append(json.dumps(call("jobs/session")[1]).encode())
+                if mode != "ok":
+                    with patch.object(providers, "_open_terminal", return_value=True):
+                        observed.append(json.dumps(call("jobs/provider/login", {})[1]).encode())
+            summary = call("latest/summary")[1]
+            observed.append(json.dumps(summary).encode())
+            candidate = summary["candidate"]
+            self.assertEqual(call("jobs/approve", {"candidate": candidate}), (200, {"candidate": candidate}))
+            status, bundle = call("jobs/bundle", {"candidate": candidate})
+            self.assertEqual(status, 200)
+            status, offline = call("jobs/offline", {"candidate": candidate})
+            self.assertEqual(status, 200)
+            observed.append(offline)
+
+        # Inspect every HTTP payload, every project file, every ZIP member and draft storage.
+        for blob in observed:
+            for secret in sentinels:
+                self.assertNotIn(secret.encode(), blob)
+        for path in project.rglob("*"):
+            if path.is_file():
+                data = path.read_bytes()
+                for secret in sentinels:
+                    self.assertNotIn(secret.encode(), data, path)
+        with zipfile.ZipFile(io.BytesIO(bundle)) as archive:
+            for member in archive.namelist():
+                data = archive.read(member)
+                for secret in sentinels:
+                    self.assertNotIn(secret.encode(), data, member)
+        drafts = self.home / ".mango/desktop/drafts"
+        if drafts.exists():
+            for path in drafts.rglob("*"):
+                if path.is_file():
+                    data = path.read_bytes()
+                    for secret in sentinels:
+                        self.assertNotIn(secret.encode(), data, path)
+
+
+class DesktopCreateTests(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.home = self.root / "home"
+        self.home.mkdir()
+        self.enterContext(patch("mango.desktop_jobs.Path.home", return_value=self.home))
+        self.installed = self.enterContext(patch.object(workflow.providers, "installed", return_value=["codex"]))
+        self.generate = self.enterContext(patch.object(workflow.providers, "generate", return_value=response(75)))
+
+    def test_cancellation_and_missing_provider_leave_destination_unwritten(self):
+        dest = self.root / "CancelledRobot"
+        self.installed.return_value = []
+        with desktop_jobs.creating(dest) as creator, api(dest, creator) as call:
+            session = call("jobs/session")[1]
+            self.assertIsNone(session["job"])
+            self.assertFalse(session["example"])
+            self.assertFalse(session["account"]["available"])
+            # Saving a draft and attempting submit while missing never creates dest.
+            self.assertEqual(call("jobs/draft", {"previous": "", "text": BRIEF})[0], 202)
+            self.assertEqual(call("jobs", {"request": "blocked", "prompt": BRIEF}), (409, {"reason": "provider"}))
+            self.assertEqual(call("jobs/example", {})[0], 409)
+            self.assertFalse(dest.exists())
+        self.assertFalse(dest.exists())
+        self.generate.assert_not_awaited()
+
+    def test_create_project_reopens_identically_in_cli_and_supports_revision_and_export(self):
+        dest = self.root / "DesktopCreated"
+        self.generate.side_effect = [response(75), response(68)]
+        with desktop_jobs.creating(dest) as creator, api(dest, creator) as call:
+            self.assertFalse(dest.exists())
+            status, created = call("jobs", {"request": "create-1", "prompt": BRIEF})
+            self.assertEqual(status, 202)
+            self.assertTrue(dest.is_dir())
+            # Idempotent retry returns the same job without failing with "exists".
+            self.assertEqual(call("jobs", {"request": "create-1", "prompt": BRIEF}), (202, created))
+            call(f"jobs/{created['job']}/events")
+            self.assertEqual(call("jobs/" + created["job"])[1]["state"], "completed")
+            first = call("latest/summary")[1]
+            self.assertEqual(first["candidate"][:4], "001-")
+            # Follow-up revision, approval and verified ZIP export work in the same session.
+            status, revised = call("jobs", {"request": "rev-1", "base": first["candidate"], "prompt": "Make it 68 mm"})
+            self.assertEqual(status, 202)
+            call(f"jobs/{revised['job']}/events")
+            second = call("latest/summary")[1]
+            candidate = second["candidate"]
+            self.assertEqual(candidate[:4], "002-")
+            self.assertEqual(call("jobs/approve", {"candidate": candidate}), (200, {"candidate": candidate}))
+            status, bundle = call("jobs/bundle", {"candidate": candidate})
+            self.assertEqual(status, 200)
+            manifest = json.loads(call("002/manifest.json")[1])
+
+        # Reopen the desktop-created project in the CLI and verify identical evidence.
+        cli_snap = runner.snapshot(dest)
+        self.assertEqual((cli_snap.status, cli_snap.candidate, cli_snap.run.name), ("approved", candidate, "002"))
+        self.assertEqual(cli_snap.archive.read_bytes(), bundle)
+        self.assertEqual(store.read_object(cli_snap.run / "manifest.json"), manifest)
+        self.assertEqual(cli_snap.checks, second["checks"])
+        self.assertEqual(store.session(dest)["turns"], [BRIEF, "Make it 68 mm"])
+        self.assertEqual(self.generate.await_count, 2)
+
+    def test_two_windows_cannot_claim_the_same_destination_folder(self):
+        dest = self.root / "ContestedFolder"
+        barrier = threading.Barrier(2)
+        results = {}
+
+        with (
+            desktop_jobs.creating(dest) as first,
+            api(dest, first) as call_one,
+            desktop_jobs.creating(dest) as second,
+            api(dest, second) as call_two,
+        ):
+            self.assertFalse(dest.exists())
+
+            def submit(label, call, prompt):
+                barrier.wait(timeout=5)
+                results[label] = call("jobs", {"request": label, "prompt": prompt})
+
+            t1 = threading.Thread(target=submit, args=("win1", call_one, BRIEF))
+            t2 = threading.Thread(target=submit, args=("win2", call_two, BRIEF + " variant"))
+            t1.start()
+            t2.start()
+            t1.join(timeout=30)
+            t2.join(timeout=30)
+
+            statuses = sorted([results["win1"][0], results["win2"][0]])
+            self.assertEqual(statuses, [202, 409])
+            winner_call, loser_call = (call_one, call_two) if results["win1"][0] == 202 else (call_two, call_one)
+            winner_job = (results["win1"][1] if results["win1"][0] == 202 else results["win2"][1])["job"]
+            loser_body = results["win2"][1] if results["win1"][0] == 202 else results["win1"][1]
+            self.assertEqual(loser_body, {"reason": "exists"})
+
+            # Loser window never adopts the winner's project and cannot submit into it.
+            loser_session = loser_call("jobs/session")[1]
+            self.assertIsNone(loser_session["job"])
+            self.assertEqual(loser_session["turns"], [])
+            self.assertEqual(
+                loser_call("jobs", {"request": "retry-loser", "prompt": BRIEF}),
+                (409, {"reason": "exists"}),
+            )
+
+            winner_call(f"jobs/{winner_job}/events")
+            self.assertEqual(winner_call("jobs/" + winner_job)[1]["state"], "completed")
+            self.assertEqual(runner.snapshot(dest).run.name, "001")
+            self.generate.assert_awaited_once()
+
+    def test_deep_unicode_project_path_creates_approves_and_matches_cli(self):
+        nested = self.root / "Mángo Rélease" / ("nested-folder-" + "a" * 40) / ("project-space-" + "b" * 40)
+        nested.mkdir(parents=True)
+        dest = nested / "Róbot Prøtotype 01"
+        with desktop_jobs.creating(dest) as creator, api(dest, creator) as call:
+            status, created = call("jobs", {"request": "deep-1", "prompt": BRIEF})
+            self.assertEqual(status, 202)
+            call(f"jobs/{created['job']}/events")
+            candidate = call("latest/summary")[1]["candidate"]
+            self.assertEqual(call("jobs/approve", {"candidate": candidate}), (200, {"candidate": candidate}))
+            status, bundle = call("jobs/bundle", {"candidate": candidate})
+            self.assertEqual(status, 200)
+        snap = runner.snapshot(dest)
+        self.assertEqual((snap.status, snap.candidate), ("approved", candidate))
+        self.assertEqual(snap.archive.read_bytes(), bundle)

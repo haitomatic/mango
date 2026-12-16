@@ -1,8 +1,8 @@
 """Local workflow adapters for trusted workspaces. Jobs owns the writer lock."""
 
-from . import board_change, design_contract, publication, runner, workflow
+from . import board_change, design_contract, providers, publication, runner, workflow
 from . import project_store as store
-from .jobs import Conflict, Paused, Stage
+from .jobs import Conflict, Paused, Rejection, Stage
 
 
 class WorkflowAdapter:
@@ -53,6 +53,8 @@ class WorkflowAdapter:
             )
         except RuntimeError as exc:
             if store.session(project).get("phase") == "design" and self.resumable(project, job):
+                if isinstance(exc, providers.ProviderError):
+                    raise Paused(providers.PROVIDER_MESSAGES[exc.code]) from exc
                 raise Paused from exc
             raise
         return result.run.name
@@ -128,6 +130,14 @@ class Design(WorkflowAdapter):
                     raise Conflict("Project changed since the request was saved")
         elif command.operation in {"swap", "undo"}:
             board_change.prepare(project, command)
+        if command.operation in {"create", "revise", "correct"} or (
+            command.operation == "resume" and state.get("phase") == "design"
+        ):
+            preferred = self.provider or state.get("provider")
+            try:
+                workflow.provider_name(preferred)
+            except RuntimeError as exc:
+                raise Rejection("provider", "Provider unavailable") from exc
 
     def inputs_match(self, project, state):
         return state.get("inputs") == publication.digests(project)

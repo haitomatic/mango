@@ -79,7 +79,7 @@ class Adapter(Protocol):
 class Jobs:
     def __init__(self, project_id: str, project: Path, journal: Path | str, adapter: Adapter):
         self.project_id = project_id
-        self.project = project.resolve(strict=True)
+        self.project = project.resolve(strict=not getattr(adapter, "reserves_folder", False))
         self.adapter = adapter
         self.tasks: dict[str, asyncio.Task] = {}
         # The caller supplies a private service database outside the workspace.
@@ -208,6 +208,8 @@ class Jobs:
                     running = self.status(job).state == "running"
                     self._record(job, "stopping", "Stopping")
                 else:
+                    if op == "create" and getattr(self.adapter, "reserves_folder", False):
+                        self.adapter.reserve(self.project, command, owner)
                     owner.enter_context(locks.hold(self.project))
                     if self._unfinished():
                         raise Conflict("Recover unfinished jobs before starting work")
