@@ -2,6 +2,7 @@
 // A mesh may carry a pose: a 3x3 rotation then a translation, applied before its offset.
 // Lines and dots are drawn over the shaded image: lines only where no surface is nearer.
 function raster(canvas, ctx, meshes, options) {
+  const { onStage } = options;
   const { zoom, yaw, tilt, panX, panY, radius, clip, selected, pick, lines = [], dots = [] } = options;
   const { width: w, height: h } = canvas;
   // A moving viewport owns its scratch buffers. Standalone previews can still draw a single frame.
@@ -13,7 +14,6 @@ function raster(canvas, ctx, meshes, options) {
     buffers.frame.data.fill(0);
   }
   const { frame, depth } = buffers;
-  const pixels = frame.data;
   depth.fill(Infinity);
   const scale = (0.44 * zoom * Math.min(w, h)) / radius;
   const originX = w * (0.5 + panX),
@@ -32,12 +32,9 @@ function raster(canvas, ctx, meshes, options) {
     out[i + 3] = x;
     return out;
   }
-  for (const [index, mesh] of meshes.entries()) {
-    const { input, points, faces, rgb, offset = [0, 0, 0], pose } = mesh;
-    if (!input.checked) continue;
-    const length = points.length * 4;
-    if (!buffers.vertices || buffers.vertices.length < length) buffers.vertices = new Float64Array(length);
-    const view = buffers.vertices;
+  // Keep the three hot loops separate. Combining them slows dense assemblies in WebKit.
+  // Pass the drawing buffers directly so the triangle loop needs no captured state.
+  function projectVertices(points, pose, offset, view) {
     for (let i = 0; i < points.length; i++) {
       const point = points[i], x = point[0], y = point[1], z = point[2];
       if (pose) {
@@ -49,9 +46,9 @@ function raster(canvas, ctx, meshes, options) {
         );
       } else project(x + offset[0], y + offset[1], z + offset[2], view, 4 * i);
     }
-    // Selection is shared across all faces of this part.
-    const chosen = selected instanceof Set ? selected.has(mesh.id) : selected === mesh.id;
-    const color = chosen ? [48, 116, 226] : rgb;
+  }
+  function drawTriangles(faces, color, index, { vertices: view, frame, depth }, clip, pick) {
+    const { width: w, height: h, data: pixels } = frame;
     for (const face of faces) {
       const a = 4 * face[0], b = 4 * face[1], t = 4 * face[2];
       const x = view[a], y = view[a + 1];
@@ -90,19 +87,39 @@ function raster(canvas, ctx, meshes, options) {
         }
     }
   }
-  // Contact shading highlights the boundaries of holes and overlapping silhouettes.
-  const step = Math.max(2, Math.round((w / canvas.clientWidth) * 3));
-  for (let y = step; y < h - step; y++)
-    for (let x = step; x < w - step; x++) {
-      const k = y * w + x,
-        d = depth[k];
-      if (d === Infinity) continue;
-      const concavity =
-        2 * d - Math.min(depth[k - step] + depth[k + step], depth[k - step * w] + depth[k + step * w]);
-      if (concavity > step && concavity < 10 * step)
-        for (let i = 0; i < 3; i++) pixels[4 * k + i] *= 0.8;
-    }
+  function shadeContacts({ frame, depth }, clientWidth) {
+    const { width: w, height: h, data: pixels } = frame;
+    // Contact shading highlights the boundaries of holes and overlapping silhouettes.
+    const step = Math.max(2, Math.round((w / clientWidth) * 3));
+    for (let y = step; y < h - step; y++)
+      for (let x = step; x < w - step; x++) {
+        const k = y * w + x,
+          d = depth[k];
+        if (d === Infinity) continue;
+        const concavity =
+          2 * d - Math.min(depth[k - step] + depth[k + step], depth[k - step * w] + depth[k + step * w]);
+        if (concavity > step && concavity < 10 * step)
+          for (let i = 0; i < 3; i++) pixels[4 * k + i] *= 0.8;
+      }
+  }
+  onStage?.("setup");
+  for (const [index, mesh] of meshes.entries()) {
+    const { input, points, faces, rgb, offset = [0, 0, 0], pose } = mesh;
+    if (!input.checked) continue;
+    const length = points.length * 4;
+    if (!buffers.vertices || buffers.vertices.length < length) buffers.vertices = new Float64Array(length);
+    projectVertices(points, pose, offset, buffers.vertices);
+    onStage?.("projection");
+    // Selection is shared across all faces of this part.
+    const chosen = selected instanceof Set ? selected.has(mesh.id) : selected === mesh.id;
+    const color = chosen ? [48, 116, 226] : rgb;
+    drawTriangles(faces, color, index, buffers, clip, pick);
+    onStage?.("triangles");
+  }
+  shadeContacts(buffers, canvas.clientWidth);
+  onStage?.("shading");
   ctx.putImageData(frame, 0, 0);
+  onStage?.("transfer");
   ctx.lineCap = ctx.lineJoin = "round";
   if (!lines.length && !dots.length) return;
   // Keep projection on Float64Array storage for meshes and overlays alike.

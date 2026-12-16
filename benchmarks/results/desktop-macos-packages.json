@@ -1,0 +1,21 @@
+{
+  "macOS": "26.7.4",
+  "machine": "arm64",
+  "python": "3.12.8",
+  "wheel": "43d3e45fce20dc6ed46abfbcabb1bc75031496f950006c9003d276119fbac281",
+  "runtimeBytes": 516874826,
+  "clients": {
+    "webkit": {
+      "clientBytes": 120532,
+      "payloadBytes": 516995358,
+      "installerBytes": 142484528
+    },
+    "chromium": {
+      "clientBytes": 382780589,
+      "payloadBytes": 899655415,
+      "installerBytes": 324245468
+    }
+  },
+  "chromium": "156.0.8078.4",
+  "webkit": "21624.5.1.11.3"
+}

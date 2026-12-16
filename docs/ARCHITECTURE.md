@@ -2,6 +2,8 @@
 
 The terminal and Studio advance the same request in `.mango.json`. The session records what Mango can safely do next. A numbered run records what Mango actually built and checked. Approval names one specific candidate from those runs.
 
+The [Tauri host](../desktop/src/main.rs) opens existing projects in a system webview. The [desktop child](../src/mango/desktop.py) runs the same read-only Studio server locally. See [session boundaries and local checks](DESKTOP.md#session-boundaries) before changing service privileges or process ownership.
+
 ## Where to make changes
 
 | Responsibility | Code | Local tests |

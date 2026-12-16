@@ -41,6 +41,27 @@ test("subpixel faces that cover a pixel center still draw and remain selectable"
   }
 });
 
+test("profiling reports each visible mesh without changing depth, pixels or picking", () => {
+  const canvas = { width: 48, height: 48, clientWidth: 48 };
+  const mesh = {
+    id: "plate", rgb: [120, 60, 30], input: { checked: true },
+    points: [[-1, 0, -1], [1, 0, -1], [0, 0, 1]], faces: [[0, 1, 2]],
+  };
+  const meshes = [mesh, { ...mesh, input: { checked: false } }, { ...mesh, offset: [0.2, -1, 0] }];
+  function render(onStage) {
+    const buffers = {}, pick = new Uint32Array(48 * 48);
+    raster(canvas, imageContext(), meshes, {
+      zoom: 1, yaw: 0, tilt: 0, panX: 0, panY: 0, radius: 1, clip: 0.3, buffers, pick, onStage,
+    });
+    return { pixels: buffers.frame.data, depth: buffers.depth, pick };
+  }
+  const stages = [];
+  const result = render(stage => stages.push(stage));
+  assert.deepEqual(stages, ["setup", "projection", "triangles", "projection", "triangles", "shading", "transfer"]);
+  assert.ok(result.pick.includes(3));
+  assert.deepEqual(result, render());
+});
+
 test("projected trail segments retain both endpoints and the tool marker across frames", () => {
   const canvas = { width: 50, height: 50, clientWidth: 50 };
   const path = [], dots = [];
