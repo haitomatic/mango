@@ -1,5 +1,5 @@
 //! Opt-in native smoke test. Compiled only in debug builds with the smoke feature.
-use super::{open, AppHandle, Host, Manager, Selection, WebviewWindow};
+use super::{open, AppHandle, Host, Manager, Mode, Selection, WebviewWindow};
 use std::{
     net::TcpStream,
     sync::mpsc,
@@ -48,13 +48,17 @@ fn run(app: &AppHandle) -> Result<(), &'static str> {
     )?;
     println!("Launcher loaded");
     let mut previous = None;
-    let mut editing = false;
+    let mut mode = Mode::Review;
     for path in projects {
         if path == "--edit" {
-            editing = true;
+            mode = Mode::Edit;
             continue;
         }
-        open(app, Selection::Path(path.into(), editing));
+        if path == "--new" {
+            mode = Mode::Create;
+            continue;
+        }
+        open(app, Selection::Path(path.into(), mode));
         for _ in 0..200 {
             if !app
                 .state::<Host>()
@@ -79,6 +83,19 @@ fn run(app: &AppHandle) -> Result<(), &'static str> {
             }
         }
         previous = Some(port);
+        if mode == Mode::Create {
+            wait_for(
+                &window,
+                &format!(
+                    "location.port === '{port}' &&
+                document.documentElement.dataset.workspace === 'design' &&
+                !!document.querySelector('#design textarea')"
+                ),
+                "Composer unavailable",
+            )?;
+            println!("Verified blank desktop composer");
+            continue;
+        }
         wait_for(
             &window,
             &format!(
@@ -88,7 +105,7 @@ fn run(app: &AppHandle) -> Result<(), &'static str> {
             ),
             "Model unavailable",
         )?;
-        if editing {
+        if mode == Mode::Edit {
             wait_for(
                 &window,
                 "['design', 'doodle'].includes(document.documentElement.dataset.workspace)",

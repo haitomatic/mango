@@ -4,7 +4,7 @@ mod session;
 #[cfg(all(feature = "smoke", debug_assertions))]
 mod smoke;
 
-use session::{Failure, Session};
+use session::{Failure, Mode, Session};
 use std::{
     io::Read,
     path::PathBuf,
@@ -30,7 +30,8 @@ enum Selection {
     Folder,
     File,
     Edit,
-    Path(PathBuf, bool),
+    Create,
+    Path(PathBuf, Mode),
 }
 
 fn home() -> Url {
@@ -78,6 +79,7 @@ fn message(window: &WebviewWindow, reason: Failure) {
         Failure::Unsupported => {
             "Choose a saved Mango design or a paused request. Custom models open for review only."
         }
+        Failure::Exists => "That folder already exists. Choose a new folder name.",
         Failure::Busy => "This project is being updated. Wait for it to finish, then try again.",
         Failure::Service => "Studio stopped. Reopen the project to continue from its last save.",
     };
@@ -127,12 +129,24 @@ fn open(app: &AppHandle, selection: Selection) {
         let Some(window) = app.get_webview_window("main") else {
             return;
         };
-        let editing = matches!(selection, Selection::Edit | Selection::Path(_, true));
+        let mode = match &selection {
+            Selection::Create => Mode::Create,
+            Selection::Edit => Mode::Edit,
+            Selection::Folder | Selection::File => Mode::Review,
+            Selection::Path(_, mode) => *mode,
+        };
         let path = match selection {
             Selection::Path(path, _) => std::path::absolute(&path).ok(),
+            Selection::Create => rfd::AsyncFileDialog::new()
+                .set_parent(&window)
+                .set_title("Choose where to create the new Mango project")
+                .set_file_name("new-robot")
+                .save_file()
+                .await
+                .map(|f| f.path().to_owned()),
             Selection::Folder | Selection::Edit => rfd::AsyncFileDialog::new()
                 .set_parent(&window)
-                .set_title(if editing {
+                .set_title(if mode == Mode::Edit {
                     "Edit a Mango project"
                 } else {
                     "Open a Mango project folder"
@@ -152,10 +166,14 @@ fn open(app: &AppHandle, selection: Selection) {
             app.state::<Host>().opening.store(false, Ordering::Release);
             return;
         };
-        let _ = window.set_title("Opening project…");
+        let _ = window.set_title(if mode == Mode::Create {
+            "Preparing workspace…"
+        } else {
+            "Opening project…"
+        });
         let python = runtime(&app);
         let started =
-            tauri::async_runtime::spawn_blocking(move || Session::open(&python?, &path, editing))
+            tauri::async_runtime::spawn_blocking(move || Session::open(&python?, &path, mode))
                 .await
                 .unwrap_or(Err(Failure::Service));
         let _ = app.run_on_main_thread(move || {
@@ -173,7 +191,8 @@ fn open(app: &AppHandle, selection: Selection) {
                 Ok(())
             });
             let title = match host.active.lock().unwrap().as_ref() {
-                Some(s) if s.editing => "Mango Studio — Editing",
+                Some(s) if s.mode == Mode::Create => "Mango Studio — New Design",
+                Some(s) if s.mode == Mode::Edit => "Mango Studio — Editing",
                 Some(_) => "Mango Studio — Review",
                 None => "Mango",
             };
@@ -196,7 +215,9 @@ fn navigate(app: &AppHandle, target: &Url) -> bool {
     if target == &base || target == &base.join("index.html").unwrap() {
         return true;
     }
-    if target == &base.join("open-folder").unwrap() {
+    if target == &base.join("new-project").unwrap() {
+        open(app, Selection::Create);
+    } else if target == &base.join("open-folder").unwrap() {
         open(app, Selection::Folder);
     } else if target == &base.join("open-file").unwrap() {
         open(app, Selection::File);
@@ -207,6 +228,13 @@ fn navigate(app: &AppHandle, target: &Url) -> bool {
 }
 
 fn menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
+    let create = MenuItem::with_id(
+        app,
+        "new-project",
+        "New Design…",
+        true,
+        Some("CmdOrCtrl+N"),
+    )?;
     let folder = MenuItem::with_id(
         app,
         "folder",
@@ -229,7 +257,7 @@ fn menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
         Some("CmdOrCtrl+E"),
     )?;
     let projects = SubmenuBuilder::new(app, "File")
-        .items(&[&folder, &file, &manage])
+        .items(&[&create, &folder, &file, &manage])
         .separator()
         .close_window()
         .build()?;
@@ -266,16 +294,23 @@ fn menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
 }
 
 fn main() {
+    #[cfg(not(debug_assertions))]
+    std::panic::set_hook(Box::new(|_| {
+        eprintln!("Mango stopped unexpectedly.");
+    }));
     let app = tauri::Builder::default()
         .manage(Host::default())
         .menu(menu)
         .on_menu_event(|app, event| match event.id().as_ref() {
+            "new-project" => open(app, Selection::Create),
             "folder" => open(app, Selection::Folder),
             "file" => open(app, Selection::File),
             "edit-project" => {
                 let host = app.state::<Host>();
                 let selection = match host.active.lock().unwrap().as_ref() {
-                    Some(s) if !s.editing => Selection::Path(s.project.clone(), true),
+                    Some(s) if s.mode == Mode::Review => {
+                        Selection::Path(s.project.clone(), Mode::Edit)
+                    }
                     _ => Selection::Edit,
                 };
                 open(app, selection);
@@ -295,15 +330,69 @@ fn main() {
                 .on_navigation(move |url| navigate(&handle, url))
                 .on_new_window(|_, _| NewWindowResponse::Deny)
                 .on_download(|view, event| match event {
-                    DownloadEvent::Requested { url, .. } => view
-                        .state::<Host>()
-                        .active
-                        .lock()
-                        .unwrap()
-                        .as_ref()
-                        .is_some_and(|session| {
-                            session::download(&session.root, &url, session.editing)
-                        }),
+                    DownloadEvent::Requested { url, destination } => {
+                        let project = {
+                            let host = view.state::<Host>();
+                            let active = host.active.lock().unwrap();
+                            let Some(session) = active.as_ref() else {
+                                return false;
+                            };
+                            if !session::download(&session.root, &url, session.editable()) {
+                                return false;
+                            }
+                            session.project.clone()
+                        };
+                        let filename = session::export_filename(&url, destination);
+                        let mut dialog = rfd::FileDialog::new()
+                            .set_title("Save export")
+                            .set_file_name(&filename);
+                        #[cfg(not(target_os = "macos"))]
+                        {
+                            dialog = dialog.set_parent(&view.window());
+                        }
+                        if let Some(dir) = destination.parent().filter(|p| p.is_dir()) {
+                            dialog = dialog.set_directory(dir);
+                        }
+                        let Some(chosen) = dialog.save_file() else {
+                            return false;
+                        };
+                        match session::export_destination(&project, &chosen) {
+                            Ok(target) => {
+                                #[cfg(target_os = "macos")]
+                                if let Ok(meta) = std::fs::symlink_metadata(&target) {
+                                    if !meta.file_type().is_file()
+                                        || std::fs::remove_file(&target).is_err()
+                                    {
+                                        rfd::MessageDialog::new()
+                                            .set_title("Mango")
+                                            .set_description(
+                                                "Could not replace the selected file. Choose a new filename.",
+                                            )
+                                            .show();
+                                        return false;
+                                    }
+                                }
+                                *destination = target;
+                                true
+                            }
+                            Err(reason) => {
+                                rfd::MessageDialog::new()
+                                    .set_title("Mango")
+                                    .set_description(reason)
+                                    .show();
+                                false
+                            }
+                        }
+                    }
+                    DownloadEvent::Finished { success: false, .. } => {
+                        rfd::MessageDialog::new()
+                            .set_title("Mango")
+                            .set_description(
+                                "Could not save the exported file. Choose another location and try again.",
+                            )
+                            .show();
+                        true
+                    }
                     _ => true,
                 })
                 .build()?
@@ -317,11 +406,19 @@ fn main() {
                     if first == "--edit" {
                         open(
                             app.handle(),
-                            args.next()
-                                .map_or(Selection::Edit, |p| Selection::Path(p.into(), true)),
+                            args.next().map_or(Selection::Edit, |p| {
+                                Selection::Path(p.into(), Mode::Edit)
+                            }),
+                        );
+                    } else if first == "--new" {
+                        open(
+                            app.handle(),
+                            args.next().map_or(Selection::Create, |p| {
+                                Selection::Path(p.into(), Mode::Create)
+                            }),
                         );
                     } else {
-                        open(app.handle(), Selection::Path(first.into(), false));
+                        open(app.handle(), Selection::Path(first.into(), Mode::Review));
                     }
                 }
             }

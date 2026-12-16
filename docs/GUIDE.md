@@ -94,11 +94,11 @@ Approval records your design decision. Any manual checks remain open. A folder o
 
 If another tab changes the design, refresh and review the current version before confirming again. If a download fails verification, keep the original archive for investigation. Check the version with `mango status PROJECT` and rebuild from trusted inputs when needed. Never replace the files inside an approved ZIP.
 
-## Open a saved project on the Mac
+## Open or create a project on the Mac
 
-In the [local desktop app](DESKTOP.md#open-a-saved-project-on-macos), choose **Review project folder** to inspect the model and play recorded motion offline. You can also select the project's `plan.json`. Press **⌘O** to switch folders.
+In the [local desktop app](DESKTOP.md#open-or-create-a-project-on-macos), choose **New design…** (⌘N) to pick a destination folder and start a design without creating files until you submit. Choose **Review project folder** (⌘O) to inspect a saved model and play recorded motion offline, or select its `plan.json` (⇧⌘O).
 
-Choose **Edit project…** for a design you started in the terminal, or press **⌘E** while reviewing it. If work stopped, select **Resume**. Otherwise, type a change under the model and choose **Update**. Inspect the new run in **Review** before approving it.
+Choose **Edit project…** for a design you started in the terminal, or press **⌘E** while reviewing it. If work stopped, select **Resume**. When a provider CLI is missing, signed out or expired, Studio shows one recovery action (**Check again**, **Sign in** or **Sign in again**) while preserving your draft and saved checkpoint. Otherwise, type a change under the model and choose **Update**. Inspect the new run in **Review** before approving it, and choose an export location outside the project folder in the native Save dialog.
 
 To continue in the terminal, use `mango review PROJECT` for a finished design or `mango resume PROJECT` for a paused one. Replace `PROJECT` with the same folder. Closing the app stops active work. Reopening never starts a provider call on its own. Draft text is saved separately on this Mac. Recheck any reference measurements after reopening.
 

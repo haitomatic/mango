@@ -1,3 +1,4 @@
+import { interruptedRecovery, loginFollowup, providerNotice } from "./account.js";
 import { matchingMeasurements, referenceTool } from "./reference.js";
 import { createBoardChanges } from "./component-changes.js";
 import { createJobs } from "./jobs.js";
@@ -99,7 +100,9 @@ export function design({ openRun, current, setBusy, highlight, compare, choose }
   };
   let previewModel;
   let previewCamera;
-  let providerAvailable = false;
+  let account = null;
+  let providerBlocked = false;
+  let allowExample = true;
 
   async function preview() {
     try {
@@ -211,11 +214,61 @@ export function design({ openRun, current, setBusy, highlight, compare, choose }
     }
   }
   input.oninput = () => {
+    if (providerBlocked) {
+      providerBlocked = false;
+      edit();
+    }
     save("draft", input.value);
     syncMeasurements();
   };
 
+  async function recheckProvider() {
+    submit.disabled = true;
+    status.textContent = "Checking providers…";
+    status.hidden = false;
+    try {
+      const data = await read("jobs/session");
+      if (data.job !== jobs.job) return reconnect();
+      applySession(data);
+      if (account?.available) return edit();
+      showProviderNotice();
+    } catch {
+      display("Connection lost", "Reconnect", reconnect);
+    }
+  }
+
+  function showProviderNotice() {
+    const notice = providerNotice(account);
+    providerBlocked = true;
+    status.textContent = notice.status;
+    status.hidden = false;
+    submit.textContent = notice.label;
+    submit.disabled = false;
+    submit.hidden = false;
+    action = recheckProvider;
+  }
+
+  async function launchLogin(jobId) {
+    const name = account?.label || "provider";
+    display(`Opening ${name} sign-in…`, "", null);
+    try {
+      const response = await fetch("jobs/provider/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Mango-Token": token },
+        body: "{}",
+      });
+      if (response.status === 409) return reconnect();
+      if (!response.ok) throw new Error();
+      const launched = await response.json();
+      const next = loginFollowup(launched, Boolean(jobId));
+      display(next.status, next.label, next.kind === "resume" ? () => send("jobs/" + jobId + "/resume") : edit);
+    } catch {
+      display("Connection lost", "Reconnect", reconnect);
+    }
+  }
+
   function display(text, label, handler, editing = false) {
+    providerBlocked = false;
     if (editing) history.open = false;
     status.textContent = text;
     status.hidden = editing;
@@ -227,8 +280,9 @@ export function design({ openRun, current, setBusy, highlight, compare, choose }
     submit.hidden = !label;
     action = handler;
     const first = !current() && !jobs.job && editing;
-    heading.hidden = demo.hidden = !first;
-    if (first) preview();
+    heading.hidden = !first;
+    demo.hidden = !first || !allowExample;
+    if (first && allowExample) preview();
     else starter.hidden = true;
     showComparison();
     document.body.dataset.design = current() ? "model" : "new";
@@ -240,13 +294,6 @@ export function design({ openRun, current, setBusy, highlight, compare, choose }
     display("", correction ? "Correct" : current() ? "Update" : "Create", () => {
       const prompt = input.value.trim();
       if (!prompt) return input.focus();
-      if (!current() && !providerAvailable) {
-        status.textContent = "Run mango providers in a terminal, then retry.";
-        status.hidden = false;
-        submit.textContent = "Retry";
-        action = reconnect;
-        return;
-      }
       if (current()?.decision.state === "previous" && !correction) {
         return display("Editing requires the latest design", "Open latest", reconnect);
       }
@@ -259,14 +306,19 @@ export function design({ openRun, current, setBusy, highlight, compare, choose }
       }
       const base = current()?.candidate;
       if (correction && answer) {
+        if (!account?.available) return showProviderNotice();
         const { attempt, check, part } = answer;
         return send("jobs", { prompt, correct: correction, attempt, check, part });
       }
-      if (correction) return send("jobs", { prompt, correct: correction });
+      if (correction) {
+        if (!account?.available) return showProviderNotice();
+        return send("jobs", { prompt, correct: correction });
+      }
       // Exact catalog requests preview the same checked choice as selecting the board in 3D.
       const matches = changes.matches(prompt, focus);
       if (matches.length === 1) return choose(matches[0]);
       if (matches.length > 1) return display("Select a driver on the model", "Back", edit);
+      if (!account?.available) return showProviderNotice();
       if (focus) {
         if (base !== focus.base) {
           selectPart(null);
@@ -306,6 +358,15 @@ export function design({ openRun, current, setBusy, highlight, compare, choose }
       if (Array.isArray(records)) measurements = records.filter(item => typeof item?.line === "string");
     }
     token = data.token;
+    allowExample = data.example !== false;
+    account = data.account ?? {
+      provider: data.provider ?? null,
+      label: data.provider ?? "",
+      available: Boolean(data.provider),
+      state: data.provider ? "installed" : "missing",
+      login: "",
+      needs_provider: true,
+    };
     changes.restore(data);
     replies = data.replies ?? {};
     history.hidden = !data.turns.length;
@@ -352,7 +413,17 @@ export function design({ openRun, current, setBusy, highlight, compare, choose }
       },
       retry: resend => display("Connection lost", "Retry", resend),
       rejected(status, reason) {
-        if (reason === "provider") return display("Run mango providers in a terminal", "Back", edit);
+        if (reason === "exists") {
+          setBusy(false);
+          return display("That folder already exists. Choose a new folder.", "Back", edit);
+        }
+        if (reason === "provider") {
+          setBusy(false);
+          if (route.endsWith("/resume")) return reconnect();
+          edit();
+          if (account) account = { ...account, available: false, state: "missing" };
+          return showProviderNotice();
+        }
         if (status === 409) return display("This design changed", "Refresh", reconnect);
         if (status === 400 || status === 413) {
           const message = payload.measurements ? "Check the measurements or remove them and retry." : "Try a shorter request";
@@ -385,7 +456,6 @@ export function design({ openRun, current, setBusy, highlight, compare, choose }
     correction = null;
     if (data.job) return;
     applySession(data);
-    providerAvailable = !!data.provider;
     edit();
     if (matchMedia("(pointer: fine)").matches) input.focus();
   }
@@ -417,8 +487,13 @@ export function design({ openRun, current, setBusy, highlight, compare, choose }
     await prepare(data, active);
     if (!active()) return;
     if (update.state === "interrupted") {
-      const reason = update.message.startsWith("Provider") ? "Check your sign-in" : "Progress saved";
-      return display(reason, "Resume", () => send("jobs/" + update.job + "/resume"));
+      const recovery = interruptedRecovery(account, update.message);
+      const handler = {
+        resume: () => send("jobs/" + update.job + "/resume"),
+        login: () => launchLogin(update.job),
+        recheck: reconnect,
+      }[recovery.kind];
+      return display(recovery.status, recovery.label, handler);
     }
     correction = data.turns.length ? update.job : null;
     // A failed run can be inspected and corrected like any other.

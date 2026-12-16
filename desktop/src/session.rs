@@ -9,10 +9,18 @@ use std::{
 };
 use tauri::Url;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    Review,
+    Edit,
+    Create,
+}
+
 #[derive(Debug, PartialEq)]
 pub enum Failure {
     Project,
     Unsupported,
+    Exists,
     Busy,
     Service,
 }
@@ -39,7 +47,13 @@ pub struct Session {
     _process: Process,
     pub root: Url,
     pub project: PathBuf,
-    pub editing: bool,
+    pub mode: Mode,
+}
+
+impl Session {
+    pub fn editable(&self) -> bool {
+        matches!(self.mode, Mode::Edit | Mode::Create)
+    }
 }
 
 // Accept only the literal loopback address and path format produced by studio.server.
@@ -48,6 +62,7 @@ fn endpoint(line: &str) -> Result<Url, Failure> {
     match raw {
         "unavailable" => return Err(Failure::Project),
         "unsupported" => return Err(Failure::Unsupported),
+        "exists" => return Err(Failure::Exists),
         "busy" => return Err(Failure::Busy),
         _ => {}
     }
@@ -99,17 +114,79 @@ pub fn download(root: &Url, target: &Url, editing: bool) -> bool {
         || (editing && target.scheme() == "blob" && target.origin() == root.origin())
 }
 
+pub fn export_filename(target: &Url, suggested: &Path) -> String {
+    if target.scheme() == "http" {
+        if let Some(name) = target
+            .path_segments()
+            .and_then(|mut segments| segments.next_back())
+            .filter(|name| {
+                !name.is_empty()
+                    && *name != "."
+                    && *name != ".."
+                    && !name.contains(['/', '\\', '\0'])
+            })
+        {
+            return name.to_owned();
+        }
+    }
+    suggested
+        .file_name()
+        .and_then(|name| name.to_str())
+        .filter(|name| {
+            !name.is_empty() && *name != "." && *name != ".." && !name.contains(['/', '\\', '\0'])
+        })
+        .unwrap_or("export")
+        .to_owned()
+}
+
+pub fn export_destination(project: &Path, chosen: &Path) -> Result<PathBuf, &'static str> {
+    if !chosen.is_absolute() {
+        return Err("Choose a local destination folder.");
+    }
+    let name = chosen
+        .file_name()
+        .filter(|n| !n.is_empty() && *n != "." && *n != "..")
+        .ok_or("Choose a valid filename.")?;
+    let parent = chosen.parent().ok_or("Choose a local destination folder.")?;
+    let canonical_parent =
+        std::fs::canonicalize(parent).map_err(|_| "Choose an existing destination folder.")?;
+    let project_dir = if project.is_file() {
+        project.parent().unwrap_or(project)
+    } else {
+        project
+    };
+    let canonical_project = std::fs::canonicalize(project_dir).unwrap_or_else(|_| {
+        project_dir
+            .parent()
+            .and_then(|parent| std::fs::canonicalize(parent).ok())
+            .and_then(|parent| project_dir.file_name().map(|name| parent.join(name)))
+            .unwrap_or_else(|| project_dir.to_path_buf())
+    });
+    if canonical_parent == canonical_project || canonical_parent.starts_with(&canonical_project) {
+        return Err(
+            "Save exports outside the project folder so saved runs and approvals stay unchanged.",
+        );
+    }
+    let target = canonical_parent.join(name);
+    if let Ok(meta) = std::fs::symlink_metadata(&target) {
+        if !meta.file_type().is_file() {
+            return Err("Choose a regular file destination.");
+        }
+    }
+    Ok(target)
+}
+
 impl Session {
     pub fn open(
         python: &Path,
         project: &Path,
-        editing: bool,
+        mode: Mode,
     ) -> Result<(Self, BufReader<ChildStdout>), Failure> {
         let path = project.to_str().ok_or(Failure::Project)?;
-        let request = if editing {
-            serde_json::to_vec(&serde_json::json!({"mode": "edit", "project": path}))
-        } else {
-            serde_json::to_vec(path)
+        let request = match mode {
+            Mode::Create => serde_json::to_vec(&serde_json::json!({"mode": "create", "project": path})),
+            Mode::Edit => serde_json::to_vec(&serde_json::json!({"mode": "edit", "project": path})),
+            Mode::Review => serde_json::to_vec(path),
         }
         .map_err(|_| Failure::Project)?;
         if request.len() >= 65536 {
@@ -156,7 +233,7 @@ impl Session {
                 _process: process,
                 root: root?,
                 project: project.to_owned(),
-                editing,
+                mode,
             },
             output,
         ))
@@ -174,6 +251,7 @@ mod tests {
         assert!(endpoint(ROOT).is_ok());
         assert_eq!(endpoint("unavailable\n"), Err(Failure::Project));
         assert_eq!(endpoint("unsupported\n"), Err(Failure::Unsupported));
+        assert_eq!(endpoint("exists\n"), Err(Failure::Exists));
         assert_eq!(endpoint("busy\n"), Err(Failure::Busy));
         for invalid in [
             ROOT.replace("127.0.0.1", "localhost"),
@@ -217,5 +295,41 @@ mod tests {
         ] {
             assert!(!allowed(&root, &root.join(path).unwrap()));
         }
+    }
+
+    #[test]
+    fn export_dialog_chooses_safe_filename_and_protects_project_files() {
+        let root = endpoint(ROOT).unwrap();
+        let step = root.join("002/assembly.step").unwrap();
+        assert_eq!(
+            export_filename(&step, Path::new("/tmp/assembly (1).step")),
+            "assembly.step"
+        );
+        let blob = Url::parse("blob:http://127.0.0.1:44123/resource").unwrap();
+        assert_eq!(
+            export_filename(&blob, Path::new("/tmp/v002.zip")),
+            "v002.zip"
+        );
+        assert_eq!(export_filename(&blob, Path::new("/")), "export");
+
+        let base = std::env::temp_dir().join(format!("mango-export-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let project = base.join("project");
+        let runs = project.join("runs/001");
+        let outside = base.join("exports");
+        std::fs::create_dir_all(&runs).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        let plan = project.join("plan.json");
+        std::fs::write(&plan, "{}").unwrap();
+
+        assert!(export_destination(&project, &project.join("v001.zip")).is_err());
+        assert!(export_destination(&project, &runs.join("assembly.step")).is_err());
+        assert!(export_destination(&plan, &runs.join("v001.html")).is_err());
+        assert!(export_destination(&project, Path::new("relative.zip")).is_err());
+        let ok = export_destination(&project, &outside.join("v001.zip")).unwrap();
+        assert_eq!(ok.file_name().unwrap(), "v001.zip");
+        assert!(export_destination(&plan, &outside.join("v001.html")).is_ok());
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

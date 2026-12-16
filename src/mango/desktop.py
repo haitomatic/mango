@@ -53,11 +53,18 @@ def _serve(resources):
             project = project_root(selection["project"])
             _editor_environment()
             trial = resources.enter_context(desktop_jobs.editing(project))
+        elif isinstance(selection, dict) and set(selection) == {"mode", "project"} and selection["mode"] == "create":
+            project = desktop_jobs.destination_path(selection["project"])
+            _editor_environment()
+            trial = resources.enter_context(desktop_jobs.creating(project))
         else:
             project = project_root(selection)
         service, url = studio.server(project, trial=trial)
     except locks.Busy:
         print("busy", flush=True)
+        return 1
+    except desktop_jobs.Exists:
+        print("exists", flush=True)
         return 1
     except desktop_jobs.Unsupported:
         print("unsupported", flush=True)

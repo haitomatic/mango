@@ -2,7 +2,7 @@
 
 The terminal and Studio advance the same request in `.mango.json`. The session records what Mango can safely do next. A numbered run records what Mango actually built and checked. Approval names one specific candidate from those runs.
 
-The [Tauri host](../desktop/src/main.rs) opens existing projects in a system webview. The [desktop child](../src/mango/desktop.py) serves read-only Studio by default. Choosing **Edit project** starts a separate local session bound to the selected folder. See [session boundaries and local checks](DESKTOP.md#session-boundaries) before changing service privileges or process ownership.
+The [Tauri host](../desktop/src/main.rs) opens existing projects or prepares new destinations in a system webview. The [desktop child](../src/mango/desktop.py) serves read-only Studio by default. Choosing **Edit project** or **New design** starts a separate local session bound to the selected folder, reserving a new folder only on submission. See [session boundaries and local checks](DESKTOP.md#session-boundaries) before changing service privileges or process ownership.
 
 ## Where to make changes
 
@@ -14,8 +14,8 @@ The [Tauri host](../desktop/src/main.rs) opens existing projects in a system web
 | Save a complete design across several files and resume an interrupted save | [publication.py](../src/mango/publication.py) | `test_integrity`, `test_inspection_cart` |
 | Run the build helper and check a candidate against the saved files | [runner.py](../src/mango/runner.py) | `test_runner`, `test_rebuild` |
 | Connect a Studio command to a request and recover a completed job | [jobs.py](../src/mango/jobs.py), [design_jobs.py](../src/mango/design_jobs.py) and [doodle_jobs.py](../src/mango/doodle_jobs.py) | `test_jobs`, `test_design_jobs`, `test_doodle_jobs`, `test_studio_jobs` |
-| Bind a desktop window to an existing project, reopen a CLI checkpoint and preserve draft text | [desktop.py](../src/mango/desktop.py), [desktop_jobs.py](../src/mango/desktop_jobs.py) and [session.rs](../desktop/src/session.rs) | `test_desktop`, `test_desktop_jobs`, `cargo test` |
-| Submit a build, follow progress and reconnect | [jobs.js](../src/mango/web/jobs.js), [composer.js](../src/mango/web/composer.js) and [studio.js](../src/mango/web/studio.js) | `jobs.test.mjs`, `test_studio_jobs` |
+| Bind a desktop window to an existing or new project, reopen a CLI checkpoint and preserve draft text | [desktop.py](../src/mango/desktop.py), [desktop_jobs.py](../src/mango/desktop_jobs.py) and [session.rs](../desktop/src/session.rs) | `test_desktop`, `test_desktop_jobs`, `cargo test` |
+| Submit a build, recover provider state, follow progress and reconnect | [jobs.js](../src/mango/web/jobs.js), [account.js](../src/mango/web/account.js), [composer.js](../src/mango/web/composer.js) and [studio.js](../src/mango/web/studio.js) | `jobs.test.mjs`, `account.test.mjs`, `test_studio_jobs` |
 | Load a version and present its result, history and evidence | [review.js](../src/mango/web/review.js), [review-views.js](../src/mango/web/review-views.js) and [studio.js](../src/mango/web/studio.js) | `review.test.mjs`, `review-views.test.mjs`, `test_web_studio` |
 | Select parts, control visibility and restore navigation | [inspection.js](../src/mango/web/inspection.js), [part-views.js](../src/mango/web/part-views.js) and [panels.js](../src/mango/web/panels.js) | `inspection.test.mjs` |
 | Seek, play and switch between recorded traces | [playback.js](../src/mango/web/playback.js) and [motion.js](../src/mango/web/motion.js) | `playback.test.mjs`, `motion.test.mjs`, `test_motor_playback` |
@@ -50,7 +50,7 @@ Three details matter when changing this code.
 
 ## Review a version in Studio
 
-Start in `studio.js` for workspace startup, run changes and coordination between screens. Keep view state in the modules below. The current browser entry point reaches 20 modules, including the lazy-loaded prompt editor. Their imports are acyclic. When adding a module, register it in `STATIC` in [studio.py](../src/mango/studio.py) and in the wheel checks. Offline review embeds its own copy of the shared renderer, so test a newly generated offline page after changing it.
+Start in `studio.js` for workspace startup, run changes and coordination between screens. Keep view state in the modules below. The current browser entry point reaches 21 modules, including the lazy-loaded prompt editor. Their imports are acyclic. When adding a module, register it in `STATIC` in [studio.py](../src/mango/studio.py) and in the wheel checks. Offline review embeds its own copy of the shared renderer, so test a newly generated offline page after changing it.
 
 `createJobs` manages one progress stream per workspace. Doodle and the prompt editor supply the UI callbacks. A retry after a lost submission reuses the exact request body. Once the server accepts a command, reconnect through `jobs/session`. Read the job snapshot and subscribe after its sequence number. Stop and resume can reuse a job ID, so callbacks that await a read must check `active()` before changing the screen. On completion, interruption or failure, the controller closes the stream and checks that the session still points to this job.
 

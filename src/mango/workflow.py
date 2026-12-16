@@ -41,7 +41,11 @@ def provider_name(preferred=None, backend=providers):
     selected = preferred or os.getenv("MANGO_PROVIDER") or next(iter(available), None)
     if selected not in available:
         reason = f"Cannot find {selected}" if selected else "No provider found"
-        raise RuntimeError(f"{reason} on PATH. Run mango providers or try mango demo.")
+        raise providers.ProviderError(
+            f"{reason} on PATH. Run mango providers or try mango demo.",
+            code="missing",
+            provider=selected or "",
+        )
     return selected
 
 

@@ -331,7 +331,17 @@ async def _helper(project, action, candidate, emit, owner, attempt=None, recipe_
     if action == "approve":
         args.extend(["--", candidate])
     # The pipe carries UTF-8 whatever the console uses. Windows would otherwise use its code page.
+    # Keep provider credentials out of the local CAD helper process.
     env = {**os.environ, "PYTHONIOENCODING": "utf-8"}
+    for secret in (
+        "OPENAI_API_KEY",
+        "ANTHROPIC_API_KEY",
+        "GEMINI_API_KEY",
+        "GOOGLE_API_KEY",
+        "CLAUDE_CODE_OAUTH_TOKEN",
+        "CODEX_API_KEY",
+    ):
+        env.pop(secret, None)
     env.pop("MANGO_RECIPE_COMPILER", None)
     if recipe_only:
         env["MANGO_RECIPE_COMPILER"] = str(Path(__file__).with_name("geometry.py").resolve())

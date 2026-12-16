@@ -4,21 +4,24 @@
 
 M6.1 selected this architecture on 15 December 2026. On the test Mac, separating the renderer’s inner loops cut the dense assembly’s median WebKit draw from 128 ms to 16 ms. The system webview also used less resident memory and saved 173 MiB in the test installer. Bundling Chromium would give us more control over browser versions, at a substantial cost on this machine.
 
-## Open a saved project on macOS
+## Open or create a project on macOS
 
-Open **Mango.app** and choose **Review project folder**, or select **Review a project file…** and choose `plan.json`. Review is read-only. You can inspect a recorded build or failure, orbit the model and play saved motion offline.
+Open **Mango.app** and choose **New design…** (⌘N) to pick a destination for a new project, **Review project folder** (⌘O) to inspect a recorded build offline, **Edit project…** (⌘E) to continue a saved design, or **Review a project file…** (⇧⌘O) to open `plan.json`. Review is read-only. You can inspect a recorded build or failure, orbit the model and play saved motion offline.
+
+**New design…** opens Studio's blank prompt composer without writing to disk until you submit. Canceling the destination picker or closing the window before submitting leaves the chosen folder unwritten. On submission, Mango reserves the folder atomically so two windows cannot claim the same destination. Once created, the folder is an ordinary Mango project that reopens identically in the CLI.
 
 Choose **Edit project…** to continue a design started in the CLI or Studio. A paused request can open before its first build. The window title shows **Editing**. Click **Resume** to continue the saved step or describe a change below a finished model. Use **Review** to check and approve a version. Mango saves the approved ZIP in the project's `releases` folder.
 
 | Action | Shortcut |
 | --- | --- |
+| Create a new design | ⌘N |
 | Open or switch project folders | ⌘O |
 | Select a project file | ⇧⌘O |
 | Edit the project in review, or choose a folder to edit | ⌘E |
 | Close Review | Escape |
 | Quit and stop the local service | ⌘Q |
 
-Canceling a picker or selecting an unsupported project leaves the current project open. Custom Python models remain review-only. Generated designs support conversational changes. Doodle supports its existing demo actions, including component changes on compatible drive projects. Start new projects in the CLI or browser Studio.
+Canceling a picker or selecting an unsupported project leaves the current project open. Custom Python models remain review-only. Generated designs support conversational changes. Doodle supports its existing demo actions, including component changes on compatible drive projects. Exporting an approved ZIP, offline review or draft artifact opens a native Save dialog and refuses destinations inside the active project folder so saved runs and approvals stay unchanged.
 
 ### Move between the app and the terminal
 
@@ -26,7 +29,7 @@ Canceling a picker or selecting an unsupported project leaves the current projec
 2. **Stop**, quit or switch projects to interrupt a running job. Reopen with **Edit project…** and choose **Resume**, or run `mango resume PROJECT`. Saved replies proceed to publication or CAD without another provider call. A canceled request with no saved reply needs a new call.
 3. Run `mango review PROJECT` to check the current candidate. A stale update is refused. Refresh and check the latest design before retrying an edit.
 
-Prompt changes use the project's provider through its installed CLI. Check availability with `mango providers` and sign in through that CLI. Reopening saved runs, building a saved reply and verified exports work locally. A repair that requires a new design reply needs a provider.
+Prompt changes use the project's provider through its installed CLI and honor its explicit model selection. Availability on PATH is checked live and shown separately from sign-in. When a provider is missing, Studio offers **Check again** while keeping your draft. When a CLI reports a signed-out or expired session, Studio offers **Sign in** or **Sign in again** to launch that provider's own terminal login flow without touching credentials, switching providers or saving account state in project files or browser storage. Reopening saved runs, building a saved reply and verified exports work locally. A repair that requires a new design reply needs a provider.
 
 Unsent text is stored under `~/.mango/desktop/drafts/` by project path. A confirmed submission clears the corresponding text. Moving a project changes its draft key. Attachment receipts, selections and live progress events belong to the current session. Reconfirm measurements before submitting a restored draft.
 
@@ -55,6 +58,7 @@ For development, the debug binary can use the checkout’s `.venv`. The packaged
 cargo run --offline --locked --manifest-path desktop/Cargo.toml -- /path/to/project
 desktop/target/release/bundle/macos/Mango.app/Contents/MacOS/mango-desktop /path/to/project/plan.json
 desktop/target/release/bundle/macos/Mango.app/Contents/MacOS/mango-desktop --edit /path/to/project
+desktop/target/release/bundle/macos/Mango.app/Contents/MacOS/mango-desktop --new /path/to/new-project
 ```
 
 ### Session boundaries
@@ -62,8 +66,8 @@ desktop/target/release/bundle/macos/Mango.app/Contents/MacOS/mango-desktop --edi
 - The [host](../desktop/src/main.rs) starts with a bundled launcher. Its links request native pickers. Page code cannot supply a filesystem path or promote a review window to editing. The host registers no commands or remote [Tauri capabilities](https://v2.tauri.app/security/capabilities/).
 - The [session](../desktop/src/session.rs) starts a child with isolated Python imports and bytecode writes disabled. It sends the selected absolute path over stdin and accepts only a bounded, canonical loopback URL over stdout. The startup timeout is 15 seconds. The session address stays out of process arguments and logs.
 - The [child](../src/mango/desktop.py) starts a fresh [Studio server](../src/mango/studio.py) for that project. It binds to IPv4 loopback on an ephemeral port, uses a random 192-bit path token and validates Host and Origin. It serves recorded artifacts through existing integrity checks. Plain path requests expose no job endpoints.
-- Only an explicit edit request attaches the [desktop job service](../src/mango/desktop_jobs.py). Each session has its own write token and in-memory event journal. The project owns the durable checkpoint, conversation, candidates, evidence and archives. The CLI and desktop use the same writer lock. Every change rechecks the candidate or saved request under that lock. The host has no provider login or credential bridge.
-- The private webview permits navigation to the current session root and known artifact downloads. It denies new windows. The old service stays available until the replacement starts. Closing its control pipe requests shutdown. After two seconds the host terminates and reaps only its own unresponsive child. If a running service exits unexpectedly, Mango returns to the launcher.
+- Only an explicit edit or create request attaches the [desktop job service](../src/mango/desktop_jobs.py). Each session has its own write token and in-memory event journal. New destinations are validated without creating directories until submission, when `mkdir(exist_ok=False)` reserves the folder atomically. The project owns the durable checkpoint, conversation, candidates, evidence and archives. The CLI and desktop use the same writer lock. Every change rechecks the candidate or saved request under that lock. Provider login launches only the project's verified CLI command in the user's own terminal without capturing credentials or writing account state to disk or browser storage.
+- The private webview permits navigation to the current session root and known artifact downloads, prompting with a native Save dialog that rejects paths inside the active project folder. It denies new windows. The old service stays available until the replacement starts. Closing its control pipe requests shutdown. After two seconds the host terminates and reaps only its own unresponsive child. If a running service exits unexpectedly, Mango returns to the launcher.
 
 ### Local acceptance
 
