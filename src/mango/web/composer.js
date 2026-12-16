@@ -167,8 +167,35 @@ export function design({ openRun, current, setBusy, highlight, compare, choose }
   });
   // A reused localhost port may serve another project. Storage is optional in private tabs.
   let workspace;
+  // An incognito desktop window gets a new origin on every open. Only its bound
+  // service can persist draft text. Keep at most one save in flight.
+  let savedDraft, savingDraft = false;
+  async function syncDraft() {
+    if (savedDraft === undefined || savingDraft) return;
+    savingDraft = true;
+    try {
+      while (savedDraft !== input.value) {
+        const text = input.value;
+        const response = await fetch("jobs/draft", {
+          method: "POST", keepalive: true,
+          headers: { "Content-Type": "application/json", "X-Mango-Token": token },
+          body: JSON.stringify({ text, previous: savedDraft }),
+        });
+        if (!response.ok) throw new Error();
+        savedDraft = text;
+      }
+    } catch {
+      if (!input.disabled) {
+        status.textContent = "Draft saved in this window only";
+        status.hidden = false;
+      }
+    } finally {
+      savingDraft = false;
+    }
+  }
   function save(name, value) {
     if (!workspace) return;
+    if (name === "draft" && savedDraft !== undefined) return void syncDraft();
     const key = "mango:" + workspace + ":" + name;
     try {
       if (value) sessionStorage.setItem(key, JSON.stringify(value));
@@ -272,7 +299,8 @@ export function design({ openRun, current, setBusy, highlight, compare, choose }
     if (workspace && workspace !== data.workspace) throw new Error("Workspace changed");
     if (!workspace) {
       workspace = data.workspace;
-      const draft = restore("draft");
+      savedDraft = data.draft;
+      const draft = savedDraft ?? restore("draft");
       if (typeof draft === "string") input.value = draft;
       const records = restore("measurements");
       if (Array.isArray(records)) measurements = records.filter(item => typeof item?.line === "string");
@@ -323,7 +351,8 @@ export function design({ openRun, current, setBusy, highlight, compare, choose }
         display("Saving…", "", null);
       },
       retry: resend => display("Connection lost", "Retry", resend),
-      rejected(status) {
+      rejected(status, reason) {
+        if (reason === "provider") return display("Run mango providers in a terminal", "Back", edit);
         if (status === 409) return display("This design changed", "Refresh", reconnect);
         if (status === 400 || status === 413) {
           const message = payload.measurements ? "Check the measurements or remove them and retry." : "Try a shorter request";

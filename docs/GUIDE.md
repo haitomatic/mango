@@ -26,7 +26,7 @@ From a clone of this repository, `uv run mango` runs Mango without installing it
 | Mango can't find a provider | Run `mango providers` in the same shell. It checks installation, not sign-in. After installation restart Studio with the printed reopen command. In the terminal workspace Ctrl+P checks again. |
 | Work stopped | Resume a saved step. If you stopped before work began, Studio returns to the previous request or empty workspace. Check the request before resubmitting. |
 | A file is missing or changed | Reopen the intended project. If its inputs changed, build a fresh version and inspect it. Don't overwrite old evidence or approve a different version to clear the error. |
-| You opened the model but can't edit | A folder opens for inspection. Use the printed `mango studio --design ID` command for a managed project. Doodle has its own `--doodle ID` command. |
+| You opened the model but can't edit | On Mac, press **⌘E**. In browser Studio, use the printed `mango studio --design ID` command for a managed project. Doodle has its own `--doodle ID` command. |
 
 Unsent drafts are best effort in the current browser tab. A private window, a different local port or closing the tab can lose them. Save important text separately. Submitted designs are stored in the project.
 
@@ -96,7 +96,11 @@ If another tab changes the design, refresh and review the current version before
 
 ## Open a saved project on the Mac
 
-With the [local desktop preview](DESKTOP.md#open-a-saved-project-on-macos), open **Mango.app** and choose your project folder or its `plan.json` file. Use **⌘O** to switch folders. You can inspect the 3D model and play a saved run offline. Use browser Studio for new builds, changes and approvals.
+In the [local desktop app](DESKTOP.md#open-a-saved-project-on-macos), choose **Review project folder** to inspect the model and play recorded motion offline. You can also select the project's `plan.json`. Press **⌘O** to switch folders.
+
+Choose **Edit project…** for a design you started in the terminal, or press **⌘E** while reviewing it. If work stopped, select **Resume**. Otherwise, type a change under the model and choose **Update**. Inspect the new run in **Review** before approving it.
+
+To continue in the terminal, use `mango review PROJECT` for a finished design or `mango resume PROJECT` for a paused one. Replace `PROJECT` with the same folder. Closing the app stops active work. Reopening never starts a provider call on its own. Draft text is saved separately on this Mac. Recheck any reference measurements after reopening.
 
 ## Review without Studio
 

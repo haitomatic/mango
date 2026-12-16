@@ -12,28 +12,24 @@ class WorkflowAdapter:
     def candidate(self, project):
         return runner.snapshot(project).candidate
 
+    def checkpoint(self, project, state):
+        return state.get("attempt")
+
     def resumable(self, project, attempt):
         state = store.session(project)
         return (
             state.get("kind") in self.kinds
             and state.get("phase") in self.phases
-            and state.get("attempt") == attempt
+            and self.checkpoint(project, state) == attempt
             and (state["phase"] != "design" or state["attempts_left"] > 0)
         )
 
     def recover(self, project, job):
         state = store.session(project)
-        if state.get("kind") not in self.kinds or state.get("attempt") != job:
+        if state.get("kind") not in self.kinds:
             return None
-        result = runner.snapshot(project)
-        if not result.candidate:
-            return None
-        report = store.read_object(result.run / "report.json")
-        if report.get("attempt") != job:
-            return None
-        if state.get("phase") in self.phases:
-            workflow.finish_run(project, state, result)
-        return result.run.name
+        result = workflow.recover_run(project, state, job)
+        return result.run.name if result else None
 
     async def execute(self, project, job, command, progress):
         store.clean(project)
@@ -44,6 +40,11 @@ class WorkflowAdapter:
             state = store.session(project)
         else:
             state = self.prepare(project, command)
+        if state["kind"] in {"design", "revision"}:
+            if "inputs" not in state:
+                state["inputs"] = publication.digests(project)
+            state.setdefault("turns", workflow.conversation(state))
+            state.setdefault("replies", {})
         store.write_session(project, {**state, "attempt": job})
         try:
             result = await workflow.resume_locked(
@@ -115,18 +116,21 @@ class Design(WorkflowAdapter):
             if command.part:
                 selected_part(project, command.part)
         elif command.operation == "correct":
-            if (state.get("attempt") != command.target or state.get("phase") != "design"
-                    or state.get("inputs") != publication.digests(project)):
+            if (self.checkpoint(project, state) != command.target or state.get("phase") != "design"
+                    or not self.inputs_match(project, state)):
                 raise Conflict("The failed request has changed")
             if command.attempt:
                 answered_failure(project, command)
                 selected_part(project, command.part)
         elif command.operation == "resume":
             if state.get("phase") in {"design", "build"}:
-                if state.get("inputs") != publication.digests(project):
+                if not self.inputs_match(project, state):
                     raise Conflict("Project changed since the request was saved")
         elif command.operation in {"swap", "undo"}:
             board_change.prepare(project, command)
+
+    def inputs_match(self, project, state):
+        return state.get("inputs") == publication.digests(project)
 
     def prepare(self, project, command):
         if command.operation in {"swap", "undo"}:
@@ -161,7 +165,7 @@ class Design(WorkflowAdapter):
                 raise Conflict("Cannot revise this model in place")
             if part:
                 turn = f"{part['name']} · {turn}"
-        state["turns"] = [*previous.get("turns", []), turn]
+        state["turns"] = [*workflow.conversation(previous), turn]
         state["replies"] = previous.get("replies", {})
         if command.measurements:
             state["measurements"] = command.measurements

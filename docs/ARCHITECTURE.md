@@ -2,7 +2,7 @@
 
 The terminal and Studio advance the same request in `.mango.json`. The session records what Mango can safely do next. A numbered run records what Mango actually built and checked. Approval names one specific candidate from those runs.
 
-The [Tauri host](../desktop/src/main.rs) opens existing projects in a system webview. The [desktop child](../src/mango/desktop.py) runs the same read-only Studio server locally. See [session boundaries and local checks](DESKTOP.md#session-boundaries) before changing service privileges or process ownership.
+The [Tauri host](../desktop/src/main.rs) opens existing projects in a system webview. The [desktop child](../src/mango/desktop.py) serves read-only Studio by default. Choosing **Edit project** starts a separate local session bound to the selected folder. See [session boundaries and local checks](DESKTOP.md#session-boundaries) before changing service privileges or process ownership.
 
 ## Where to make changes
 
@@ -14,6 +14,7 @@ The [Tauri host](../desktop/src/main.rs) opens existing projects in a system web
 | Save a complete design across several files and resume an interrupted save | [publication.py](../src/mango/publication.py) | `test_integrity`, `test_inspection_cart` |
 | Run the build helper and check a candidate against the saved files | [runner.py](../src/mango/runner.py) | `test_runner`, `test_rebuild` |
 | Connect a Studio command to a request and recover a completed job | [jobs.py](../src/mango/jobs.py), [design_jobs.py](../src/mango/design_jobs.py) and [doodle_jobs.py](../src/mango/doodle_jobs.py) | `test_jobs`, `test_design_jobs`, `test_doodle_jobs`, `test_studio_jobs` |
+| Bind a desktop window to an existing project, reopen a CLI checkpoint and preserve draft text | [desktop.py](../src/mango/desktop.py), [desktop_jobs.py](../src/mango/desktop_jobs.py) and [session.rs](../desktop/src/session.rs) | `test_desktop`, `test_desktop_jobs`, `cargo test` |
 | Submit a build, follow progress and reconnect | [jobs.js](../src/mango/web/jobs.js), [composer.js](../src/mango/web/composer.js) and [studio.js](../src/mango/web/studio.js) | `jobs.test.mjs`, `test_studio_jobs` |
 | Load a version and present its result, history and evidence | [review.js](../src/mango/web/review.js), [review-views.js](../src/mango/web/review-views.js) and [studio.js](../src/mango/web/studio.js) | `review.test.mjs`, `review-views.test.mjs`, `test_web_studio` |
 | Select parts, control visibility and restore navigation | [inspection.js](../src/mango/web/inspection.js), [part-views.js](../src/mango/web/part-views.js) and [panels.js](../src/mango/web/panels.js) | `inspection.test.mjs` |
@@ -29,6 +30,8 @@ Use the owning module for new code. Existing imports such as `workflow.session` 
 ## Follow a request
 
 The CLI calls `workflow.resume`, which takes the project lock. Studio’s job service already owns that lock and calls `resume_locked`. Both paths use the same repair budget and build checks. Approval follows the same locking convention.
+
+Desktop editing uses an in-memory job journal for request retries and progress events. On reopen, `DesktopTransport` restores the current job from the project session and numbered runs. Older terminal requests without an attempt ID use a hash of the saved request and input digests. Opening the editor leaves the request untouched. Only an explicit command advances it. If a process exits after publishing a run, `workflow.recover_run` matches its recorded attempt and verified candidate before completing the conversation. A new request cannot silently replace a paused edit.
 
 | Saved phase | What happens next | Recovery rule |
 | --- | --- | --- |

@@ -90,7 +90,8 @@ class BoardChangeTests(unittest.IsolatedAsyncioTestCase):
         state = workflow.session(project)
         entry = state["replies"].pop("2")
         workflow.write_session(project, {**state, "phase": "build"})
-        self.assertEqual(Design().recover(project, job), second.run.name)
+        with workflow.locks.hold(project):
+            self.assertEqual(Design().recover(project, job), second.run.name)
         self.assertEqual(workflow.session(project)["replies"]["2"], entry)
         with self.assertRaises(Conflict):
             jobs.submit(Command("p", "stale", "swap", "2130", first.candidate, part="bridge"))

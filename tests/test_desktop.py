@@ -9,6 +9,7 @@ from http.client import HTTPConnection
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from mango import workflow
 from mango.desktop import project_root
 from test_web_studio import make_run
 
@@ -26,7 +27,7 @@ class DesktopTests(unittest.TestCase):
             cwd=self.root,
         )
         self.addCleanup(self.cleanup_child, child)
-        child.stdin.write(json.dumps(str(selection)).encode() + b"\n")
+        child.stdin.write(json.dumps(selection, default=str).encode() + b"\n")
         child.stdin.flush()
         return child
 
@@ -98,3 +99,33 @@ class DesktopTests(unittest.TestCase):
         self.assertEqual(child.wait(timeout=5), 0)
         self.assertTrue(child.stdout.read().startswith(b"http://127.0.0.1:"))
         self.assertEqual(child.stderr.read(), b"")
+
+    def test_edit_is_explicit_and_service_loss_preserves_the_cli_checkpoint(self):
+        project = workflow.demo(self.root / "paused")
+        marker = project / ".mango.json"
+        saved = marker.read_bytes()
+        selection = {"mode": "edit", "project": str(marker)}
+        for invalid in ({**selection, "mode": True}, {**selection, "extra": "path"}):
+            child = self.start(invalid)
+            self.assertEqual(child.stdout.readline(), b"unavailable\n")
+        with workflow.locks.hold(project):
+            self.assertEqual(self.start(selection).stdout.readline(), b"busy\n")
+        child = self.start(selection)
+        url = urlsplit(child.stdout.readline().decode().strip())
+        status, raw, _ = self.request(url, "jobs/session")
+        self.assertEqual(status, 200)
+        first = json.loads(raw)
+        child.kill()
+        child.wait(timeout=5)
+        with self.assertRaises(OSError):
+            self.request(url, "jobs/session")
+        replacement = self.start(selection)
+        reopened = urlsplit(replacement.stdout.readline().decode().strip())
+        data = json.loads(self.request(reopened, "jobs/session")[1])
+        self.assertNotEqual(first["token"], data["token"])
+        self.assertEqual(first["job"], data["job"])
+        self.assertEqual(json.loads(self.request(reopened, "jobs/" + data["job"])[1])["state"], "interrupted")
+        replacement.stdin.close()
+        self.assertEqual(replacement.wait(timeout=5), 0)
+        self.assertEqual(marker.read_bytes(), saved)
+        self.assertFalse((project / "runs").exists())

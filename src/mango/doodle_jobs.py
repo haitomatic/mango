@@ -5,7 +5,7 @@ import json
 from . import DOODLE, drive, interfaces, proposal, reference_drive, runner
 from . import project_store as store
 from .design_jobs import WorkflowAdapter
-from .jobs import Conflict, Paused
+from .jobs import Conflict, Paused, Rejection
 
 
 def _selected_plan(state, chosen):
@@ -15,12 +15,8 @@ def _selected_plan(state, chosen):
     return json.loads(files["plan.json"])
 
 
-class DriveConflict(Conflict):
-    """Only the reason code crosses the Studio boundary. Details may contain local data."""
-
-    def __init__(self, reason, detail):
-        super().__init__(detail)
-        self.reason = reason
+class DriveConflict(Rejection):
+    """A drive change that needs a different component or refreshed inputs."""
 
 
 class Doodle(WorkflowAdapter):

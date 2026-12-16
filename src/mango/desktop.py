@@ -1,11 +1,14 @@
-"""Read-only Studio child. The desktop host owns both ends of a private pipe pair."""
+"""One local Studio session. Only the native host can opt into editing."""
 
 import json
+import os
 import sys
 import threading
+from contextlib import ExitStack
 from pathlib import Path
 
-from . import studio
+from . import desktop_jobs, studio
+from .project_store import locks
 
 
 def project_root(selection):
@@ -20,15 +23,46 @@ def project_root(selection):
 
 
 def main():
+    with ExitStack() as resources:
+        return _serve(resources)
+
+
+def _editor_environment():
+    # The packaged interpreter uses -IB. Its helper processes need the same
+    # isolation from shell overrides and must leave the app bundle unchanged.
+    for key in (locks.INHERITED, "PYTHONHOME", "PYTHONPATH", "PYTHONPYCACHEPREFIX"):
+        os.environ.pop(key, None)
+    os.environ.update(PYTHONNOUSERSITE="1", PYTHONDONTWRITEBYTECODE="1")
+    paths = [p for p in os.get_exec_path() if os.path.isabs(p)]
+    if sys.platform == "darwin":
+        # Finder launches do not inherit a login shell's PATH.
+        paths.extend([str(Path.home() / ".local/bin"), "/opt/homebrew/bin", "/usr/local/bin"])
+    os.environ["PATH"] = os.pathsep.join(dict.fromkeys(paths))
+
+
+def _serve(resources):
     # One bounded JSON line selects the project. No path or session URL in diagnostics.
     control = sys.stdin.buffer
     try:
         line = control.readline(65536)
         if not line.endswith(b"\n"):
             return 1
-        project = project_root(json.loads(line))
-        service, url = studio.server(project)
-    except (ValueError, OSError, TypeError, RecursionError):
+        selection = json.loads(line)
+        trial = None
+        if isinstance(selection, dict) and set(selection) == {"mode", "project"} and selection["mode"] == "edit":
+            project = project_root(selection["project"])
+            _editor_environment()
+            trial = resources.enter_context(desktop_jobs.editing(project))
+        else:
+            project = project_root(selection)
+        service, url = studio.server(project, trial=trial)
+    except locks.Busy:
+        print("busy", flush=True)
+        return 1
+    except desktop_jobs.Unsupported:
+        print("unsupported", flush=True)
+        return 1
+    except (ValueError, OSError, TypeError, KeyError, RecursionError):
         print("unavailable", flush=True)
         return 1
 

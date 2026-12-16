@@ -1,7 +1,7 @@
 //! One child per project. Only the host holds the write end of its control pipe.
 use std::{
     io::{BufRead, BufReader, Read, Write},
-    path::Path,
+    path::{Path, PathBuf},
     process::{Child, ChildStdout, Command, Stdio},
     sync::mpsc,
     thread,
@@ -12,6 +12,8 @@ use tauri::Url;
 #[derive(Debug, PartialEq)]
 pub enum Failure {
     Project,
+    Unsupported,
+    Busy,
     Service,
 }
 
@@ -36,13 +38,18 @@ impl Drop for Process {
 pub struct Session {
     _process: Process,
     pub root: Url,
+    pub project: PathBuf,
+    pub editing: bool,
 }
 
 // Accept only the literal loopback address and path format produced by studio.server.
 fn endpoint(line: &str) -> Result<Url, Failure> {
     let raw = line.trim_end_matches(['\r', '\n']);
-    if raw == "unavailable" {
-        return Err(Failure::Project);
+    match raw {
+        "unavailable" => return Err(Failure::Project),
+        "unsupported" => return Err(Failure::Unsupported),
+        "busy" => return Err(Failure::Busy),
+        _ => {}
     }
     let url = Url::parse(raw).map_err(|_| Failure::Service)?;
     let port = url
@@ -86,9 +93,25 @@ pub fn allowed(root: &Url, target: &Url) -> bool {
         )
 }
 
+pub fn download(root: &Url, target: &Url, editing: bool) -> bool {
+    // Verified exports are generated in the current Studio page as object URLs.
+    allowed(root, target)
+        || (editing && target.scheme() == "blob" && target.origin() == root.origin())
+}
+
 impl Session {
-    pub fn open(python: &Path, project: &Path) -> Result<(Self, BufReader<ChildStdout>), Failure> {
-        let request = serde_json::to_vec(project).map_err(|_| Failure::Project)?;
+    pub fn open(
+        python: &Path,
+        project: &Path,
+        editing: bool,
+    ) -> Result<(Self, BufReader<ChildStdout>), Failure> {
+        let path = project.to_str().ok_or(Failure::Project)?;
+        let request = if editing {
+            serde_json::to_vec(&serde_json::json!({"mode": "edit", "project": path}))
+        } else {
+            serde_json::to_vec(path)
+        }
+        .map_err(|_| Failure::Project)?;
         if request.len() >= 65536 {
             return Err(Failure::Project);
         }
@@ -132,6 +155,8 @@ impl Session {
             Session {
                 _process: process,
                 root: root?,
+                project: project.to_owned(),
+                editing,
             },
             output,
         ))
@@ -148,6 +173,8 @@ mod tests {
     fn only_a_canonical_session_can_become_a_window() {
         assert!(endpoint(ROOT).is_ok());
         assert_eq!(endpoint("unavailable\n"), Err(Failure::Project));
+        assert_eq!(endpoint("unsupported\n"), Err(Failure::Unsupported));
+        assert_eq!(endpoint("busy\n"), Err(Failure::Busy));
         for invalid in [
             ROOT.replace("127.0.0.1", "localhost"),
             ROOT.replace("44123", "0"),
@@ -160,6 +187,17 @@ mod tests {
         ] {
             assert_eq!(endpoint(&invalid), Err(Failure::Service));
         }
+    }
+
+    #[test]
+    fn only_editor_downloads_can_use_local_blobs() {
+        let root = endpoint(ROOT).unwrap();
+        let export = Url::parse("blob:http://127.0.0.1:44123/resource").unwrap();
+        let other = Url::parse("blob:http://127.0.0.1:40000/resource").unwrap();
+        assert!(download(&root, &export, true));
+        assert!(!download(&root, &export, false));
+        assert!(!download(&root, &other, true));
+        assert!(!allowed(&root, &export));
     }
 
     #[test]

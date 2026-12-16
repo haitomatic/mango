@@ -6,16 +6,29 @@ M6.1 selected this architecture on 15 December 2026. On the test Mac, separating
 
 ## Open a saved project on macOS
 
-M6.2A is a local **read-only** Tauri 2 app. Open **Mango.app** and choose **Open project folder**, or select the project's `plan.json` file. The folder must contain a saved Studio run. A recorded failed attempt can also be inspected. You can reopen an existing version, orbit the model, inspect parts and play saved motion without an account or an internet connection.
+Open **Mango.app** and choose **Review project folder**, or select **Review a project file…** and choose `plan.json`. Review is read-only. You can inspect a recorded build or failure, orbit the model and play saved motion offline.
+
+Choose **Edit project…** to continue a design started in the CLI or Studio. A paused request can open before its first build. The window title shows **Editing**. Click **Resume** to continue the saved step or describe a change below a finished model. Use **Review** to check and approve a version. Mango saves the approved ZIP in the project's `releases` folder.
 
 | Action | Shortcut |
 | --- | --- |
 | Open or switch project folders | ⌘O |
 | Select a project file | ⇧⌘O |
+| Edit the project in review, or choose a folder to edit | ⌘E |
 | Close Review | Escape |
 | Quit and stop the local service | ⌘Q |
 
-Canceling either picker leaves your current project open. If a folder has no recorded build, choose a different folder or build it first in browser Studio. Editing, approvals, archive creation and sign-in remain in the existing workflows.
+Canceling a picker or selecting an unsupported project leaves the current project open. Custom Python models remain review-only. Generated designs support conversational changes. Doodle supports its existing demo actions, including component changes on compatible drive projects. Start new projects in the CLI or browser Studio.
+
+### Move between the app and the terminal
+
+1. Open the same folder in either tool. No import or copy is needed. Opening the editor never starts a provider request. If another writer has the folder, wait for it to finish or stop it first.
+2. **Stop**, quit or switch projects to interrupt a running job. Reopen with **Edit project…** and choose **Resume**, or run `mango resume PROJECT`. Saved replies proceed to publication or CAD without another provider call. A canceled request with no saved reply needs a new call.
+3. Run `mango review PROJECT` to check the current candidate. A stale update is refused. Refresh and check the latest design before retrying an edit.
+
+Prompt changes use the project's provider through its installed CLI. Check availability with `mango providers` and sign in through that CLI. Reopening saved runs, building a saved reply and verified exports work locally. A repair that requires a new design reply needs a provider.
+
+Unsent text is stored under `~/.mango/desktop/drafts/` by project path. A confirmed submission clears the corresponding text. Moving a project changes its draft key. Attachment receipts, selections and live progress events belong to the current session. Reconfirm measurements before submitting a restored draft.
 
 ## Build and run from a checkout
 
@@ -34,20 +47,22 @@ From the repository root, build the local app with the helper so it includes its
 open desktop/target/release/bundle/macos/Mango.app
 ```
 
-If `cargo tauri` is installed, omit `--tauri` and its path. The [bundle helper](../tools/build_desktop.py) builds a fresh wheel offline and stages a standalone interpreter, the standard library and Mango. It checks imports both before and after bundling. The local app measured 42.58 MiB. It reads previously generated geometry and motion, so it omits the CAD kernel and build dependencies included in the earlier size study. This is a development bundle for the build machine. Signing for distribution, notarization and other platforms remain open.
+If `cargo tauri` is installed, omit `--tauri` and its path. The [bundle helper](../tools/build_desktop.py) builds a fresh wheel offline, installs the locked dependencies with hash checks and checks that the packaged interpreter loads Mango, build123d and Pillow. The macOS development app measured 498.76 MiB with CAD support. The earlier review-only app measured 42.58 MiB. These are local app sizes before compression. Signing for distribution, notarization and other platforms remain open.
 
 For development, the debug binary can use the checkout’s `.venv`. The packaged release always uses its own interpreter. Run either command below with a project path to bypass the picker.
 
 ```sh
 cargo run --offline --locked --manifest-path desktop/Cargo.toml -- /path/to/project
 desktop/target/release/bundle/macos/Mango.app/Contents/MacOS/mango-desktop /path/to/project/plan.json
+desktop/target/release/bundle/macos/Mango.app/Contents/MacOS/mango-desktop --edit /path/to/project
 ```
 
 ### Session boundaries
 
-- The [host](../desktop/src/main.rs) starts with a bundled launcher. Its two links request native pickers. Page code cannot supply a filesystem path. The host registers no commands or remote [Tauri capabilities](https://v2.tauri.app/security/capabilities/).
+- The [host](../desktop/src/main.rs) starts with a bundled launcher. Its links request native pickers. Page code cannot supply a filesystem path or promote a review window to editing. The host registers no commands or remote [Tauri capabilities](https://v2.tauri.app/security/capabilities/).
 - The [session](../desktop/src/session.rs) starts a child with isolated Python imports and bytecode writes disabled. It sends the selected absolute path over stdin and accepts only a bounded, canonical loopback URL over stdout. The startup timeout is 15 seconds. The session address stays out of process arguments and logs.
-- The [child](../src/mango/desktop.py) starts a fresh [Studio server](../src/mango/studio.py) for that project. It binds to IPv4 loopback on an ephemeral port, uses a random 192-bit path token and validates Host and Origin. It serves recorded artifacts through existing integrity checks. It exposes no job or write endpoints.
+- The [child](../src/mango/desktop.py) starts a fresh [Studio server](../src/mango/studio.py) for that project. It binds to IPv4 loopback on an ephemeral port, uses a random 192-bit path token and validates Host and Origin. It serves recorded artifacts through existing integrity checks. Plain path requests expose no job endpoints.
+- Only an explicit edit request attaches the [desktop job service](../src/mango/desktop_jobs.py). Each session has its own write token and in-memory event journal. The project owns the durable checkpoint, conversation, candidates, evidence and archives. The CLI and desktop use the same writer lock. Every change rechecks the candidate or saved request under that lock. The host has no provider login or credential bridge.
 - The private webview permits navigation to the current session root and known artifact downloads. It denies new windows. The old service stays available until the replacement starts. Closing its control pipe requests shutdown. After two seconds the host terminates and reaps only its own unresponsive child. If a running service exits unexpectedly, Mango returns to the launcher.
 
 ### Local acceptance
@@ -55,15 +70,17 @@ desktop/target/release/bundle/macos/Mango.app/Contents/MacOS/mango-desktop /path
 ```sh
 cargo test --offline --locked --manifest-path desktop/Cargo.toml
 cargo clippy --offline --locked --manifest-path desktop/Cargo.toml --all-targets --all-features -- -D warnings
-.venv/bin/python tools/parallel_tests.py -j 3 test_desktop test_desktop_study test_web_studio test_studio_jobs
-cargo run --offline --locked --manifest-path desktop/Cargo.toml --features smoke -- /path/to/doodle/plan.json /path/to/power
+.venv/bin/python tools/parallel_tests.py -j 3 test_desktop test_desktop_jobs test_desktop_study test_web_studio test_studio_jobs
+cargo run --offline --locked --manifest-path desktop/Cargo.toml --features smoke -- /path/to/power --edit /path/to/power /path/to/cart
 ```
 
 Run the optional debug smoke test with two reviewable projects and keep the window visible. It checks the launcher, model loading, 40 keyboard turns, pixel coverage, Review focus and shutdown of the previous listener. A hidden window reports a skipped orbit. Repeat in the foreground before recording a rendering pass.
 
 On 16 December 2026, the visible native test passed on Doodle and Doodle Power. Both native panels opened and canceled. The bundled service served 17,899 and 288,439 faces respectively, plus recorded motion and STEP files. Neither project changed. Normal quit and forced host termination both left no child process. Interrupting the child separately returned the host to the launcher with a recovery message. The macOS app was exercised locally. Windows, Linux, mixed-display scaling and signed installation remain unverified.
 
-Before expanding project access, repeat with an invalid folder and a missing runtime. Confirm cancellation preserves the current view, failures expose no session address and reopening creates a fresh session.
+For M6.2B, the native smoke host with the packaged runtime drew the 288,439-face Power scene at 15 ms median and 17 ms p95 in both modes. The canvas measured 1792 × 850. This was one visible 40-turn run per mode with a different canvas size from M6.1. Use it as a regression check. The instrumented host is a debug build.
+
+The packaged service resumed an inspection cart, restored draft text after a restart, applied one edit and reopened the same run 002 in the CLI. Both provider replies came from a local fixture. On a separate Power copy, desktop and CLI matched candidate `006-f4a43ba0ff71`, controller input `inputs-8fccadb57ef9`, 61 verification files and the approved ZIP byte for byte. Repeat on disposable project copies. Check wrong-session tokens, stale edits, concurrent writers, process loss, restart after publication and the absence of new bytecode files inside the app.
 
 ## M6.1 comparison
 
