@@ -11,8 +11,8 @@ from pathlib import Path
 
 from . import board_change, drive, measurements, reference_drive, studio_release, workflow
 from . import project_store as store
-from .doodle_jobs import Doodle, DriveConflict
-from .jobs import Command, Conflict, Jobs
+from .doodle_jobs import Doodle
+from .jobs import Command, Conflict, Jobs, Rejection
 
 ID = r"[0-9a-f]{32}"
 LIMIT = 1024
@@ -21,11 +21,11 @@ LIMIT = 1024
 class Transport:
     """HTTP worker threads dispatch to the one loop that owns SQLite and the tasks."""
 
-    def __init__(self, loop, workspace, design):
+    def __init__(self, loop, workspace, design, *, project=None):
         self.design = design
         self.loop = loop
         self.workspace = workspace
-        self.project = workspace / "project"
+        self.project = project if project is not None else workspace / "project"
         self.measurement_key = secrets.token_bytes(32)
         self.token = secrets.token_urlsafe(32)
         self.closed = threading.Event()
@@ -68,7 +68,7 @@ class Transport:
             session = {"token": self.token, "job": self.jobs.latest_job()}
             if self.design:
                 state = store.session(self.project)
-                session["workspace"] = self.workspace.name
+                session["workspace"] = self.jobs.project_id
                 with suppress(ValueError, OSError, KeyError, TypeError):
                     slots = board_change.choices(self.project, state)
                     if slots:
@@ -77,7 +77,7 @@ class Transport:
                         change = state.get("board_change")
                         if change and change["operation"] == "swap" and session["job"] == state.get("attempt"):
                             session["undoBoard"] = state["attempt"]
-                session["turns"] = state.get("turns", [])
+                session["turns"] = workflow.conversation(state)
                 session["replies"] = state.get("replies", {})
                 try:
                     session["provider"] = workflow.provider_name(self.design.provider or state.get("provider"))
@@ -227,7 +227,7 @@ class Transport:
         if not isinstance(request, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", request):
             raise ValueError
         command = Command(
-            self.workspace.name, request, operation or "create",
+            self.jobs.project_id, request, operation or "create",
             prompt=prompt, base=base, target=target or "", part=part, attempt=attempt, check=check, measurements=records,
         )
         return {"job": self.jobs.submit(command)}
@@ -241,6 +241,8 @@ class Transport:
         reference_route = re.fullmatch(r"jobs/reference/(png|jpeg|step)", route) if self.design else None
         mime = "application/octet-stream" if reference_route else "application/json"
         limit = 16384 if self.design else LIMIT
+        if route == "jobs/draft" and self.design:
+            limit = 65536  # Two full drafts, including JSON escapes.
         if reference_route:
             from . import reference
 
@@ -275,7 +277,7 @@ class Transport:
                     return handler.reply(result, "application/zip", f"v{body['candidate'].split('-')[0]}.zip")
                 return handler.reply(json.dumps(result).encode())
             result = self.call(self.submit, route, body)
-        except DriveConflict as exc:
+        except Rejection as exc:
             handler.reply(json.dumps({"reason": exc.reason}).encode(), status=409)
         except (Conflict, store.locks.Busy):
             handler.send_error(409)
@@ -356,9 +358,9 @@ def managed(identifier=None, root=None, *, design=None, cad_dir=None, power=Fals
 
 
 @contextmanager
-def _running(workspace, design):
+def _running(workspace, design, *, transport_type=Transport, **options):
     loop = asyncio.new_event_loop()
-    transport = Transport(loop, workspace, design)
+    transport = transport_type(loop, workspace, design, **options)
     thread = threading.Thread(target=loop.run_forever, daemon=True)
     thread.start()
     try:

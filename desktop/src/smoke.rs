@@ -43,13 +43,18 @@ fn run(app: &AppHandle) -> Result<(), &'static str> {
     }
     wait_for(
         &window,
-        "document.querySelectorAll('main a').length === 2",
+        "!!document.querySelector('main a[href=\"/edit-project\"]')",
         "Missing project picker",
     )?;
     println!("Launcher loaded");
     let mut previous = None;
+    let mut editing = false;
     for path in projects {
-        open(app, Selection::Path(path.into()));
+        if path == "--edit" {
+            editing = true;
+            continue;
+        }
+        open(app, Selection::Path(path.into(), editing));
         for _ in 0..200 {
             if !app
                 .state::<Host>()
@@ -83,6 +88,13 @@ fn run(app: &AppHandle) -> Result<(), &'static str> {
             ),
             "Model unavailable",
         )?;
+        if editing {
+            wait_for(
+                &window,
+                "['design', 'doodle'].includes(document.documentElement.dataset.workspace)",
+                "Editing unavailable",
+            )?;
+        }
         if evaluate(&window, "document.hidden")? == "true" {
             // macOS suspends animation frames behind the lock screen. Still exercise the real controls.
             let focus = evaluate(
@@ -108,6 +120,7 @@ fn run(app: &AppHandle) -> Result<(), &'static str> {
                 r#"
             window.probe = "running";
             ({scene})(false).then(result => {{
+                window.orbit = {{faces: result.faces, canvas: result.canvas, drawMs: result.drawMs}};
                 window.probe = result.coverage > 0 && result.faces > 0 && result.focusRestored
                     && !result.hidden && result.drawMs.p50 > 0 ? "passed" : "failed";
             }}).catch(() => window.probe = "failed");
@@ -119,7 +132,10 @@ fn run(app: &AppHandle) -> Result<(), &'static str> {
             "window.probe === 'passed'",
             "Orbit or Review focus failed. Keep Studio visible.",
         )?;
-        println!("Verified model, orbit and Review focus");
+        println!(
+            "Verified model, orbit and Review focus {}",
+            evaluate(&window, "window.orbit")?
+        );
     }
     Ok(())
 }

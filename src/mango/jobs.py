@@ -19,6 +19,14 @@ class Conflict(ValueError):
     """Refresh the displayed state before issuing a new command."""
 
 
+class Rejection(Conflict):
+    """Only the reason code crosses the Studio boundary. Details may contain local data."""
+
+    def __init__(self, reason, detail):
+        super().__init__(detail)
+        self.reason = reason
+
+
 class Paused(RuntimeError):
     """The adapter retained a checkpoint for explicit retry. A message says what the retry finishes."""
 
@@ -69,7 +77,7 @@ class Adapter(Protocol):
 
 
 class Jobs:
-    def __init__(self, project_id: str, project: Path, journal: Path, adapter: Adapter):
+    def __init__(self, project_id: str, project: Path, journal: Path | str, adapter: Adapter):
         self.project_id = project_id
         self.project = project.resolve(strict=True)
         self.adapter = adapter
@@ -88,6 +96,22 @@ class Jobs:
             );
         """)
 
+    def restore(self, job, state, message, *, run=None):
+        """Expose a saved project checkpoint to a new session without scheduling it."""
+        if self.tasks or state not in {"interrupted", "completed", "failed"}:
+            raise Conflict("Cannot restore an active job")
+        if self.latest_job() == job:
+            current = self.status(job)
+            if (current.state, current.run) == (state, run):
+                return
+        with self.db:
+            # Internal receipts cannot collide with a client request ID.
+            self.db.execute(
+                "INSERT INTO commands VALUES (?, ?, '', 'checkpoint', ?, '')",
+                (self.project_id, "@" + uuid4().hex, job),
+            )
+            self._record(job, state, message, run=run)
+
     def latest_job(self) -> str | None:
         # A stop before execution writes no checkpoint. Keep the previous request
         # addressable (including a failed correction or a resumable parent).
@@ -95,7 +119,8 @@ class Jobs:
             """SELECT job FROM commands AS c
                WHERE project = ? AND operation != 'stop'
                AND NOT (
-                   EXISTS (SELECT 1 FROM events WHERE job = c.job AND state = 'interrupted')
+                   operation != 'checkpoint'
+                   AND EXISTS (SELECT 1 FROM events WHERE job = c.job AND state = 'interrupted')
                    AND NOT EXISTS (SELECT 1 FROM events WHERE job = c.job AND state = 'running')
                )
                ORDER BY c.rowid DESC LIMIT 1""",

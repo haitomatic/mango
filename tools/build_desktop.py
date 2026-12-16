@@ -1,4 +1,4 @@
-"""Build the local macOS review app using a standalone interpreter and a fresh Mango wheel."""
+"""Build the local macOS Studio app with an isolated, offline CAD runtime."""
 
 import argparse
 import json
@@ -8,14 +8,12 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
-from zipfile import ZipFile
 
 ROOT = Path(__file__).resolve().parents[1]
 DESKTOP = ROOT / "desktop"
 
 
 def stage_runtime(runtime, wheel):
-    # Review consumes recorded evidence. It needs neither a compiler nor the CAD kernel.
     base = Path(sys.base_prefix)
     version = f"python{sys.version_info.major}.{sys.version_info.minor}"
     if not (base / "BUILD").is_file() or version != "python3.12":
@@ -26,17 +24,30 @@ def stage_runtime(runtime, wheel):
     shutil.copytree(base / "lib" / version, stdlib,
                     ignore=shutil.ignore_patterns("site-packages", "__pycache__", "*.pyc"))
     shutil.copy2(base / "lib" / f"lib{version}.dylib", runtime / "lib")
-    with ZipFile(wheel) as package:
-        package.extractall(stdlib / "site-packages")
-    check_runtime(runtime)
+    packages = stdlib / "site-packages"
+    requirements = runtime.parent / "requirements.txt"
+    subprocess.run(["uv", "export", "--offline", "--frozen", "--no-dev", "--no-emit-project",
+                    "--output-file", requirements], cwd=ROOT, stdout=subprocess.DEVNULL, check=True)
+    subprocess.run(["uv", "pip", "install", "--offline", "--python", sys.executable, "--target", packages,
+                    "--link-mode", "copy", "--require-hashes", "-r", requirements],
+                   cwd=ROOT, check=True)
+    subprocess.run(["uv", "pip", "install", "--offline", "--python", sys.executable, "--target", packages,
+                    "--link-mode", "copy", "--no-deps", wheel], cwd=ROOT, check=True)
+    # No shell entry points or build-machine paths in the app resources.
+    shutil.rmtree(packages / "bin", ignore_errors=True)
+    for origin in packages.glob("*.dist-info/direct_url.json"):
+        origin.unlink()
+    check_runtime(runtime, load_cad=False)
 
 
-def check_runtime(runtime):
+def check_runtime(runtime, *, load_cad=True):
     subprocess.run([runtime / "bin/python3", "-IB", "-c",
                     "from mango import desktop, dimensions, motor_playback; "
-                    "import sys; from pathlib import Path; "
-                    "assert Path(desktop.__file__).is_relative_to(sys.prefix)"],
-                   check=True, cwd=runtime, timeout=60)
+                    "import sys; from pathlib import Path; from importlib.util import find_spec; "
+                    "assert all(Path(find_spec(m).origin).is_relative_to(sys.prefix) "
+                    "for m in ('mango', 'build123d', 'PIL')); "
+                    + ("import build123d, PIL.Image" if load_cad else "")],
+                   check=True, cwd=runtime, timeout=420)
 
 
 def build(cli):

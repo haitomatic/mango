@@ -29,7 +29,8 @@ struct Host {
 enum Selection {
     Folder,
     File,
-    Path(PathBuf),
+    Edit,
+    Path(PathBuf, bool),
 }
 
 fn home() -> Url {
@@ -74,7 +75,11 @@ fn message(window: &WebviewWindow, reason: Failure) {
         Failure::Project => {
             "Choose a Mango project folder with a saved build, or select its plan.json file."
         }
-        Failure::Service => "The local preview stopped. Reopen the project to try again.",
+        Failure::Unsupported => {
+            "Choose a saved Mango design or a paused request. Custom models open for review only."
+        }
+        Failure::Busy => "This project is being updated. Wait for it to finish, then try again.",
+        Failure::Service => "Studio stopped. Reopen the project to continue from its last save.",
     };
     rfd::MessageDialog::new()
         .set_parent(window)
@@ -107,6 +112,7 @@ fn lost(app: &AppHandle, root: Url) {
     drop(active);
     drop(closed);
     if let Some(window) = app.get_webview_window("main") {
+        let _ = window.set_title("Mango");
         let _ = window.navigate(home());
         message(&window, Failure::Service);
     }
@@ -121,11 +127,16 @@ fn open(app: &AppHandle, selection: Selection) {
         let Some(window) = app.get_webview_window("main") else {
             return;
         };
+        let editing = matches!(selection, Selection::Edit | Selection::Path(_, true));
         let path = match selection {
-            Selection::Path(path) => std::path::absolute(&path).ok(),
-            Selection::Folder => rfd::AsyncFileDialog::new()
+            Selection::Path(path, _) => std::path::absolute(&path).ok(),
+            Selection::Folder | Selection::Edit => rfd::AsyncFileDialog::new()
                 .set_parent(&window)
-                .set_title("Open a Mango project folder")
+                .set_title(if editing {
+                    "Edit a Mango project"
+                } else {
+                    "Open a Mango project folder"
+                })
                 .pick_folder()
                 .await
                 .map(|f| f.path().to_owned()),
@@ -143,9 +154,10 @@ fn open(app: &AppHandle, selection: Selection) {
         };
         let _ = window.set_title("Opening project…");
         let python = runtime(&app);
-        let started = tauri::async_runtime::spawn_blocking(move || Session::open(&python?, &path))
-            .await
-            .unwrap_or(Err(Failure::Service));
+        let started =
+            tauri::async_runtime::spawn_blocking(move || Session::open(&python?, &path, editing))
+                .await
+                .unwrap_or(Err(Failure::Service));
         let _ = app.run_on_main_thread(move || {
             let host = window.state::<Host>();
             let opened = started.and_then(|(session, mut output)| {
@@ -160,8 +172,12 @@ fn open(app: &AppHandle, selection: Selection) {
                 });
                 Ok(())
             });
-            let reviewing = host.active.lock().unwrap().is_some();
-            let _ = window.set_title(if reviewing { "Mango Studio" } else { "Mango" });
+            let title = match host.active.lock().unwrap().as_ref() {
+                Some(s) if s.editing => "Mango Studio — Editing",
+                Some(_) => "Mango Studio — Review",
+                None => "Mango",
+            };
+            let _ = window.set_title(title);
             if let Err(reason) = opened {
                 message(&window, reason);
             }
@@ -184,6 +200,8 @@ fn navigate(app: &AppHandle, target: &Url) -> bool {
         open(app, Selection::Folder);
     } else if target == &base.join("open-file").unwrap() {
         open(app, Selection::File);
+    } else if target == &base.join("edit-project").unwrap() {
+        open(app, Selection::Edit);
     }
     false
 }
@@ -203,13 +221,25 @@ fn menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
         true,
         Some("CmdOrCtrl+Shift+O"),
     )?;
+    let manage = MenuItem::with_id(
+        app,
+        "edit-project",
+        "Edit Project",
+        true,
+        Some("CmdOrCtrl+E"),
+    )?;
     let projects = SubmenuBuilder::new(app, "File")
-        .items(&[&folder, &file])
+        .items(&[&folder, &file, &manage])
         .separator()
         .close_window()
         .build()?;
     let edit = SubmenuBuilder::new(app, "Edit")
+        .undo()
+        .redo()
+        .separator()
+        .cut()
         .copy()
+        .paste()
         .select_all()
         .build()?;
     let window = SubmenuBuilder::new(app, "Window")
@@ -242,6 +272,14 @@ fn main() {
         .on_menu_event(|app, event| match event.id().as_ref() {
             "folder" => open(app, Selection::Folder),
             "file" => open(app, Selection::File),
+            "edit-project" => {
+                let host = app.state::<Host>();
+                let selection = match host.active.lock().unwrap().as_ref() {
+                    Some(s) if !s.editing => Selection::Path(s.project.clone(), true),
+                    _ => Selection::Edit,
+                };
+                open(app, selection);
+            }
             _ => {}
         })
         .setup(|app| {
@@ -263,7 +301,9 @@ fn main() {
                         .lock()
                         .unwrap()
                         .as_ref()
-                        .is_some_and(|session| session::allowed(&session.root, &url)),
+                        .is_some_and(|session| {
+                            session::download(&session.root, &url, session.editing)
+                        }),
                     _ => true,
                 })
                 .build()?
@@ -271,8 +311,19 @@ fn main() {
             #[cfg(all(feature = "smoke", debug_assertions))]
             smoke::start(app.handle().clone());
             #[cfg(not(all(feature = "smoke", debug_assertions)))]
-            if let Some(path) = std::env::args_os().nth(1) {
-                open(app.handle(), Selection::Path(path.into()));
+            {
+                let mut args = std::env::args_os().skip(1);
+                if let Some(first) = args.next() {
+                    if first == "--edit" {
+                        open(
+                            app.handle(),
+                            args.next()
+                                .map_or(Selection::Edit, |p| Selection::Path(p.into(), true)),
+                        );
+                    } else {
+                        open(app.handle(), Selection::Path(first.into(), false));
+                    }
+                }
             }
             Ok(())
         })

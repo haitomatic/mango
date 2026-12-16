@@ -103,7 +103,7 @@ def publish(project, state):
         state["circuit_files"] = {name: store.text_digest(files[name]) for name in circuit.FILES.values()}
     elif "circuit" in payload:
         state.pop("circuit_files", None)
-    if "attempt" in state:
+    if "attempt" in state or "inputs" in state:
         state["inputs"] = digests(project)
     for key in ("response", "before", "seed", "measurements"):
         state.pop(key, None)

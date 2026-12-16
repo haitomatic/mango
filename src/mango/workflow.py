@@ -13,13 +13,14 @@ Every step is safe to repeat after an interruption. Only one process changes a p
 import os
 import shutil
 from dataclasses import dataclass
+from uuid import uuid4
 
 from . import DOODLE, circuit, design_contract, geometry, providers, runner
 from .design_contract import CONTRACT, criteria, instructions, parse, records, redact, scrub
 from .project_store import (
     ATTEMPTS, COMPILER, DESIGN_PHASES, LEGACY_COMPILERS, PENDING, SAVED, SESSION_FORMAT, STATE, TEMP,
     clean, compiler_digest, compilers, design, editable, file_digest, intent_file, locks, pending,
-    projects, require_lock, reserve, retain, schema, session, text_digest, upgrade, write, write_session,
+    projects, read_object, require_lock, reserve, retain, schema, session, text_digest, upgrade, write, write_session,
 )
 from .publication import digests, publish, targets
 
@@ -84,6 +85,8 @@ def prepare_revision(revise, state, *, part=None):
         state["focus"] = part["id"]
     state.update(kind="revision", intent=intent_file(revise).rstrip() + "\n\n" + turn)
     if editable(revise, current):
+        if current.get("phase") == "build" or (current.get("phase") == "design" and current["attempts_left"]):
+            raise ValueError("An edit is unfinished. Run mango resume or mango discard before revising.")
         if current.get("circuit_files"):
             state["circuit_files"] = current["circuit_files"]
         if current.get("compiler"):
@@ -98,15 +101,28 @@ def begin(prompt, provider=None, model=None, destination=None, revise=None, *, b
         with locks.hold(revise):
             previous = prepare_revision(revise, state)
             if previous is None:
-                write_session(revise, state)
+                _save_request(revise, state, session(revise))
                 return revise
         # Keep custom Python projects intact. Seed a new design from their brief and plan.
         state["seed"] = previous
         project = reserve(revise.name + " revision", destination)
     else:
         project = reserve(prompt, destination)
-    write_session(project, state)
+    _save_request(project, state, {})
     return project
+
+
+def conversation(state):
+    """Older CLI projects saved just the most recent request."""
+    if "turns" in state:
+        return state["turns"]
+    return [state["request"]] if state.get("request") else []
+
+
+def _save_request(project, state, previous):
+    state.update(turns=[*conversation(previous), state["request"]],
+                 replies=previous.get("replies", {}), inputs=digests(project))
+    write_session(project, state)
 
 
 def demo(destination=None, cad_dir=None, *, power=False, motor=None, board="2130"):
@@ -135,7 +151,38 @@ def demo(destination=None, cad_dir=None, *, power=False, motor=None, board="2130
 async def resume(project, emit=print, provider=None, model=None, *, observe=None, backend=providers):
     with locks.hold(project):
         clean(project)
-        return await resume_locked(project, emit, provider, model, observe=observe, backend=backend)
+        state = session(project)
+        attempt = state.get("attempt")
+        drive = None
+        if attempt and state.get("kind") == "demo" and state.get("change"):
+            from .doodle_jobs import Doodle
+
+            drive = Doodle()
+            if drive.recover(project, attempt):
+                return runner.snapshot(project)
+        elif attempt and state.get("phase") in PENDING:
+            if result := recover_run(project, state, attempt):
+                return result
+            if state["phase"] in {"design", "build"} and state.get("inputs") != digests(project):
+                raise ValueError("Project changed since the request was saved.")
+        result = await resume_locked(project, emit, provider, model, attempt=attempt, observe=observe, backend=backend)
+        if drive:
+            drive.settle(project, attempt, result.run.name)
+        return result
+
+
+def recover_run(project, state, attempt):
+    """Close the gap between a published run and its conversation save, once."""
+    require_lock(project)
+    if not attempt or state.get("attempt") != attempt:
+        return None
+    result = runner.snapshot(project)
+    if not result.candidate or read_object(result.run / "report.json").get("attempt") != attempt:
+        return None
+    if state.get("phase") in PENDING:
+        finish_run(project, state, result)
+        result.pending = ""
+    return result
 
 
 async def _resume_demo(project, state, emit, stage, attempt):
@@ -225,6 +272,8 @@ async def _design_once(project, state, draft, *, backend, emit, stage, notify):
         _retry(project, state, f"Invalid design. {exc}", emit)
         return
     draft.check_unchanged(project, state, before, expected)
+    # CLI builds need the same crash recovery as jobs started in Studio.
+    state.setdefault("attempt", uuid4().hex)
     state.update(phase="publish", response=payload, before=before)
     write_session(project, state)  # From here the reply survives any interruption.
     publish(project, state)
@@ -272,7 +321,7 @@ async def resume_locked(
             stage("cad")
             notify("build")
             result = await runner.run(
-                project, emit=emit, locked=True, attempt=attempt, recipe_only=bool(attempt)
+                project, emit=emit, locked=True, attempt=attempt or state.get("attempt"), recipe_only=bool(attempt)
             )
         except RuntimeError as exc:
             notify("build_failed")
