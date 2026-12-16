@@ -259,8 +259,10 @@ fn menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     let projects = SubmenuBuilder::new(app, "File")
         .items(&[&create, &folder, &file, &manage])
         .separator()
-        .close_window()
-        .build()?;
+        .close_window();
+    #[cfg(not(target_os = "macos"))]
+    let projects = projects.quit();
+    let projects = projects.build()?;
     let edit = SubmenuBuilder::new(app, "Edit")
         .undo()
         .redo()
@@ -294,6 +296,10 @@ fn menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
 }
 
 fn main() {
+    if matches!(std::env::args().nth(1).as_deref(), Some("--version" | "-V")) {
+        println!("mango-desktop {}", env!("CARGO_PKG_VERSION"));
+        return;
+    }
     #[cfg(not(debug_assertions))]
     std::panic::set_hook(Box::new(|_| {
         eprintln!("Mango stopped unexpectedly.");

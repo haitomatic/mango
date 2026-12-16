@@ -576,3 +576,19 @@ class DesktopCreateTests(unittest.TestCase):
             self.assertEqual(winner_call("jobs/" + winner_job)[1]["state"], "completed")
             self.assertEqual(runner.snapshot(dest).run.name, "001")
             self.generate.assert_awaited_once()
+
+    def test_deep_unicode_project_path_creates_approves_and_matches_cli(self):
+        nested = self.root / "Mángo Rélease" / ("nested-folder-" + "a" * 40) / ("project-space-" + "b" * 40)
+        nested.mkdir(parents=True)
+        dest = nested / "Róbot Prøtotype 01"
+        with desktop_jobs.creating(dest) as creator, api(dest, creator) as call:
+            status, created = call("jobs", {"request": "deep-1", "prompt": BRIEF})
+            self.assertEqual(status, 202)
+            call(f"jobs/{created['job']}/events")
+            candidate = call("latest/summary")[1]["candidate"]
+            self.assertEqual(call("jobs/approve", {"candidate": candidate}), (200, {"candidate": candidate}))
+            status, bundle = call("jobs/bundle", {"candidate": candidate})
+            self.assertEqual(status, 200)
+        snap = runner.snapshot(dest)
+        self.assertEqual((snap.status, snap.candidate), ("approved", candidate))
+        self.assertEqual(snap.archive.read_bytes(), bundle)

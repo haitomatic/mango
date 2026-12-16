@@ -43,14 +43,18 @@ cargo fetch --locked --manifest-path desktop/Cargo.toml
 npm install --prefix .local-tools/tauri --no-fund --no-audit @tauri-apps/cli@2.13.1
 ```
 
-From the repository root, build the local app with the helper so it includes its private runtime.
+From the repository root, build the local app with the helper so it includes its private runtime and writes a verifiable release manifest (`Mango.app.release.json` on macOS).
 
 ```sh
-.venv/bin/python -I tools/build_desktop.py --tauri .local-tools/tauri/node_modules/.bin/tauri
+uv build --offline --out-dir /tmp/mango-dist
+.venv/bin/python -I tools/build_desktop.py \
+  --tauri .local-tools/tauri/node_modules/.bin/tauri \
+  --wheel /tmp/mango-dist/mango_robotics-0.3.0-py3-none-any.whl \
+  --sdist /tmp/mango-dist/mango_robotics-0.3.0.tar.gz
 open desktop/target/release/bundle/macos/Mango.app
 ```
 
-If `cargo tauri` is installed, omit `--tauri` and its path. The [bundle helper](../tools/build_desktop.py) builds a fresh wheel offline, installs the locked dependencies with hash checks and checks that the packaged interpreter loads Mango, build123d and Pillow. The macOS development app measured 498.76 MiB with CAD support. The earlier review-only app measured 42.58 MiB. These are local app sizes before compression. Signing for distribution, notarization and other platforms remain open.
+If `cargo tauri` is installed, omit `--tauri` and its path. Omit `--wheel` and `--sdist` to build them in a temporary staging folder automatically. Use `--bundles` to override the default target (`app` on macOS, `deb` on Linux, `nsis` on Windows). The [bundle helper](../tools/build_desktop.py) verifies version parity across `pyproject.toml`, `desktop/Cargo.toml` and `desktop/tauri.conf.json`, inspects the wheel and source archive, installs locked dependencies with hash checks into an isolated standalone Python 3.12 runtime, strips bytecode caches, checks that the packaged interpreter loads Mango, build123d and Pillow, hashes every regular file in the bundle, and inspects real signing status (`codesign` / `spctl` on macOS, `unsigned` elsewhere). The macOS arm64 development app measured 498.16 MiB across 15,149 regular files (`manifest_sha256` `2bf9ab3e1dc7...`, `signing=unsigned`). The earlier review-only app measured 42.58 MiB. These are local app sizes before compression. Signing for distribution, notarization, Linux and Windows remain open.
 
 For development, the debug binary can use the checkout’s `.venv`. The packaged release always uses its own interpreter. Run either command below with a project path to bypass the picker.
 
@@ -59,6 +63,7 @@ cargo run --offline --locked --manifest-path desktop/Cargo.toml -- /path/to/proj
 desktop/target/release/bundle/macos/Mango.app/Contents/MacOS/mango-desktop /path/to/project/plan.json
 desktop/target/release/bundle/macos/Mango.app/Contents/MacOS/mango-desktop --edit /path/to/project
 desktop/target/release/bundle/macos/Mango.app/Contents/MacOS/mango-desktop --new /path/to/new-project
+desktop/target/release/bundle/macos/Mango.app/Contents/MacOS/mango-desktop --version
 ```
 
 ### Session boundaries
@@ -74,9 +79,30 @@ desktop/target/release/bundle/macos/Mango.app/Contents/MacOS/mango-desktop --new
 ```sh
 cargo test --offline --locked --manifest-path desktop/Cargo.toml
 cargo clippy --offline --locked --manifest-path desktop/Cargo.toml --all-targets --all-features -- -D warnings
-.venv/bin/python tools/parallel_tests.py -j 3 test_desktop test_desktop_jobs test_desktop_study test_web_studio test_studio_jobs
+.venv/bin/python tools/parallel_tests.py -j 3 test_desktop test_desktop_jobs test_desktop_release test_desktop_study test_web_studio test_studio_jobs
 cargo run --offline --locked --manifest-path desktop/Cargo.toml --features smoke -- /path/to/power --edit /path/to/power /path/to/cart
 ```
+
+### Per-platform release verification (M6.3)
+
+Verify a built bundle in an isolated clean account directory outside the checkout before shipping a platform release:
+
+```sh
+.venv/bin/python tools/desktop_release.py verify \
+  desktop/target/release/bundle/macos/Mango.app \
+  desktop/target/release/bundle/macos/Mango.app.release.json \
+  /tmp/mango-dist/mango_robotics-0.3.0-py3-none-any.whl \
+  --report benchmarks/results/desktop-macos-m63.json
+
+.venv/bin/python tools/desktop_release.py qualify \
+  benchmarks/results/desktop-macos-m63.json \
+  --wheel /tmp/mango-dist/mango_robotics-0.3.0-py3-none-any.whl \
+  --require-signed
+```
+
+The [release verifier](../tools/desktop_release.py) runs nine isolated steps against the packaged runtime with a clean `HOME` and local fixture provider: clean install with integrity + native `--version` check, new project creation and approval inside a deep Unicode path (requiring zero mutations or bytecode inside the app bundle), atomic upgrade to a distinct verified v2 bundle, refusal of a tampered update before touching v2, automatic rollback after a simulated post-swap startup failure, explicit rollback to v1, clean uninstall preserving user projects, isolated CLI wheel reopen and `mango verify` parity on candidate/manifest/archive SHA-256 digests, and `mango studio` browser fallback after uninstall.
+
+On 16 December 2026, macOS arm64 (Darwin 25.6.0, Python 3.12.8) passed all 9 steps ([desktop-macos-m63.json](../benchmarks/results/desktop-macos-m63.json)): `Mango.app` (0.3.0, 498.16 MiB, 15,149 files, bundle manifest `2bf9ab3e1dc7...`, `signing=unsigned`, `gatekeeper=rejected`) matched the isolated CLI wheel (`da05ce4f97a3...`) on candidate `001-3358777365f2`, run manifest `3358777365f2...` and approved archive `1f8413555dd3...`, and `mango studio` served the approved project after uninstall. Running `qualify --require-signed` reports `status: "blocked"` with `Darwin: passed`, `Linux: untested`, `Windows: untested`, plus unsigned and unnotarized macOS blockers. Browser Studio (`mango studio`) remains available independently on every platform.
 
 Run the optional debug smoke test with two reviewable projects and keep the window visible. It checks the launcher, model loading, 40 keyboard turns, pixel coverage, Review focus and shutdown of the previous listener. A hidden window reports a skipped orbit. Repeat in the foreground before recording a rendering pass.
 
@@ -153,7 +179,7 @@ Use `--inspect` for hands-on exploration and close each window to continue. Use 
 
 ## Next steps
 
-1. **M6.2B, project continuity.** Keep read-only review available. Add an explicit managed session using the same job operations, project locks and evidence checks as browser Studio. Restore a paused CLI job and compare its resulting candidate and evidence in the terminal. Race two edits against one version and require exactly one successful write.
-2. **Recovery.** Preserve the user's draft through service interruption, cancellation and restart. Test file dialogs, Unicode and long paths, mixed display scaling, offline launch and process cleanup with the packaged host on each platform.
-3. **Portability.** Repeat the dense scene, memory and package measurements natively. Investigate image or focus differences and sustained Power p95 draws over the proposed 33 ms budget. Keep browser Studio available while resolving gaps.
-4. **Release.** Re-run [native qualification](GUIDE.md#qualify-a-software-release) on the same release wheel and reference archives. The previous wheel still lacks Linux and Windows reports. Verify clean install, update, rollback, uninstall and project preservation separately on each platform.
+1. **Interactive clean-account GUI checks.** Exercise the native **New design…**, **Edit project…**, and export Save dialogs interactively on a clean user account, including mixed-display scaling and real provider terminal sign-in flows.
+2. **Native Linux and Windows builds.** Build and verify the `deb` and `nsis` desktop bundles natively with `tools/build_desktop.py` and `tools/desktop_release.py verify`, and repeat the dense scene, memory and package comparisons natively. Investigate image or focus differences and sustained Power p95 draws over the proposed 33 ms budget. Keep browser Studio available while resolving gaps.
+3. **Code signing and notarization.** Sign and notarize macOS (`Developer ID` + Gatekeeper acceptance), sign Windows and Linux artifacts, and re-run `tools/desktop_release.py qualify --require-signed` across all three platforms using the same release wheel.
+4. **Release qualification.** Re-run [native qualification](GUIDE.md#qualify-a-software-release) on the same release wheel and reference archives across macOS, Linux and Windows before claiming multi-platform release readiness.

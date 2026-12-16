@@ -37,6 +37,8 @@ def _editor_environment():
     if sys.platform == "darwin":
         # Finder launches do not inherit a login shell's PATH.
         paths.extend([str(Path.home() / ".local/bin"), "/opt/homebrew/bin", "/usr/local/bin"])
+    elif sys.platform.startswith("linux"):
+        paths.append(str(Path.home() / ".local/bin"))
     os.environ["PATH"] = os.pathsep.join(dict.fromkeys(paths))
 
 
