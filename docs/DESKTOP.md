@@ -95,7 +95,7 @@ desktop/target/release/bundle/macos/Mango.app/Contents/MacOS/mango-desktop --ver
 ```sh
 cargo test --offline --locked --manifest-path desktop/Cargo.toml
 cargo clippy --offline --locked --manifest-path desktop/Cargo.toml --all-targets --all-features -- -D warnings
-.venv/bin/python tools/parallel_tests.py -j 3 test_desktop test_desktop_jobs test_desktop_release test_desktop_installers test_desktop_native test_desktop_signing test_desktop_study
+.venv/bin/python tools/parallel_tests.py -j 3 test_desktop test_desktop_jobs test_desktop_release test_desktop_installers test_desktop_native test_desktop_signing test_desktop_upgrade test_desktop_account test_desktop_displays test_desktop_study
 cargo run --offline --locked --manifest-path desktop/Cargo.toml --features smoke -- /path/to/power --edit /path/to/power /path/to/cart
 ```
 
@@ -103,7 +103,7 @@ cargo run --offline --locked --manifest-path desktop/Cargo.toml --features smoke
 
 Use a new folder outside the checkout. The [release verifier](../tools/desktop_release.py) starts its own loopback service with a local fixture executable and a disposable home. It checks nine steps.
 
-1. Install the verified app into a private directory and check its exact version.
+1. Install the verified app into a private directory. Check that the native executable and its private Python package both match the release version.
 2. Create and approve a project under a deep Unicode path. Record the run manifest, STEP, ZIP and offline HTML hashes. Check that the installed app stayed unchanged.
 3. Swap in a verified copy. Unsigned builds use a marker. Signed builds preserve the seal and track which directory is active.
 4. Reject a tampered update before the swap.
@@ -191,18 +191,18 @@ Use the exact file printed by the build helper. For arm64 the installer name end
 
 The [installer helper](../tools/desktop_installers.py) extracts Debian packages under a temporary prefix without running maintainer scripts or changing the package database. On Windows it runs the [per-user installer](../desktop/installer.nsi) silently in a new folder, runs the uninstaller and checks for leftovers. Both protocols compare installed files with the staged application, then check them again against the release manifest during verification. The interactive command repeats installation and opens the [picker exercise](#native-save-checks-m63a). Keep the lifecycle and native reports together for each host.
 
-Run the [qualification check](../tools/desktop_qualification.py) against the six reports after copying them into one evidence directory. For distribution, supply the independent [publisher policy](#signing-and-release-readiness-m63c) in `$policy`. For a development check omit both `--trust` and `--require-signed`.
+Run the [qualification check](../tools/desktop_qualification.py) against all six reports after copying them into one evidence directory. The following example is for development. For signed distribution, follow the [publisher checks](#distribution-checks) and [upgrade procedure](#upgrades-and-rollback-m63d).
 
 ```sh
 .venv/bin/python -IB tools/desktop_release.py qualify \
   mac/desktop-release-report.json linux/desktop-release-report.json windows/desktop-release-report.json \
   --native mac/native-exports.json --native linux/native-exports.json --native windows/native-exports.json \
-  --wheel dist/mango_robotics-0.3.0-py3-none-any.whl --require-signed --trust "$policy"
+  --wheel dist/mango_robotics-0.3.0-py3-none-any.whl
 ```
 
 Exit code 1 means blocked. Every OS needs one complete lifecycle and its own matching native report. Version and wheel must agree across hosts. The installed payload, installer, architecture, candidate and three export digests must agree within each host. Earlier reports without the new checksums remain readable and need a rerun.
 
-Before distribution, repeat under clean OS accounts. Check real package registration, launcher behavior, upgrade and removal on disposable machines. Repeat the dense scene and mixed-display tests and collect signing evidence separately.
+Before distribution, run the [clean-account check](#clean-account-installation-m63e) on each host. Repeat the dense scene and mixed-display tests and collect signing evidence separately.
 
 ### Signing and release readiness (M6.3C)
 
@@ -246,9 +246,102 @@ Keep private keys, passphrases, account credentials and signing profiles out of 
 3. On Windows, prepare SignTool, PowerShell and NSIS with `!uninstfinalize` support. Sign the host, uninstaller and setup executable with the same certificate. Verify the installer before it runs and both installed executables before launching Mango. Missing timestamps and unexpected certificate thumbprints block the release.
 4. On Linux, keep the detached `.deb.sig` beside the package. OpenSSH verifies the exact package bytes using the pinned public key and the `mango-desktop-release` namespace before extraction. APT repository signing is outside this check.
 5. Repeat the lifecycle and native Save checks with `--trust POLICY` on **both** commands. Keep `--offline` on Linux. Mac and Windows require a separate connected release session for trust assessment. Preserve the complete evidence pair from each host.
-6. Run the six-report qualification command above. Require `distribution_ready: true`, a clean shared revision and three passing signatures. The check compares trusted local reports offline. It cannot authenticate reports supplied by an untrusted party. Keep the signed artifacts, policy, wheel, manifests and paired reports together in the release record.
+6. Collect [clean-account evidence](#clean-account-installation-m63e) and the [Mac display round trip](#macos-display-verification-m63f), then run [signed qualification](#upgrades-and-rollback-m63d). Require `distribution_ready: true`, a clean shared revision and three passing signatures. The check compares trusted local reports offline. It cannot authenticate reports supplied by an untrusted party. Keep signed artifacts, policy, wheels, manifests, approved fixtures and reports together in the release record.
 
-The sealed-copy test proves replacement and rollback of the same signed build. A version-to-version upgrade, actual system installation and mixed-display acceptance still need separate evidence.
+### Upgrades and rollback (M6.3D)
+
+The nine-step lifecycle swaps copies of one build. The [upgrade check](../tools/desktop_upgrade.py) opens a copy of a previously approved project with two distinct builds on the same OS and architecture. Use this before shipping an update. Keep the old workspace from `verify`, including `desktop-release-report.json` and `Projects/`. Keep each app or installer beside its own `.release.json` in a separate directory.
+
+For an offline rehearsal, set `previous` and `target` to the two artifact paths, and `old_work` to the previous verification workspace. Choose a fresh output path outside those directories.
+
+```sh
+.venv/bin/python -IB tools/desktop_upgrade.py "$previous" "$target" "$old_work" \
+  --offline --report upgrade.json
+```
+
+The check uses a private application directory and a disposable home. It never submits a prompt. Each restart opens a fresh packaged service and checks the approved candidate, STEP and ZIP bytes, and every project file except the process ID in `.mango/lock`. The service must still return a nonempty offline HTML export. Its viewer may change between versions.
+
+| Checkpoint | Expected result |
+| --- | --- |
+| Baseline | The previous app opens the approved project and saves an unsent multiline draft. |
+| Automatic rollback | The new executable passes its version check. A deliberate failure restores the original directory and draft. An unexpected startup error fails the check. |
+| Upgrade | The new version reads the draft and saves an edit. |
+| Manual rollback | The previous version reads the edit. |
+| Reinstall the update | The new version recovers the same edit from disk. |
+| Uninstall | The app, backup and receipt are gone. The project and draft files remain intact. |
+
+For distribution, repeat on each native host with `--trust "$policy"` for both versions. Retain `--offline` on Linux. Mac and Windows require an authorized connected session for distribution trust checks. Supply one upgrade report per OS and the original previous wheel to the offline audit.
+
+```sh
+.venv/bin/python -IB tools/desktop_release.py qualify \
+  mac/desktop-release-report.json linux/desktop-release-report.json windows/desktop-release-report.json \
+  --native mac/native-exports.json --native linux/native-exports.json --native windows/native-exports.json \
+  --account mac/account.json --account linux/account.json --account windows/account.json \
+  --mac-displays mac/displays.json \
+  --wheel "$wheel" --require-signed --trust "$policy" \
+  --previous-wheel "$previous_wheel" \
+  --upgrade mac/upgrade.json --upgrade linux/upgrade.json --upgrade windows/upgrade.json
+```
+
+Only for the first public desktop release, replace `--previous-wheel` and all `--upgrade` arguments with `--first-release`. The audit records `first-release` separately from a passed upgrade. Missing, mixed or stale evidence blocks subsequent releases. A failed rehearsal writes no report.
+
+**Local result.** The [Mac upgrade rehearsal](../benchmarks/results/desktop-macos-m63d.json) passed from 0.3.0 to a temporary 0.3.1 [test build](../benchmarks/results/desktop-macos-m63d-fixture.json). Both used ad-hoc seals and the same application code. The test build changed version metadata only. Mango remains at 0.3.0. Repeat with shipped artifacts and test real package-manager upgrades under clean accounts before claiming compatibility.
+
+### Clean-account installation (M6.3E)
+
+**Distribution remains blocked.** A [private macOS rehearsal](../benchmarks/results/desktop-macos-m63e.json) reproduced the three approved exports and preserved the project after removal. The Linux and Windows registration checks have simulated test coverage. All three operating systems still need a real clean-account run.
+
+Use a disposable machine or VM snapshot with a fresh desktop login. Keep the machine disconnected except for loopback. Prepare dependencies, including WebView2 on Windows, before the run. Transfer the trusted artifact, adjacent `.release.json` and complete `verify` workspace to local storage. Retain the original report and approved project together. Build and verify on the same OS and architecture. Use the matching checkout and Python 3.12.
+
+Start the [account verifier](../tools/desktop_account.py) **before installing** the application. Use a non-elevated terminal in the real login. Leave the home and application data folders at their defaults. The `--offline` flag confirms the machine is disconnected. It does not change the OS network configuration.
+
+```sh
+.venv/bin/python -IB tools/desktop_account.py "$app" "$work" --offline --report account.json
+```
+
+```powershell
+& .venv/Scripts/python.exe -IB tools/desktop_account.py $app $work --offline --report account.json
+if ($LASTEXITCODE) { throw "Account verification failed" }
+```
+
+The tool checks the artifact, rejects an existing installation or Mango profile and pauses while the operator installs the app. Use a separate terminal for any steps that need administrative rights. The tool never requests a password.
+
+| Host | Install and launch | Remove when prompted |
+| --- | --- | --- |
+| Debian-compatible Linux | Run `sudo dpkg --install "$app"` with dependencies already present. Open Mango from the applications menu. | Run `sudo dpkg --purge mango-desktop` on the disposable host. |
+| Windows | Run the NSIS installer interactively in the default folder. Open Mango from Start. Silent private installs skip registration. | Remove Mango through Settings → Apps → Installed apps. Wait for the uninstaller to exit. |
+| macOS | Copy the verified app to `/Applications`. Open it from Applications. | Move only the test app out of Applications. |
+
+The [registration checks](../tools/desktop_registration.py) inspect dpkg status, ownership and launcher resolution on Linux, the per-user uninstall entry and shortcut target on Windows, and app metadata on macOS. They compare installed bytes against the release manifest and run the native version and private CAD checks. On Linux only Mango's private library, executable, icon and desktop file enter the inventory.
+
+1. In the installed app choose **Edit Project** and open the disposable folder printed by the verifier. Leave the design unchanged. Sign-in and prompt submission are unnecessary.
+2. Save the ZIP, offline HTML and STEP in the printed export folder using the suggested names. Quit Mango. Resume verification in the terminal.
+3. Remove the app only when prompted. The verifier checks that registration and application files are gone and the approved project and all exports survived. It writes a new report only after success. If interrupted, discard the machine snapshot or remove the test install manually.
+4. Retain the report with that host's original lifecycle and native Save reports. The [distribution audit](#upgrades-and-rollback-m63d) checks all three account reports even for the first release. Repeating the lifecycle creates a new candidate and requires fresh evidence.
+
+For an automated check of a development build, add `--rehearse` and use a different output file. This exercises a private install, the packaged service and removal without changing system registration. Its `private-prefix` scope cannot satisfy `--account`. A real package-manager update from a previously shipped version remains a separate acceptance test.
+
+### macOS display verification (M6.3F)
+
+Start with the [readiness check](../tools/desktop_displays.py) on a disconnected Mac with local Swift and cached Cargo dependencies. It reads the current login and screen configuration without changing settings. The account and display checks can run separately. Use the same verified app and lifecycle workspace for both.
+
+```sh
+.venv/bin/python -IB tools/desktop_displays.py --offline --preflight
+```
+
+For [installation acceptance](#clean-account-installation-m63e), use a fresh login with no previous Mango data. Keep the existing profile intact. Run the account check against the original app artifact, then install its copy into Applications when prompted.
+
+For the display check, unlock the Mac and connect a second display in extended mode. The two reported backing scales must differ. Each display needs room for a 1024 × 640 point window and its title bar. Set `app` to the verified `Mango.app` path and `work` to the directory containing its `desktop-release-report.json` and `Projects/`.
+
+```sh
+.venv/bin/python -IB tools/desktop_displays.py --offline "$app" "$work" --report displays.json
+```
+
+Keep Studio visible and let the window move without interacting. The [instrumented Tauri host](../desktop/src/smoke/displays.rs) uses the packaged Python runtime with a temporary home and a copy of the approved project. It orbits the model, opens Dimensions, chooses Front, moves the same window to the other screen and returns. The [measurement script](../tools/desktop/display.js) checks the drawing resolution, camera, selected projection and keyboard focus. It resets the model and compares the pixels with the original view. The shipping host contains no test driver.
+
+On a single display, add `--rehearse` and use a separate output filename. This mode needs Node.js and an existing local Playwright Chromium installation. It resizes the native window and separately emulates 2× → 1× → 2× in one Chromium page. When macOS is locked the native check records only window geometry. The release audit rejects rehearsals, hidden views, mismatched candidates and stale drawing pixels.
+
+**Local evidence.** The [new macOS build](../benchmarks/results/desktop-macos-m63f.json) passed all nine lifecycle steps. The [private install](../benchmarks/results/desktop-macos-m63f-account.json) preserved candidate `001-d688e09552fc`. In the [display rehearsal](../benchmarks/results/desktop-macos-m63f-displays.json), the visible native window resized from 1024 × 640 to 800 × 560 points and back on one 2× display. WebKit restored the original pixels and focus. Separately, Chromium kept the same 746 × 371 CSS drawing while its backing pixels changed from 1492 × 742 to 746 × 371 and back. A fresh OS login and a physical mixed-display run remain outstanding.
 
 ## M6.1 comparison
 

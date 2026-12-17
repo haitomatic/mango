@@ -8,7 +8,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from tools import build_desktop, desktop_installers, desktop_release
+from tools import build_desktop, desktop_installers, desktop_qualification, desktop_release
 
 
 def make_bundle(folder: Path, *, name: str = "Mango.app", version: str = "0.3.0", extra: dict | None = None):
@@ -71,6 +71,36 @@ def make_native(report):
         "installer_sha256": (report["installer"] or {}).get("sha256"),
         "verified_exports": {"v001.zip": parity["archive_sha256"], "v001.html": parity["offline_sha256"],
                              "assembly.step": parity["step_sha256"]},
+    }
+
+
+def make_displays(report):
+    sample = {
+        "candidate": report["project_parity"]["candidate"], "native_scale": 2.0, "scale": 2,
+        "physical": [2048, 1280], "viewport": [1024, 608], "css": [746, 353], "backing": [1492, 706],
+        "label": "Front view, 75 mm across by 3 mm high", "focused": True, "model": "3" * 64, "drawing": "4" * 64,
+    }
+    return {
+        "format_version": 1, "outcome": "pass", "system": "Darwin", "machine": report["host"]["machine"],
+        "scope": "mixed-displays", "host": "tauri-smoke", "version": report["version"],
+        "lifecycle_sha256": desktop_qualification.lifecycle_digest(report), "probe_sha256": "f" * 64,
+        "bundle_sha256": report["bundle"]["manifest_sha256"], "candidate": sample["candidate"],
+        "native": [sample, {**sample, "native_scale": 1.0, "scale": 1, "backing": [746, 353],
+                            "physical": [1024, 640], "drawing": "8" * 64},
+                   {**sample, "restored": True}],
+    }
+
+
+def make_account(report):
+    system = report["host"]["system"]
+    return {
+        "format_version": 1, "outcome": "pass", "system": system, "machine": report["host"]["machine"],
+        "version": report["version"], "scope": "os-account", "registration": desktop_installers.ACCOUNT_METHODS[system],
+        "steps": ["absent", "installed", "launcher_exports", "removed"],
+        "lifecycle_sha256": desktop_qualification.lifecycle_digest(report),
+        "bundle_sha256": report["bundle"]["manifest_sha256"], "candidate": report["project_parity"]["candidate"],
+        "verified_exports": make_native(report)["verified_exports"],
+        "project_sha256": "5" * 64, "after_removal_sha256": "5" * 64,
     }
 
 
