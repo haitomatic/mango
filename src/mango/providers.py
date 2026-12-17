@@ -77,7 +77,7 @@ _SIGNED_OUT_MARKERS = (
     b"api key not found",
     b"logged out",
 )
-_TIMEOUT_SECONDS = 300
+_TIMEOUT_SECONDS = int(os.getenv("MANGO_PROVIDER_TIMEOUT", "300"))
 
 
 class ProviderError(RuntimeError):
@@ -293,7 +293,10 @@ def _arguments(provider: str, root: Path, model: str | None) -> list[str]:
         ]
     if provider == "opencode":
         # Text-only: --pure skips plugins; the per-call agent (see generate) denies every tool.
-        return ["run", "--pure", "--agent", "mango-design", "--model", model or OPENCODE_DEFAULT_MODEL]
+        # Reasoning effort is capped: with the default effort the model spends the whole output
+        # budget (about 32k tokens) thinking and the JSON design is cut off (finish reason "length").
+        variant = os.getenv("MANGO_OPENCODE_VARIANT", "low")
+        return ["run", "--pure", "--agent", "mango-design", "--variant", variant, "--model", model or OPENCODE_DEFAULT_MODEL]
     # Piped stdin selects headless mode. Plan mode alone depends on Gemini's experimental settings.
     policy = root / "tools.toml"
     policy.write_text('[[rule]]\ntoolName = "*"\ndecision = "deny"\npriority = 999\n', encoding="utf-8")
@@ -349,6 +352,7 @@ async def generate(provider: str, prompt: str, *, model: str | None = None) -> s
 
             env = {
                 **os.environ,
+                "OPENCODE_EXPERIMENTAL_OUTPUT_TOKEN_MAX": os.getenv("MANGO_OPENCODE_MAX_OUTPUT", "64000"),
                 "OPENCODE_CONFIG_CONTENT": json.dumps(
                     {
                         "agent": {
