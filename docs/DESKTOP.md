@@ -23,6 +23,8 @@ Choose **Edit project…** to continue a design started in the CLI or Studio. A 
 
 Canceling a picker or selecting an unsupported project leaves the current project open. Custom Python models remain review-only. Generated designs support conversational changes. Doodle supports its existing demo actions, including component changes on compatible drive projects. Exporting an approved ZIP, offline review or draft artifact opens a native Save dialog and refuses destinations inside the active project folder so saved runs and approvals stay unchanged.
 
+If you choose **Replace**, Mango keeps the original until the download finishes. If someone changes the destination during the transfer, choose a new filename and try again.
+
 ### Move between the app and the terminal
 
 1. Open the same folder in either tool. No import or copy is needed. Opening the editor never starts a provider request. If another writer has the folder, wait for it to finish or stop it first.
@@ -47,7 +49,7 @@ Unsent text is stored under `~/.mango/desktop/drafts/` by project path. Moving t
 
 ## Build and run from a checkout
 
-Use Rust 1.92 or newer, Xcode Command Line Tools, a uv-managed standalone Python 3.12 and Tauri CLI 2. The reference build used Tauri 2.13.1 on Apple silicon. Dependency preparation needs a connection on an empty machine. The app runs offline after installation.
+For macOS use Rust 1.92 or newer, Xcode Command Line Tools, a uv-managed standalone Python 3.12 and Tauri CLI 2. The reference build used Tauri 2.13.1 on Apple silicon. The following setup needs a connection on an empty machine. For an offline test, skip setup and use a prepared host.
 
 ```sh
 uv sync --frozen --python 3.12 --managed-python
@@ -66,7 +68,9 @@ uv build --offline --out-dir /tmp/mango-dist
 open desktop/target/release/bundle/macos/Mango.app
 ```
 
-If `cargo tauri` is installed, omit `--tauri` and its path. Omit `--wheel` and `--sdist` to build them in a temporary staging folder automatically. Use `--bundles` to override the default target (`app` on macOS, `deb` on Linux, `nsis` on Windows). The [bundle helper](../tools/build_desktop.py) verifies version parity across `pyproject.toml`, `desktop/Cargo.toml` and `desktop/tauri.conf.json`, inspects the wheel and source archive, installs locked dependencies with hash checks into an isolated standalone Python 3.12 runtime, strips bytecode caches, checks that the packaged interpreter loads Mango, build123d and Pillow, hashes every regular file in the bundle, and inspects real signing status (`codesign` / `spctl` on macOS, `unsigned` elsewhere). The macOS arm64 development app measured 498.16 MiB across 15,149 regular files (`manifest_sha256` `2bf9ab3e1dc7...`, `signing=unsigned`). The earlier review-only app measured 42.58 MiB. These are local app sizes before compression. Signing for distribution, notarization, Linux and Windows remain open.
+If `cargo tauri` is installed, omit `--tauri` and its path. For an offline Mac build add `--offline` to skip trust assessment. Omit the wheel and source archive only for one-off development builds. For release tests, build **one wheel** and copy the same bytes to every host. The helper checks the Python, Cargo and Tauri versions, installs locked dependencies from cache and compares installed Mango files against the wheel. It probes the host executable and loads Mango, build123d and Pillow using the private interpreter.
+
+See [native packaging](#native-packaging-and-qualification-m63b) for Debian and Windows. The helper chooses the host format automatically. `--bundles` can require a particular format for a build script.
 
 For development, the debug binary can use the checkout’s `.venv`. The packaged release always uses its own interpreter. Run either command below with a project path to bypass the picker.
 
@@ -91,38 +95,160 @@ desktop/target/release/bundle/macos/Mango.app/Contents/MacOS/mango-desktop --ver
 ```sh
 cargo test --offline --locked --manifest-path desktop/Cargo.toml
 cargo clippy --offline --locked --manifest-path desktop/Cargo.toml --all-targets --all-features -- -D warnings
-.venv/bin/python tools/parallel_tests.py -j 3 test_desktop test_desktop_jobs test_desktop_release test_desktop_study test_web_studio test_studio_jobs
+.venv/bin/python tools/parallel_tests.py -j 3 test_desktop test_desktop_jobs test_desktop_release test_desktop_installers test_desktop_native test_desktop_signing test_desktop_study
 cargo run --offline --locked --manifest-path desktop/Cargo.toml --features smoke -- /path/to/power --edit /path/to/power /path/to/cart
 ```
 
 ### Per-platform release verification (M6.3)
 
-Verify a built bundle in an isolated clean account directory outside the checkout before shipping a platform release:
+Use a new folder outside the checkout. The [release verifier](../tools/desktop_release.py) starts its own loopback service with a local fixture executable and a disposable home. It checks nine steps.
 
-```sh
-.venv/bin/python tools/desktop_release.py verify \
-  desktop/target/release/bundle/macos/Mango.app \
-  desktop/target/release/bundle/macos/Mango.app.release.json \
-  /tmp/mango-dist/mango_robotics-0.3.0-py3-none-any.whl \
-  --report benchmarks/results/desktop-macos-m63.json
+1. Install the verified app into a private directory and check its exact version.
+2. Create and approve a project under a deep Unicode path. Record the run manifest, STEP, ZIP and offline HTML hashes. Check that the installed app stayed unchanged.
+3. Swap in a verified copy. Unsigned builds use a marker. Signed builds preserve the seal and track which directory is active.
+4. Reject a tampered update before the swap.
+5. Recover automatically from a simulated startup failure after the swap.
+6. Roll back explicitly and reopen the original project.
+7. Remove the app and confirm the approved archive survived.
+8. Install the same wheel into an isolated CLI environment. Reopen the project and verify its approval and archive.
+9. Serve the same candidate in browser Studio after desktop removal.
 
-.venv/bin/python tools/desktop_release.py qualify \
-  benchmarks/results/desktop-macos-m63.json \
-  --wheel /tmp/mango-dist/mango_robotics-0.3.0-py3-none-any.whl \
-  --require-signed
-```
-
-The [release verifier](../tools/desktop_release.py) runs nine isolated steps against the packaged runtime with a clean `HOME` and local fixture provider: clean install with integrity + native `--version` check, new project creation and approval inside a deep Unicode path (requiring zero mutations or bytecode inside the app bundle), atomic upgrade to a distinct verified v2 bundle, refusal of a tampered update before touching v2, automatic rollback after a simulated post-swap startup failure, explicit rollback to v1, clean uninstall preserving user projects, isolated CLI wheel reopen and `mango verify` parity on candidate/manifest/archive SHA-256 digests, and `mango studio` browser fallback after uninstall.
-
-On 16 December 2026, macOS arm64 (Darwin 25.6.0, Python 3.12.8) passed all 9 steps ([desktop-macos-m63.json](../benchmarks/results/desktop-macos-m63.json)): `Mango.app` (0.3.0, 498.16 MiB, 15,149 files, bundle manifest `2bf9ab3e1dc7...`, `signing=unsigned`, `gatekeeper=rejected`) matched the isolated CLI wheel (`da05ce4f97a3...`) on candidate `001-3358777365f2`, run manifest `3358777365f2...` and approved archive `1f8413555dd3...`, and `mango studio` served the approved project after uninstall. Running `qualify --require-signed` reports `status: "blocked"` with `Darwin: passed`, `Linux: untested`, `Windows: untested`, plus unsigned and unnotarized macOS blockers. Browser Studio (`mango studio`) remains available independently on every platform.
-
-Run the optional debug smoke test with two reviewable projects and keep the window visible. It checks the launcher, model loading, 40 keyboard turns, pixel coverage, Review focus and shutdown of the previous listener. A hidden window reports a skipped orbit. Repeat in the foreground before recording a rendering pass.
+The update checks exercise Mango’s private copy and rollback logic. A real package-manager upgrade from a previously shipped version remains a separate release test. Keep the default `desktop-release-report.json` beside the approved fixture for the [native Save checks](#native-save-checks-m63a).
 
 On 16 December 2026, the visible native test passed on Doodle and Doodle Power. Both native panels opened and canceled. The bundled service served 17,899 and 288,439 faces respectively, plus recorded motion and STEP files. Neither project changed. Normal quit and forced host termination both left no child process. Interrupting the child separately returned the host to the launcher with a recovery message. The macOS app was exercised locally. Windows, Linux, mixed-display scaling and signed installation remain unverified.
 
 For M6.2B, the native smoke host with the packaged runtime drew the 288,439-face Power scene at 15 ms median and 17 ms p95 in both modes. The canvas measured 1792 × 850. This was one visible 40-turn run per mode with a different canvas size from M6.1. Use it as a regression check. The instrumented host is a debug build.
 
 The packaged service resumed an inspection cart, restored draft text after a restart, applied one edit and reopened the same run 002 in the CLI. Both provider replies came from a local fixture. On a separate Power copy, desktop and CLI matched candidate `006-f4a43ba0ff71`, controller input `inputs-8fccadb57ef9`, 61 verification files and the approved ZIP byte for byte. Repeat on disposable project copies. Check wrong-session tokens, stale edits, concurrent writers, process loss, restart after publication and the absence of new bytecode files inside the app.
+
+### Native Save checks (M6.3A)
+
+On 16 December 2026 the packaged macOS arm64 app passed [nine release checks](../benchmarks/results/desktop-macos-m63a.json). A [separate native check](../benchmarks/results/desktop-macos-native.json) verified all three files from approved run `001-c6f91f72cd15`. Both reports identify the same unsigned bundle and wheel. The test used a disposable home on an existing Mac account.
+
+Use a fresh work directory outside the repository. Keep the default report in that directory. Close other Mango windows first so that you see the test session. The second command opens an interactive window with a copy of the approved fixture.
+
+```sh
+app=desktop/target/release/bundle/macos/Mango.app
+work=$(mktemp -d)
+export UV_OFFLINE=1
+.venv/bin/python -IB tools/desktop_release.py verify --offline "$app" "$app.release.json" \
+  /tmp/mango-dist/mango_robotics-0.3.0-py3-none-any.whl --workdir "$work"
+.venv/bin/python -IB tools/desktop_native.py "$app" "$work"
+```
+
+1. Cancel **New Design** once. Choose the printed destination on the second try. The blank composer should show **Set up**. If it names a provider, quit and check the test session. Leave the prompt empty.
+2. Cancel **Edit Project** once. Reopen the printed `Robot` folder for editing. Choose **Files** in the approved design.
+3. Cancel a ZIP save. Try saving inside `Robot`. Dismiss the warning and check that **Files** remains available.
+4. In the printed `exports` directory, replace the disposable ZIP and save the offline review and STEP model. Keep the suggested names. Quit Mango.
+
+The checker compares each export against a fresh service reading the approved run, checks for extra files, and verifies the app bundle again. It prints the path to `native-exports.json` on success. Record picker behavior separately. File hashes alone cannot show how a dialog responded.
+
+The [native handler](../desktop/src/exports.rs) stages each transfer in a private directory on the destination volume. It checks the original file’s metadata before replacing it. New files use a hard link to avoid overwriting a file created during the download. Use a local volume with hard-link support. A forced process termination can leave a hidden `.mango-export-*` directory. Normal quit, canceled transfers and failed writes clean up the staged file.
+
+### Native packaging and qualification (M6.3B)
+
+**Release blocked.** The [offline macOS arm64 run](../benchmarks/results/desktop-macos-m63b.json) passed all nine lifecycle steps using the existing 0.3.0 app. Reopening approved candidate `001-7b1551c26875` in a fresh packaged service reproduced the STEP, HTML and ZIP checksums. The earlier picker test belongs to a different candidate. This run still needs its own picker test. Linux and Windows have simulated packaging tests only.
+
+| Host | Local prerequisites | Artifact and installed layout |
+| --- | --- | --- |
+| macOS | Prepared Mac toolchain above | `Mango.app` with `Contents/MacOS/mango-desktop` and `Contents/Resources/runtime` |
+| Debian-compatible Linux | C/C++ build tools, pkg-config, GTK 3 and WebKitGTK 4.1 development files, local `dpkg-deb` | `bundle/deb/mango-desktop_VERSION_ARCH.deb` installs `usr/bin/mango-desktop` and `usr/lib/Mango/runtime` |
+| Windows | MSVC build tools, Windows SDK, NSIS 3 with `makensis` on PATH and WebView2 already installed | `bundle/nsis/Mango_VERSION_ARCH-setup.exe` installs `mango-desktop.exe`, `runtime` and `Uninstall.exe` for the current user |
+
+Use the same checkout, a native Rust toolchain, a managed Python 3.12 environment and populated Cargo and uv caches on each host. Disconnect external networking and allow loopback. Copy the wheel into `dist/`. Build from the checkout root. The Linux and Windows paths use locked offline Cargo and local packaging tools. No WebView bootstrapper runs. A missing dependency stops the build.
+
+Linux example for amd64
+
+```sh
+export UV_OFFLINE=1 UV_PYTHON_DOWNLOADS=never CARGO_NET_OFFLINE=true
+wheel=dist/mango_robotics-0.3.0-py3-none-any.whl
+python=.venv/bin/python
+"$python" -IB tools/build_desktop.py --offline --wheel "$wheel" --bundles deb
+app=desktop/target/release/bundle/deb/mango-desktop_0.3.0_amd64.deb
+work=$(mktemp -d)
+"$python" -IB tools/desktop_release.py verify --offline "$app" "$app.release.json" "$wheel" --workdir "$work"
+"$python" -IB tools/desktop_native.py "$app" "$work"
+```
+
+Windows example for amd64 in PowerShell
+
+```powershell
+$env:UV_OFFLINE = "1"
+$env:UV_PYTHON_DOWNLOADS = "never"
+$env:CARGO_NET_OFFLINE = "true"
+$wheel = "dist/mango_robotics-0.3.0-py3-none-any.whl"
+$python = ".venv/Scripts/python.exe"
+& $python -IB tools/build_desktop.py --offline --wheel $wheel --bundles nsis
+if ($LASTEXITCODE) { throw "Package build failed" }
+$app = "desktop/target/release/bundle/nsis/Mango_0.3.0_amd64-setup.exe"
+$work = Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString())
+& $python -IB tools/desktop_release.py verify --offline $app "$app.release.json" $wheel --workdir $work
+if ($LASTEXITCODE) { throw "Release verification failed" }
+& $python -IB tools/desktop_native.py $app $work
+```
+
+Use the exact file printed by the build helper. For arm64 the installer name ends in `arm64.deb` or `arm64-setup.exe`. Keep the adjacent `.release.json` from a trusted build. A checksum cannot authenticate a replacement installer and manifest supplied together.
+
+The [installer helper](../tools/desktop_installers.py) extracts Debian packages under a temporary prefix without running maintainer scripts or changing the package database. On Windows it runs the [per-user installer](../desktop/installer.nsi) silently in a new folder, runs the uninstaller and checks for leftovers. Both protocols compare installed files with the staged application, then check them again against the release manifest during verification. The interactive command repeats installation and opens the [picker exercise](#native-save-checks-m63a). Keep the lifecycle and native reports together for each host.
+
+Run the [qualification check](../tools/desktop_qualification.py) against the six reports after copying them into one evidence directory. For distribution, supply the independent [publisher policy](#signing-and-release-readiness-m63c) in `$policy`. For a development check omit both `--trust` and `--require-signed`.
+
+```sh
+.venv/bin/python -IB tools/desktop_release.py qualify \
+  mac/desktop-release-report.json linux/desktop-release-report.json windows/desktop-release-report.json \
+  --native mac/native-exports.json --native linux/native-exports.json --native windows/native-exports.json \
+  --wheel dist/mango_robotics-0.3.0-py3-none-any.whl --require-signed --trust "$policy"
+```
+
+Exit code 1 means blocked. Every OS needs one complete lifecycle and its own matching native report. Version and wheel must agree across hosts. The installed payload, installer, architecture, candidate and three export digests must agree within each host. Earlier reports without the new checksums remain readable and need a rerun.
+
+Before distribution, repeat under clean OS accounts. Check real package registration, launcher behavior, upgrade and removal on disposable machines. Repeat the dense scene and mixed-display tests and collect signing evidence separately.
+
+### Signing and release readiness (M6.3C)
+
+**Distribution remains blocked.** A [local macOS rehearsal](../benchmarks/results/desktop-macos-m63c.json) signed a disposable copy of the existing arm64 app. All 323 native runtime files and the app seal verified. The sealed copy passed nine lifecycle steps. Changing a packaged Python file broke the seal and prevented launch. This run used no publisher credentials, timestamps, notarization or picker dialogs. The original build came from a dirty checkout.
+
+#### Offline rehearsal
+
+Use a prepared Mac with the wheel and Tauri CLI from the [local build](#build-and-run-from-a-checkout). Run in a disposable checkout if you need to preserve an existing build. Keep external networking disconnected and loopback available.
+
+```sh
+export UV_OFFLINE=1 UV_PYTHON_DOWNLOADS=never CARGO_NET_OFFLINE=true
+wheel=dist/mango_robotics-0.3.0-py3-none-any.whl
+app=desktop/target/release/bundle/macos/Mango.app
+work=$(mktemp -d)
+.venv/bin/python -IB tools/build_desktop.py --offline --ad-hoc --wheel "$wheel" \
+  --tauri .local-tools/tauri/node_modules/.bin/tauri
+.venv/bin/python -IB tools/desktop_release.py verify --offline "$app" "$app.release.json" \
+  "$wheel" --workdir "$work"
+.venv/bin/python -IB tools/desktop_release.py qualify "$work/desktop-release-report.json" \
+  --wheel "$wheel" --require-signed
+```
+
+Expect the last command to exit 1. The [signing helper](../tools/desktop_signing.py) signs native libraries and the interpreter before sealing the app. Ad-hoc signing uses `--timestamp=none`. Offline mode disables Mac and Windows distribution trust checks. The local tests exercise detached signatures with disposable Ed25519 keys and simulate Apple and Windows service responses.
+
+#### Publisher policy
+
+Keep a trusted JSON file outside the artifact directory. Get the public identifiers from the release owner independently of the package and reports. The keys below are case sensitive. A build host needs its own entry. Final qualification needs all three.
+
+| JSON key | Public value | Build options in addition to `--wheel` and `--sign-with POLICY` |
+| --- | --- | --- |
+| `Darwin` | Ten-character Apple Team ID | `--apple-identity CERTIFICATE_FINGERPRINT --notary-profile PROFILE --allow-online` |
+| `Windows` | 40 uppercase hex digits of the certificate thumbprint | `--windows-timestamp HTTPS_URL --allow-online` |
+| `Linux` | OpenSSH public key in the form `ssh-ed25519 BASE64` without a comment | `--linux-key PATH --offline` |
+
+Keep private keys, passphrases, account credentials and signing profiles out of the repository and reports. The Mac certificate selector is a 40-digit hexadecimal fingerprint in Keychain. The notary profile is the name of an existing Keychain entry. The Windows thumbprint selects the certificate in the local store. Both the file digest and the timestamp digest use SHA-256.
+
+#### Distribution checks
+
+1. Build one wheel from a clean revision. Use the same wheel and commit on each native host. The build disables automatic Tauri signing. Only request online operations during an authorized release.
+2. On macOS, the online path checks the Developer ID team, app identifier, secure timestamp and hardened runtime before uploading a temporary ZIP to Apple. Only an accepted submission proceeds to stapling. The final app must pass strict signature verification, ticket validation and Gatekeeper assessment. Rebuild the manifest after signing and stapling.
+3. On Windows, prepare SignTool, PowerShell and NSIS with `!uninstfinalize` support. Sign the host, uninstaller and setup executable with the same certificate. Verify the installer before it runs and both installed executables before launching Mango. Missing timestamps and unexpected certificate thumbprints block the release.
+4. On Linux, keep the detached `.deb.sig` beside the package. OpenSSH verifies the exact package bytes using the pinned public key and the `mango-desktop-release` namespace before extraction. APT repository signing is outside this check.
+5. Repeat the lifecycle and native Save checks with `--trust POLICY` on **both** commands. Keep `--offline` on Linux. Mac and Windows require a separate connected release session for trust assessment. Preserve the complete evidence pair from each host.
+6. Run the six-report qualification command above. Require `distribution_ready: true`, a clean shared revision and three passing signatures. The check compares trusted local reports offline. It cannot authenticate reports supplied by an untrusted party. Keep the signed artifacts, policy, wheel, manifests and paired reports together in the release record.
+
+The sealed-copy test proves replacement and rollback of the same signed build. A version-to-version upgrade, actual system installation and mixed-display acceptance still need separate evidence.
 
 ## M6.1 comparison
 
@@ -191,7 +317,7 @@ Use `--inspect` for hands-on exploration and close each window to continue. Use 
 
 ## Next steps
 
-1. **Interactive clean-account GUI checks.** Exercise the native **New design…**, **Edit project…**, and export Save dialogs interactively on a clean user account, including mixed-display scaling and real provider terminal sign-in flows.
+1. **Remaining Mac checks.** Repeat the native checks under a separate OS account and across displays with different scaling. Keep live provider sign-in separate from offline release testing.
 2. **Native Linux and Windows builds.** Build and verify the `deb` and `nsis` desktop bundles natively with `tools/build_desktop.py` and `tools/desktop_release.py verify`, and repeat the dense scene, memory and package comparisons natively. Investigate image or focus differences and sustained Power p95 draws over the proposed 33 ms budget. Keep browser Studio available while resolving gaps.
-3. **Code signing and notarization.** Sign and notarize macOS (`Developer ID` + Gatekeeper acceptance), sign Windows and Linux artifacts, and re-run `tools/desktop_release.py qualify --require-signed` across all three platforms using the same release wheel.
+3. **Code signing and notarization.** Run the [distribution checks](#distribution-checks) with real publisher identities. Collect fresh paired reports and run signed qualification against the independent policy.
 4. **Release qualification.** Re-run [native qualification](GUIDE.md#qualify-a-software-release) on the same release wheel and reference archives across macOS, Linux and Windows before claiming multi-platform release readiness.

@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import tomllib
+import zipfile
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -19,9 +20,12 @@ DESKTOP = ROOT / "desktop"
 MANIFEST_FORMAT = 1
 
 if __package__:
-    from . import smoke
+    from . import desktop_installers as installers, desktop_signing, desktop_trust as trust, smoke
 else:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import desktop_installers as installers
+    import desktop_signing
+    import desktop_trust as trust
     import smoke
 
 BUNDLE_FORBIDDEN = re.compile(
@@ -32,38 +36,7 @@ BUNDLE_FORBIDDEN = re.compile(
 )
 
 
-def platform_spec(system: str | None = None) -> dict:
-    """Return the native Tauri bundle and runtime layout for the target operating system."""
-    target = system or platform.system()
-    specs = {
-        "Darwin": {
-            "bundles": "app",
-            "bundle_rel": "target/release/bundle/macos/Mango.app",
-            "runtime_rel": "Contents/Resources/runtime",
-            "python_rel": "bin/python3",
-            "binary_rel": "Contents/MacOS/mango-desktop",
-            "kind": "macos-app",
-        },
-        "Linux": {
-            "bundles": "deb",
-            "bundle_rel": "target/release/bundle/deb",
-            "runtime_rel": "runtime",
-            "python_rel": "bin/python3",
-            "binary_rel": "mango-desktop",
-            "kind": "linux-deb",
-        },
-        "Windows": {
-            "bundles": "nsis",
-            "bundle_rel": "target/release/bundle/nsis",
-            "runtime_rel": "runtime",
-            "python_rel": "python.exe",
-            "binary_rel": "mango-desktop.exe",
-            "kind": "windows-nsis",
-        },
-    }
-    if target not in specs:
-        raise ValueError(f"Unsupported desktop target platform: {target}")
-    return dict(specs[target])
+platform_spec = installers.platform_spec
 
 
 def check_versions(root: Path = ROOT) -> str:
@@ -86,7 +59,7 @@ def source_revision(root: Path = ROOT) -> dict:
         ).stdout.strip()
         dirty = bool(
             subprocess.run(
-                ["git", "status", "--porcelain", "--untracked-files=no"],
+                ["git", "status", "--porcelain", "--untracked-files=normal"],
                 cwd=root, capture_output=True, text=True, check=True, timeout=5,
             ).stdout.strip()
         )
@@ -144,7 +117,7 @@ def stage_runtime(runtime: Path, wheel: Path, *, system: str | None = None) -> N
             shutil.copy2(base / "lib" / f"lib{version}.dylib", runtime / "lib")
         else:
             for shared in (base / "lib").glob(f"lib{version}.so*"):
-                shutil.copy2(shared, runtime / "lib" / shared.name, follow_symlinks=False)
+                shutil.copy2(shared, runtime / "lib" / shared.name)
         packages = stdlib / "site-packages"
 
     requirements = runtime.parent / "requirements.txt"
@@ -177,6 +150,7 @@ def check_runtime(runtime: Path, *, load_cad: bool = True, system: str | None = 
         [exe, "-IB", "-c",
          "from mango import desktop, desktop_jobs, dimensions, motor_playback, providers; "
          "import sys; from pathlib import Path; from importlib.util import find_spec; "
+         "assert Path(sys.prefix).resolve() == Path.cwd().resolve(); "
          "assert all(Path(find_spec(m).origin).is_relative_to(sys.prefix) "
          "for m in ('mango', 'build123d', 'PIL')); "
          + ("import build123d, PIL.Image" if load_cad else "")],
@@ -184,10 +158,37 @@ def check_runtime(runtime: Path, *, load_cad: bool = True, system: str | None = 
     )
 
 
+def check_installation(root: Path, system: str, version: str, *, load_cad: bool = True) -> None:
+    """Probe the exact installed host and its private runtime before accepting a package."""
+    spec = platform_spec(system)
+    binary = root / spec["binary_rel"]
+    runtime = root / spec["runtime_rel"]
+    for path in (binary, runtime_python(runtime, system=system)):
+        if path.is_symlink() or not path.is_file() or not path.resolve().is_relative_to(root.resolve()):
+            raise ValueError(f"Missing local executable {path.relative_to(root)}")
+    result = subprocess.run([str(binary.resolve()), "--version"], capture_output=True, text=True,
+                            check=True, timeout=15, cwd=root)
+    if result.stdout.strip() != f"mango-desktop {version}":
+        raise ValueError(f"Installed desktop version mismatch, expected {version}")
+    check_runtime(runtime.resolve(), load_cad=load_cad, system=system)
+
+
+def check_wheel_payload(wheel: Path, hashes: dict, system: str) -> None:
+    """Bind the installed application code and Studio assets to the supplied wheel."""
+    packages = "Lib/site-packages" if system == "Windows" else "lib/python3.12/site-packages"
+    prefix = f"{platform_spec(system)['runtime_rel']}/{packages}/"
+    actual = {name[len(prefix):]: value for name, value in hashes.items() if name.startswith(prefix + "mango/")}
+    with zipfile.ZipFile(wheel) as archive:
+        expected = {name: hashlib.sha256(archive.read(name)).hexdigest() for name in archive.namelist()
+                    if name.startswith("mango/") and not name.endswith("/")}
+    if not expected or expected != actual:
+        raise ValueError("Installed Mango files differ from the release wheel")
+
+
 def bundle_inventory(bundle: Path) -> dict:
     """Hash every regular file in a bundle directory or installer archive deterministically."""
     bundle = Path(bundle)
-    if bundle.is_symlink() or not bundle.exists():
+    if installers.is_link(bundle) or not bundle.exists():
         raise ValueError(f"Missing bundle at {bundle}")
     if bundle.is_file():
         digest = smoke.sha256(bundle)
@@ -208,13 +209,16 @@ def bundle_inventory(bundle: Path) -> dict:
         dirs.sort()
         files.sort()
         root_path = Path(root)
+        for name in dirs + files:
+            if installers.is_link(root_path / name):
+                raise ValueError(f"Unexpected link in installed payload: {name}")
         for name in files:
             path = root_path / name
+            if not path.is_file():
+                raise ValueError(f"Unexpected special file in installed payload: {name}")
             rel = path.relative_to(bundle).as_posix()
             if BUNDLE_FORBIDDEN.search(rel):
                 forbidden.append(rel)
-            if path.is_symlink():
-                continue
             payload_bytes += path.stat().st_size
             hashes[rel] = smoke.sha256(path)
     canonical = json.dumps(hashes, sort_keys=True, separators=(",", ":")).encode("utf-8")
@@ -227,45 +231,7 @@ def bundle_inventory(bundle: Path) -> dict:
     }
 
 
-def inspect_signing(bundle: Path, *, system: str | None = None) -> dict:
-    """Inspect real bundle code-signing and Gatekeeper status without fabricating trust."""
-    target = system or platform.system()
-    if target != "Darwin":
-        return {"status": "unsigned", "authority": None, "notarized": False, "gatekeeper": "unavailable"}
-    codesign = shutil.which("codesign")
-    if not codesign:
-        return {"status": "unknown", "authority": None, "notarized": False, "gatekeeper": "unavailable"}
-    verify = subprocess.run(
-        [codesign, "--verify", "--deep", "--strict", str(bundle)],
-        capture_output=True, text=True, check=False, timeout=60,
-    )
-    if verify.returncode != 0:
-        return {"status": "unsigned", "authority": None, "notarized": False, "gatekeeper": "rejected"}
-    details = subprocess.run(
-        [codesign, "-dvv", str(bundle)],
-        capture_output=True, text=True, check=False, timeout=30,
-    )
-    text = details.stderr + "\n" + details.stdout
-    authorities = [line.split("=", 1)[1].strip() for line in text.splitlines() if line.startswith("Authority=")]
-    adhoc = "Signature=adhoc" in text or not authorities
-    status = "ad-hoc" if adhoc else "signed"
-    gatekeeper = "unavailable"
-    notarized = False
-    spctl = shutil.which("spctl")
-    if spctl:
-        assess = subprocess.run(
-            [spctl, "--assess", "--type", "execute", "--verbose", str(bundle)],
-            capture_output=True, text=True, check=False, timeout=30,
-        )
-        out = (assess.stdout + "\n" + assess.stderr).lower()
-        gatekeeper = "accepted" if assess.returncode == 0 else "rejected"
-        notarized = status == "signed" and gatekeeper == "accepted" and "notarized" in out
-    return {
-        "status": status,
-        "authority": authorities[0] if authorities else None,
-        "notarized": notarized,
-        "gatekeeper": gatekeeper,
-    }
+inspect_signing = trust.inspect_signing
 
 
 def release_manifest(
@@ -276,6 +242,8 @@ def release_manifest(
     version: str | None = None,
     system: str | None = None,
     cad_verified: bool = True,
+    installer: Path | None = None,
+    offline: bool = False,
 ) -> dict:
     """Create a verifiable manifest for a built desktop bundle."""
     target = system or platform.system()
@@ -305,7 +273,8 @@ def release_manifest(
             "manifest_sha256": inventory["manifest_sha256"],
             "file_hashes": inventory["file_hashes"],
         },
-        "signing": inspect_signing(bundle, system=target),
+        "installer": installer_record(installer) if installer else None,
+        "signing": inspect_signing(installer or bundle, system=target, offline=offline),
         "runtime": {
             "python": platform.python_version(),
             "isolated": True,
@@ -315,6 +284,68 @@ def release_manifest(
     }
 
 
+def installer_record(path):
+    if path.is_symlink() or not path.is_file() or not path.stat().st_size:
+        raise ValueError("Expected a nonempty installer file")
+    return {"name": path.name, "bytes": path.stat().st_size, "sha256": smoke.sha256(path)}
+
+
+def _native_build(stage, runtime, wheel, sdist, version, system, *, signer=None):
+    """Install from the produced file, compare to staging and probe before publishing it."""
+    installer, source = installers.package(DESKTOP, stage, runtime, version, system, signer=signer)
+    if signer:
+        if system == "Linux":
+            desktop_signing.sign_linux(installer, signer)
+        else:
+            desktop_signing.sign_windows(installer, signer)
+        evidence = trust.verify_artifact(installer, system, smoke.sha256(installer), signer.policy,
+                                           offline=system == "Linux")
+    with installers.installed(installer, system) as installed:
+        manifest = release_manifest(installed, wheel=wheel, sdist=sdist, version=version,
+                                    system=system, installer=installer)
+        actual = manifest["bundle"]["file_hashes"].copy()
+        if system == "Windows" and not actual.pop("Uninstall.exe", None):
+            raise ValueError("Missing NSIS uninstaller")
+        if actual != bundle_inventory(source)["file_hashes"]:
+            raise ValueError("Installed files differ from the staged application")
+        if signer:
+            if system == "Windows":
+                trust.verify_installed_windows(installed, evidence)
+            if manifest["installer"]["sha256"] != evidence["artifact_sha256"]:
+                raise ValueError("Installer changed after signing")
+            manifest["signing"] = evidence
+        check_wheel_payload(wheel, actual, system)
+        check_installation(installed, system, version)
+    output = DESKTOP / platform_spec(system)["bundle_rel"] / installer.name
+    output.parent.mkdir(exist_ok=True, parents=True)
+    installer.replace(output)
+    if system == "Linux" and signer:
+        trust.signature_path(installer).replace(trust.signature_path(output))
+    return output, manifest
+
+
+def _mac_manifest(bundle, wheel, sdist, version, signer, offline):
+    if signer:
+        before = bundle_inventory(bundle)
+        if before["forbidden"]:
+            raise ValueError("Refusing to sign a bundle containing forbidden files")
+        check_wheel_payload(wheel, before["file_hashes"], "Darwin")
+        signature = desktop_signing.sign_mac(bundle, signer)
+    check_installation(bundle, "Darwin", version)
+    if signer and signer.policy:
+        desktop_signing.notarize(bundle, signer.profile)
+    # Sealing native libraries and stapling can change the files being released.
+    manifest = release_manifest(bundle, wheel=wheel, sdist=sdist, version=version,
+                                system="Darwin", offline=offline or signer is not None)
+    check_wheel_payload(wheel, manifest["bundle"]["file_hashes"], "Darwin")
+    if signer:
+        digest = manifest["bundle"]["manifest_sha256"]
+        if signer.policy:
+            signature = trust.verify_artifact(bundle, "Darwin", digest, signer.policy, offline=offline)
+        manifest["signing"] = {**signature, "artifact_sha256": digest}
+    return manifest
+
+
 def build(
     cli: list,
     *,
@@ -322,10 +353,16 @@ def build(
     sdist: Path | None = None,
     bundles: str | None = None,
     out_manifest: Path | None = None,
+    offline: bool = False,
+    signer: desktop_signing.Signer | None = None,
 ) -> tuple[Path, dict]:
     version = check_versions()
     target_system = platform.system()
     spec = platform_spec(target_system)
+    if offline and signer and signer.policy and target_system != "Linux":
+        raise ValueError("Offline mode cannot request timestamping or notarization")
+    if bundles and bundles != spec["bundles"]:
+        raise ValueError(f"Expected {spec['bundles']} on {target_system}")
     target = DESKTOP / "target"
     target.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="stage-", dir=target) as folder:
@@ -334,26 +371,27 @@ def build(
             subprocess.run(["uv", "build", "--offline", "--out-dir", stage], cwd=ROOT, check=True)
             wheel, = stage.glob("*.whl")
             sdist, = stage.glob("*.tar.gz")
-            sdist_problems = smoke.inspect_sdist(sdist)
-            if sdist_problems:
-                raise ValueError(f"Source archive failed inspection: {'; '.join(sdist_problems)}")
         else:
             wheel = wheel.resolve(strict=True)
             if sdist is not None:
                 sdist = sdist.resolve(strict=True)
+        if sdist is not None and (problems := smoke.inspect_sdist(sdist)):
+            raise ValueError(f"Source archive failed inspection: {'; '.join(problems)}")
+        if wheel.name != f"mango_robotics-{version}-py3-none-any.whl":
+            raise ValueError(f"Expected the Mango {version} wheel")
         runtime = stage / "runtime"
         stage_runtime(runtime, wheel, system=target_system)
-        resources = {runtime.relative_to(DESKTOP).as_posix() + "/": "runtime/"}
-        config = json.dumps({"bundle": {"resources": resources}})
-        bundle_kind = bundles or spec["bundles"]
-        subprocess.run(
-            [*cli, "build", "--bundles", bundle_kind, "--config", config, "--", "--locked", "--offline"],
-            cwd=DESKTOP, check=True, env={**os.environ, "CARGO_NET_OFFLINE": "true"},
-        )
-        bundle = DESKTOP / spec["bundle_rel"]
-        if bundle.is_dir() and target_system == "Darwin":
-            check_runtime(bundle / spec["runtime_rel"], system=target_system)
-        manifest = release_manifest(bundle, wheel=wheel, sdist=sdist, version=version, system=target_system)
+        if target_system == "Darwin":
+            resources = {runtime.relative_to(DESKTOP).as_posix() + "/": "runtime/"}
+            config = json.dumps({"bundle": {"resources": resources}})
+            subprocess.run(
+                [*cli, "build", "--no-sign", "--bundles", "app", "--config", config, "--", "--locked", "--offline"],
+                cwd=DESKTOP, check=True, env={**os.environ, "CARGO_NET_OFFLINE": "true"},
+            )
+            bundle = DESKTOP / spec["bundle_rel"]
+            manifest = _mac_manifest(bundle, wheel, sdist, version, signer, offline)
+        else:
+            bundle, manifest = _native_build(stage, runtime, wheel, sdist, version, target_system, signer=signer)
     manifest_path = out_manifest or bundle.with_name(bundle.name + ".release.json")
     manifest_path.write_text(json.dumps(manifest, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     return bundle, manifest
@@ -364,15 +402,23 @@ def main() -> None:
     parser.add_argument("--tauri", type=Path, help="local Tauri 2 CLI executable (default cargo tauri)")
     parser.add_argument("--wheel", type=Path, help="existing release wheel to bundle instead of building one")
     parser.add_argument("--sdist", type=Path, help="matching source archive for the release manifest")
-    parser.add_argument("--bundles", help="override Tauri bundle format (e.g. app, dmg, deb, nsis)")
+    parser.add_argument("--bundles", help="require the native bundle format (app, deb or nsis)")
+    parser.add_argument("--offline", action="store_true", help="disable notarization, timestamping and online trust checks")
     parser.add_argument("--out-manifest", type=Path, help="where to write the desktop release manifest JSON")
+    desktop_signing.add_options(parser)
     args = parser.parse_args()
+    try:
+        signer = desktop_signing.options(args, platform.system())
+    except (ValueError, OSError) as exc:
+        parser.error(str(exc))
     bundle, manifest = build(
         [args.tauri.absolute()] if args.tauri else ["cargo", "tauri"],
         wheel=args.wheel,
         sdist=args.sdist,
         bundles=args.bundles,
         out_manifest=args.out_manifest,
+        offline=args.offline,
+        signer=signer,
     )
     print(f"{bundle}")
     print(f"version={manifest['version']} payload={manifest['bundle']['payload_bytes'] / (1024 * 1024):.2f} MiB "
