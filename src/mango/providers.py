@@ -12,11 +12,19 @@ from contextlib import suppress
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-PROVIDERS = {"codex": "Codex", "claude": "Claude Code", "gemini": "Gemini CLI"}
+PROVIDERS = {
+    "codex": "Codex",
+    "claude": "Claude Code",
+    "gemini": "Gemini CLI",
+    # Haito fork: opencode, so GitHub Copilot models (github-copilot/...) can draft designs.
+    "opencode": "opencode",
+}
+OPENCODE_DEFAULT_MODEL = os.getenv("MANGO_OPENCODE_MODEL", "github-copilot/claude-sonnet-5.5")
 LOGIN_COMMANDS = {
     "codex": ["codex", "login"],
     "claude": ["claude", "auth", "login"],
     "gemini": ["gemini"],
+    "opencode": ["opencode", "auth", "login"],
 }
 # Only run a documented, non-interactive status command. Gemini handles
 # authentication inside its interactive CLI.
@@ -106,7 +114,7 @@ def installed() -> list[str]:
 
 def login_command(provider: str) -> list[str]:
     if provider not in PROVIDERS or provider not in LOGIN_COMMANDS:
-        raise RuntimeError("Choose codex, claude or gemini.")
+        raise RuntimeError("Choose codex, claude, gemini or opencode.")
     # Gemini starts its own interactive sign-in flow on first launch.
     return list(LOGIN_COMMANDS[provider])
 
@@ -283,6 +291,9 @@ def _arguments(provider: str, root: Path, model: str | None) -> list[str]:
             "",
             *selected,
         ]
+    if provider == "opencode":
+        # Text-only: --pure skips plugins; the per-call agent (see generate) denies every tool.
+        return ["run", "--pure", "--agent", "mango-design", "--model", model or OPENCODE_DEFAULT_MODEL]
     # Piped stdin selects headless mode. Plan mode alone depends on Gemini's experimental settings.
     policy = root / "tools.toml"
     policy.write_text('[[rule]]\ntoolName = "*"\ndecision = "deny"\npriority = 999\n', encoding="utf-8")
@@ -332,11 +343,32 @@ async def generate(provider: str, prompt: str, *, model: str | None = None) -> s
         if provider == "gemini":
             # Prevent Gemini from expanding @file references in user-supplied descriptions.
             prompt = prompt.replace("@", r"\@")
+        env = None
+        if provider == "opencode":
+            import json
+
+            env = {
+                **os.environ,
+                "OPENCODE_CONFIG_CONTENT": json.dumps(
+                    {
+                        "agent": {
+                            "mango-design": {
+                                "description": "Mango one-shot design drafting, no tools",
+                                "mode": "primary",
+                                "prompt": "Answer the request directly in text. You have no tools.",
+                                "tools": {"*": False},
+                                "permission": {"*": "deny"},
+                            }
+                        }
+                    }
+                ),
+            }
         try:
             process = await asyncio.create_subprocess_exec(
                 os.path.abspath(executable),
                 *args,
                 cwd=cwd,
+                env=env,
                 start_new_session=os.name == "posix",
                 stdin=asyncio.subprocess.PIPE,
                 stdout=asyncio.subprocess.PIPE,

@@ -18,7 +18,7 @@
 export function providerNotice(account) {
   if (!account?.provider) {
     return {
-      status: "Install Codex, Claude Code or Gemini CLI to start designing.",
+      status: "Install Codex, Claude Code, Gemini CLI or opencode to start designing.",
       label: "Check again",
       kind: "recheck",
     };
