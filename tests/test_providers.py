@@ -52,6 +52,9 @@ print("ignore diagnostic output", file=sys.stderr)
                 elif provider == "claude":
                     self.assertEqual(args[args.index("--tools") + 1], "")
                     self.assertIn("--strict-mcp-config", args)
+                elif provider == "opencode":
+                    self.assertEqual(args[args.index("--agent") + 1], "mango-design")
+                    self.assertIn("--pure", args)
                 else:
                     self.assertIn('decision = "deny"', policy)
                     self.assertIn('toolName = "*"', policy)
