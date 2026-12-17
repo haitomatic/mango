@@ -6,9 +6,11 @@ M6.1 selected this architecture on 15 December 2026. On the test Mac, separating
 
 ## Open or create a project on macOS
 
-Open **Mango.app** and choose **New design…** (⌘N) to pick a destination for a new project, **Review project folder** (⌘O) to inspect a recorded build offline, **Edit project…** (⌘E) to continue a saved design, or **Review a project file…** (⇧⌘O) to open `plan.json`. Review is read-only. You can inspect a recorded build or failure, orbit the model and play saved motion offline.
+Open **Mango.app**. If you have worked here before, **Continue** reopens your latest design or draft. **Review** reopens a project you last viewed read-only. Neither action submits a request or resumes a paused build. For another project, choose **File → Open Recent**.
 
-**New design…** opens a blank prompt. Mango saves draft text separately and leaves the destination untouched until it accepts a request. It reserves the folder atomically so two windows cannot claim the same destination. Once created, the folder is an ordinary Mango project that reopens identically in the CLI.
+Choose **Review project folder** (⌘O) to inspect a recorded build or failure, orbit the model and play saved motion offline. To open `plan.json` directly, choose **File → Open Project File…** (⇧⌘O). This also appears on the launcher when there is no recent project.
+
+**New design…** (⌘N) asks where to save the project and opens a prompt. Mango saves draft text separately and leaves the destination untouched until it accepts a request. It reserves the folder atomically so two windows cannot claim the same destination. Once created, the folder is an ordinary Mango project that reopens identically in the CLI.
 
 Choose **Edit project…** to continue a design started in the CLI or Studio. A paused request can open before its first build. The window title shows **Editing**. Click **Resume** to continue the saved step or describe a change below a finished model. Use **Review** to check and approve a version. Mango saves the approved ZIP in the project's `releases` folder.
 
@@ -24,6 +26,22 @@ Choose **Edit project…** to continue a design started in the CLI or Studio. A 
 Canceling a picker or selecting an unsupported project leaves the current project open. Custom Python models remain review-only. Generated designs support conversational changes. Doodle supports its existing demo actions, including component changes on compatible drive projects. Exporting an approved ZIP, offline review or draft artifact opens a native Save dialog and refuses destinations inside the active project folder so saved runs and approvals stay unchanged.
 
 If you choose **Replace**, Mango keeps the original until the download finishes. If someone changes the destination during the transfer, choose a new filename and try again.
+
+### Manage recent projects
+
+Mango remembers up to six folders and how you opened them. A new design joins the list when you switch projects or quit with a saved draft or checkpoint. Closing an empty prompt leaves the list alone. The launcher prioritizes projects it can open now.
+
+**File → Open Recent → Clear Recent** removes the list for this login. It leaves projects, drafts and exports in place. The list lives in `~/.mango/desktop/recent-v1.json` and contains folder paths and access modes only.
+
+### Find a project on disk
+
+With a project open, choose **File → Show in Finder** on macOS, **Show in File Explorer** on Windows or **Show in File Manager** on Linux. The command is unavailable while a new design has no folder.
+
+If you moved or renamed a project, choose **File → Open Recent → Find** beside its old name. If all recent folders are missing, **Find** also appears on the launcher.
+
+1. Choose the project's new folder. If a drive is disconnected, you can cancel and reconnect it instead. Mango keeps the old shortcut until the new location opens successfully.
+2. Mango reopens the project in its previous mode. Review stays read-only. If the editor has an unsent draft under the old name, choose **Copy Draft** or **Open Without Copying**. The original text stays in place. A draft already at the new location takes priority.
+3. Check the model or saved request before resuming work. Opening the folder does not submit a request. If you cancel or the selected project is unavailable, the current session stays open.
 
 ### Move between the app and the terminal
 
@@ -41,8 +59,8 @@ Select the provider name above the prompt. If you see **Set up**, install the in
 
 | Where you stopped | How to return |
 | --- | --- |
-| Before creating the first design | Choose **New design…** and select the same parent folder and name. |
-| While drafting a revision | Choose **Edit project…** and reopen the same folder. |
+| Before creating the first design | Choose the **Draft** in **Open Recent**. If absent, choose **New design…** and select the same parent folder and name. |
+| While drafting a revision | Choose **Continue** or use **Edit project…** to reopen the same folder. |
 | After Mango accepted a request | Reopen with **Edit project…**. Check the saved request above **Resume**. A saved reply can finish building offline. |
 
 Unsent text is stored under `~/.mango/desktop/drafts/` by project path. Moving the project changes its draft key. An accepted prompt moves into project history. Account details stay with the provider. Reconfirm reference measurements after restarting.
@@ -84,7 +102,9 @@ desktop/target/release/bundle/macos/Mango.app/Contents/MacOS/mango-desktop --ver
 
 ### Session boundaries
 
-- The [host](../desktop/src/main.rs) starts with a bundled launcher. Its links request native pickers. Page code cannot supply a filesystem path or promote a review window to editing. The host registers no commands or remote [Tauri capabilities](https://v2.tauri.app/security/capabilities/).
+- The [host](../desktop/src/main.rs) starts with a bundled launcher. Its links request native pickers or the latest available [recent project](../desktop/src/recent.rs). The launcher receives one text label and a temporary identifier. The host rechecks that entry against the [local list](../desktop/src/recent/store.rs) before opening a fresh session. Page code cannot supply a filesystem path or promote a review window to editing. The host registers no commands or remote [Tauri capabilities](https://v2.tauri.app/security/capabilities/).
+- For a new project the host requests one creation acknowledgement on the private pipe. Only successful job admission sends it. The host also requires a saved project state before recording Edit access. This keeps a second composer from adopting a folder claimed by the first.
+- [Folder reveal](../desktop/src/reveal.rs) checks the active directory against an open filesystem handle before passing one literal path to the file manager. [Recovery](../desktop/src/selection.rs) requires an explicit folder selection. An approved draft copy sends a slot identifier and content digest over the private pipe. The editor checks for changed text and competing writes under both draft locks. No Studio route can request this operation.
 - The [session](../desktop/src/session.rs) starts a child with isolated Python imports and bytecode writes disabled. It sends the selected absolute path over stdin and accepts only a bounded, canonical loopback URL over stdout. The startup timeout is 15 seconds. The session address stays out of process arguments and logs.
 - The [child](../src/mango/desktop.py) starts a fresh [Studio server](../src/mango/studio.py) for that project. It binds to IPv4 loopback on an ephemeral port, uses a random 192-bit path token and validates Host and Origin. It serves recorded artifacts through existing integrity checks. Plain path requests expose no job endpoints.
 - Only an explicit edit or create request attaches the [desktop job service](../src/mango/desktop_jobs.py). Each session has its own write token and in-memory event journal. New destinations are validated without creating directories until submission, when `mkdir(exist_ok=False)` reserves the folder atomically. The project owns the durable checkpoint, conversation, candidates, evidence and archives. The CLI and desktop use the same writer lock. Every change rechecks the candidate or saved request under that lock. Provider login launches only the project's verified CLI command in the user's own terminal without capturing credentials or writing account state to disk or browser storage.
@@ -98,6 +118,21 @@ cargo clippy --offline --locked --manifest-path desktop/Cargo.toml --all-targets
 .venv/bin/python tools/parallel_tests.py -j 3 test_desktop test_desktop_jobs test_desktop_release test_desktop_installers test_desktop_native test_desktop_signing test_desktop_upgrade test_desktop_account test_desktop_displays test_desktop_study
 cargo run --offline --locked --manifest-path desktop/Cargo.toml --features smoke -- /path/to/power --edit /path/to/power /path/to/cart
 ```
+
+For the restart check, use an isolated home and a copy of an editable project. Build the debug host with `--features smoke` first. Run the host once with the project's `plan.json`, then with `--continue`. Repeat with `--edit PROJECT` followed by `--edit --continue`. For a saved, unsubmitted draft, run `--new DESTINATION` then `--new --continue` using the same profile. The second launch clicks the actual launcher link, checks four visible actions and verifies the mode. Draft recovery must show saved text with no project folder created. The smoke flags only apply to the debug test host.
+
+### Moved-project checks (M6.4B)
+
+Use a disposable home, a single recent project and a copy of an approved fixture. Keep the original fixture unchanged. Use the current desktop service for draft copying.
+
+| Check | Expected result |
+| --- | --- |
+| Open a project for review, quit, rename its folder, then run the smoke host with `--recover NEW_FOLDER`. Restart with `--continue`. | The launcher offers Find. Both launches show the same model read-only and the list has one updated entry. |
+| Save a revision draft, quit, move the project and run `--edit --recover-copy NEW_FOLDER`. Repeat another move with `--edit --recover NEW_FOLDER`. | The first move restores the text. The second leaves the destination empty. Original drafts and project files remain intact. |
+| Keep another project open. Cancel the picker, pick an invalid project, then try a busy editor. | The current session and shortcut survive each attempt. No job is submitted. |
+| Open a folder containing spaces and Unicode. Reveal it, then move it and replace the original with a link. | The first action identifies the actual project directory. The second refuses the replacement. |
+
+The debug host substitutes the two picker responses for the recovery flags. Check the actual picker, cancellation and file manager separately on each operating system. Compare the approved archive and project contents before and after. Ignore the writer lock's process ID.
 
 ### Per-platform release verification (M6.3)
 

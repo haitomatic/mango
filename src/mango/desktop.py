@@ -27,6 +27,12 @@ def main():
         return _serve(resources)
 
 
+def _created():
+    # A single acknowledgement on the private pipe, without any project data.
+    sys.stdout.buffer.write(b"+")
+    sys.stdout.buffer.flush()
+
+
 def _editor_environment():
     # The packaged interpreter uses -IB. Its helper processes need the same
     # isolation from shell overrides and must leave the app bundle unchanged.
@@ -45,13 +51,15 @@ def _editor_environment():
 def _serve(resources):
     # One bounded JSON line selects the project. No path or session URL in diagnostics.
     control = sys.stdin.buffer
+    acknowledge = os.environ.pop("MANGO_DESKTOP_CREATED_EVENT", "") == "1"
     try:
         line = control.readline(65536)
         if not line.endswith(b"\n"):
             return 1
         selection = json.loads(line)
         trial = None
-        if isinstance(selection, dict) and set(selection) == {"mode", "project"} and selection["mode"] == "edit":
+        if (isinstance(selection, dict) and selection.get("mode") == "edit"
+                and set(selection) in ({"mode", "project"}, {"mode", "project", "copy_draft"})):
             project = project_root(selection["project"])
             _editor_environment()
             trial = resources.enter_context(desktop_jobs.editing(project))
@@ -59,6 +67,8 @@ def _serve(resources):
             project = desktop_jobs.destination_path(selection["project"])
             _editor_environment()
             trial = resources.enter_context(desktop_jobs.creating(project))
+            if acknowledge:
+                trial.on_created = _created
         else:
             project = project_root(selection)
         service, url = studio.server(project, trial=trial)
@@ -76,6 +86,13 @@ def _serve(resources):
         return 1
 
     with service:
+        # Only the native picker can request a copy, after normal project validation.
+        if isinstance(selection, dict) and "copy_draft" in selection:
+            try:
+                trial.copy_draft(selection["copy_draft"])
+            except (OSError, ValueError, locks.Busy):
+                print("draft", flush=True)
+                return 1
         worker = threading.Thread(target=service.serve_forever, kwargs={"poll_interval": 0.05})
         worker.start()
         try:

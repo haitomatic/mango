@@ -1,10 +1,14 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod exports;
+mod recent;
+mod reveal;
+mod selection;
 mod session;
 #[cfg(all(feature = "smoke", debug_assertions))]
 mod smoke;
 
+use selection::{Choice, Selection};
 use session::{Failure, Mode, Session};
 use std::{
     io::Read,
@@ -26,14 +30,6 @@ struct Host {
     active: Mutex<Option<Session>>,
     opening: AtomicBool,
     exports: Mutex<exports::Pending>,
-}
-
-enum Selection {
-    Folder,
-    File,
-    Edit,
-    Create,
-    Path(PathBuf, Mode),
 }
 
 fn home() -> Url {
@@ -83,6 +79,9 @@ fn message(window: &WebviewWindow, reason: Failure) {
         }
         Failure::Exists => "That folder already exists. Choose a new folder name.",
         Failure::Busy => "This project is being updated. Wait for it to finish, then try again.",
+        Failure::Draft => {
+            "Couldn’t copy the draft. No text was replaced. Try again or open without copying."
+        }
         Failure::Service => "Studio stopped. Reopen the project to continue from its last save.",
     };
     rfd::MessageDialog::new()
@@ -92,16 +91,24 @@ fn message(window: &WebviewWindow, reason: Failure) {
         .show();
 }
 
-fn install(window: &WebviewWindow, next: Session) -> Result<(), Failure> {
+fn install(
+    window: &WebviewWindow,
+    next: Session,
+    previous_location: Option<&recent::Project>,
+) -> Result<(), Failure> {
     let host = window.state::<Host>();
     let root = next.root.clone();
+    let project = next.project.clone();
+    let mode = next.mode;
     // Pin navigation before the first request. Never hold the lock across a webview call.
     let previous = host.active.lock().unwrap().replace(next);
-    if window.navigate(root).is_err() {
+    if window.navigate(root.clone()).is_err() {
         *host.active.lock().unwrap() = previous;
         return Err(Failure::Service);
     }
     drop(previous);
+    reveal::refresh(window.app_handle());
+    recent::opened(window.app_handle(), &project, mode, root, previous_location);
     Ok(())
 }
 
@@ -115,6 +122,8 @@ fn lost(app: &AppHandle, root: Url) {
     let closed = active.take();
     drop(active);
     drop(closed);
+    reveal::refresh(app);
+    recent::closed(app, true);
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.set_title("Mango");
         let _ = window.navigate(home());
@@ -131,40 +140,13 @@ fn open(app: &AppHandle, selection: Selection) {
         let Some(window) = app.get_webview_window("main") else {
             return;
         };
-        let mode = match &selection {
-            Selection::Create => Mode::Create,
-            Selection::Edit => Mode::Edit,
-            Selection::Folder | Selection::File => Mode::Review,
-            Selection::Path(_, mode) => *mode,
-        };
-        let path = match selection {
-            Selection::Path(path, _) => std::path::absolute(&path).ok(),
-            Selection::Create => rfd::AsyncFileDialog::new()
-                .set_parent(&window)
-                .set_title("Choose where to create the new Mango project")
-                .set_file_name("new-robot")
-                .save_file()
-                .await
-                .map(|f| f.path().to_owned()),
-            Selection::Folder | Selection::Edit => rfd::AsyncFileDialog::new()
-                .set_parent(&window)
-                .set_title(if mode == Mode::Edit {
-                    "Edit a Mango project"
-                } else {
-                    "Open a Mango project folder"
-                })
-                .pick_folder()
-                .await
-                .map(|f| f.path().to_owned()),
-            Selection::File => rfd::AsyncFileDialog::new()
-                .set_parent(&window)
-                .set_title("Choose the project's plan.json")
-                .add_filter("Project", &["json"])
-                .pick_file()
-                .await
-                .map(|f| f.path().to_owned()),
-        };
-        let Some(path) = path else {
+        let Some(Choice {
+            path,
+            mode,
+            previous_location,
+            draft,
+        }) = selection.choose(&window).await
+        else {
             app.state::<Host>().opening.store(false, Ordering::Release);
             return;
         };
@@ -174,19 +156,26 @@ fn open(app: &AppHandle, selection: Selection) {
             "Opening project…"
         });
         let python = runtime(&app);
-        let started =
-            tauri::async_runtime::spawn_blocking(move || Session::open(&python?, &path, mode))
-                .await
-                .unwrap_or(Err(Failure::Service));
+        let started = tauri::async_runtime::spawn_blocking(move || {
+            Session::open(&python?, &path, mode, draft.as_ref())
+        })
+        .await
+        .unwrap_or(Err(Failure::Service));
         let _ = app.run_on_main_thread(move || {
             let host = window.state::<Host>();
             let opened = started.and_then(|(session, mut output)| {
                 let root = session.root.clone();
-                install(&window, session)?;
+                install(&window, session, previous_location.as_ref())?;
                 let app = window.app_handle().clone();
-                // A successful child stays silent. EOF signals an exit or a lost pipe.
+                // Only a new design can acknowledge creation before EOF.
                 thread::spawn(move || {
-                    let _ = output.read(&mut [0]);
+                    let mut byte = [0];
+                    if output.read_exact(&mut byte).is_ok() && mode == Mode::Create && byte == *b"+"
+                    {
+                        recent::created(&app, &root);
+                        reveal::created(&app, &root);
+                        let _ = output.read(&mut byte);
+                    }
                     let handle = app.clone();
                     let _ = app.run_on_main_thread(move || lost(&handle, root));
                 });
@@ -214,7 +203,7 @@ fn navigate(app: &AppHandle, target: &Url) -> bool {
     }
     // Only the bundled start screen can request a picker. It cannot supply a path.
     let base = home();
-    if target == &base || target == &base.join("index.html").unwrap() {
+    if recent::is_launcher(target) {
         return true;
     }
     if target == &base.join("new-project").unwrap() {
@@ -225,6 +214,8 @@ fn navigate(app: &AppHandle, target: &Url) -> bool {
         open(app, Selection::File);
     } else if target == &base.join("edit-project").unwrap() {
         open(app, Selection::Edit);
+    } else {
+        recent::navigate(app, target);
     }
     false
 }
@@ -252,8 +243,12 @@ fn menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
         true,
         Some("CmdOrCtrl+E"),
     )?;
+    let recent = recent::menu(app)?;
+    let show = reveal::menu(app)?;
     let projects = SubmenuBuilder::new(app, "File")
-        .items(&[&create, &folder, &file, &manage])
+        .items(&[&create, &folder, &file, &manage, &recent])
+        .separator()
+        .item(&show)
         .separator()
         .close_window();
     #[cfg(not(target_os = "macos"))]
@@ -307,6 +302,8 @@ fn main() {
             "new-project" => open(app, Selection::Create),
             "folder" => open(app, Selection::Folder),
             "file" => open(app, Selection::File),
+            "show-folder" => reveal::show(app),
+            id if id == "clear-recent" || id.starts_with("recent-") => recent::select(app, id),
             "edit-project" => {
                 let host = app.state::<Host>();
                 let selection = match host.active.lock().unwrap().as_ref() {
@@ -329,6 +326,13 @@ fn main() {
                 .incognito(true)
                 .devtools(false)
                 .disable_drag_drop_handler()
+                .on_page_load(|window, page| {
+                    if matches!(page.event(), tauri::webview::PageLoadEvent::Finished)
+                        && recent::is_launcher(page.url())
+                    {
+                        recent::launcher(&window);
+                    }
+                })
                 .on_navigation(move |url| navigate(&handle, url))
                 .on_new_window(|_, _| NewWindowResponse::Deny)
                 .on_download(exports::handle)
@@ -367,6 +371,7 @@ fn main() {
             let host = app.state::<Host>();
             let active = host.active.lock().unwrap().take();
             drop(active);
+            recent::closed(app, false);
             host.exports.lock().unwrap().clear();
         }
     });

@@ -91,6 +91,7 @@ class ProjectDemo(Doodle):
 
 class DesktopTransport(studio_jobs.Transport):
     desktop = True
+    on_created = None
 
     def start(self):
         key = hashlib.sha256(os.fsencode(self.project)).hexdigest()[:32]
@@ -186,6 +187,26 @@ class DesktopTransport(studio_jobs.Transport):
             return ""
         return self.draft.read_text(encoding="utf-8")
 
+    def copy_draft(self, proof):
+        """Copy an explicitly chosen revision draft before serving the new editor."""
+        if (not self.design or not isinstance(proof, dict) or set(proof) != {"slot", "digest"}
+                or not isinstance(proof["slot"], str) or not re.fullmatch("[0-9a-f]{32}", proof["slot"])):
+            raise ValueError
+        source = self.draft.parent.parent / proof["slot"] / "request.txt"
+        self._ensure_draft_dir()
+        if (source == self.draft or source.parent.is_symlink() or source.is_symlink()
+                or not source.is_file() or not 0 < source.stat().st_size <= 12000):
+            raise ValueError
+        with store.locks.hold(source.parent), store.locks.hold(self.draft.parent):
+            if self.draft.is_symlink() or self.draft.exists():
+                raise ValueError
+            with source.open("rb") as stream:
+                data = stream.read(12001)
+            if (not 0 < len(data) <= 12000 or hashlib.sha256(data).hexdigest() != proof["digest"]
+                    or b"\0" in data or len(data.decode("utf-8")) > 3000):
+                raise ValueError
+            store.write(self.draft, data)
+
     def submit(self, route, body):
         if route == "jobs/draft" and self.design:
             if not isinstance(body, dict) or set(body) != {"text", "previous"}:
@@ -207,7 +228,13 @@ class DesktopTransport(studio_jobs.Transport):
                 and not ({"base", "correct"} & body.keys())
                 and not getattr(self.design, "reserves_folder", False)):
             raise Conflict("Open an existing project to edit it")
-        return super().submit(route, body)
+        result = super().submit(route, body)
+        if route == "jobs" and self.on_created is not None:
+            # Admission succeeded. A retry or later edit must not send another event.
+            notify, self.on_created = self.on_created, None
+            with suppress(OSError):
+                notify()
+        return result
 
     async def shutdown(self):
         self.closed.set()

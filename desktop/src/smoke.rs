@@ -4,10 +4,16 @@ mod displays;
 use super::{open, AppHandle, Host, Manager, Mode, Selection, WebviewWindow};
 use std::{
     net::TcpStream,
+    path::PathBuf,
     sync::mpsc,
     thread,
     time::{Duration, Instant},
 };
+
+pub struct Recovery {
+    pub folder: PathBuf,
+    pub copy: bool,
+}
 
 fn evaluate(window: &WebviewWindow, script: &str) -> Result<String, &'static str> {
     let (send, receive) = mpsc::channel();
@@ -39,7 +45,7 @@ fn wait_for(
 
 fn run(app: &AppHandle) -> Result<(), &'static str> {
     let window = app.get_webview_window("main").ok_or("Missing window")?;
-    let projects = std::env::args_os().skip(1);
+    let mut projects = std::env::args_os().skip(1);
     if projects.len() == 0 {
         return Err("Pass a project folder or plan.json");
     }
@@ -52,7 +58,10 @@ fn run(app: &AppHandle) -> Result<(), &'static str> {
     let mut previous = None;
     let mut mode = Mode::Review;
     let mut display_check = None;
-    for path in projects {
+    if crate::reveal::enabled(app) {
+        return Err("Launcher can reveal an unopened project");
+    }
+    while let Some(path) = projects.next() {
         if path == "--displays" || path == "--resize" {
             // Display evidence must never use the debug host's checkout fallback.
             let python = super::runtime(app).map_err(|_| "Missing display runtime")?;
@@ -72,12 +81,37 @@ fn run(app: &AppHandle) -> Result<(), &'static str> {
             mode = Mode::Create;
             continue;
         }
-        open(app, Selection::Path(path.into(), mode));
+        let recover = path == "--recover" || path == "--recover-copy";
+        if recover {
+            let folder = projects.next().ok_or("Pass the relocated folder")?.into();
+            app.manage(Recovery {
+                folder,
+                copy: path == "--recover-copy",
+            });
+            wait_for(
+                &window,
+                "document.querySelector('#continue')?.textContent.startsWith('Find ')",
+                "Missing recovery link",
+            )?;
+        }
+        let resume = path == "--continue" || recover;
+        if resume {
+            wait_for(
+                &window,
+                r#"!!document.querySelector('main #continue[href^="/recent-"]:not([hidden])') &&
+                    [...document.querySelectorAll('main a')].filter(a => a.getClientRects().length).length === 4"#,
+                "Missing recent project or unexpected launcher actions",
+            )?;
+            window
+                .eval("document.getElementById('continue').click()")
+                .map_err(|_| "Could not select the recent project")?;
+        } else {
+            open(app, Selection::Path(path.into(), mode));
+        }
         for _ in 0..200 {
-            if !app
-                .state::<Host>()
-                .opening
-                .load(std::sync::atomic::Ordering::Acquire)
+            let host = app.state::<Host>();
+            if !host.opening.load(std::sync::atomic::Ordering::Acquire)
+                && (!resume || host.active.lock().unwrap().is_some())
             {
                 break;
             }
@@ -89,14 +123,40 @@ fn run(app: &AppHandle) -> Result<(), &'static str> {
             .lock()
             .unwrap()
             .as_ref()
+            .filter(|s| s.mode == mode)
             .and_then(|s| s.root.port())
-            .ok_or("Missing service")?;
+            .ok_or("Missing service or wrong access mode")?;
         if let Some(old) = previous {
             if TcpStream::connect(("127.0.0.1", old)).is_ok() {
                 return Err("Previous service still running");
             }
         }
         previous = Some(port);
+        if crate::reveal::enabled(app) != (mode != Mode::Create) {
+            return Err("Incorrect folder reveal state");
+        }
+        if recover {
+            let request = app.state::<Recovery>();
+            let target = dunce::canonicalize(&request.folder).map_err(|_| "Missing target")?;
+            if app
+                .state::<Host>()
+                .active
+                .lock()
+                .unwrap()
+                .as_ref()
+                .is_none_or(|s| s.project != target)
+            {
+                return Err("Opened a different project");
+            }
+            if request.copy {
+                wait_for(
+                    &window,
+                    "!!document.querySelector('textarea')?.value",
+                    "Missing copied draft",
+                )?;
+            }
+            println!("Verified moved project");
+        }
         if mode == Mode::Create {
             wait_for(
                 &window,
@@ -107,7 +167,16 @@ fn run(app: &AppHandle) -> Result<(), &'static str> {
                 ),
                 "Composer unavailable",
             )?;
-            println!("Verified blank desktop composer");
+            if resume {
+                wait_for(
+                    &window,
+                    "!!document.querySelector('#design textarea')?.value",
+                    "Missing saved draft",
+                )?;
+                println!("Verified restored draft");
+            } else {
+                println!("Verified blank desktop composer");
+            }
             continue;
         }
         wait_for(
