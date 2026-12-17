@@ -224,7 +224,9 @@ pub fn launcher(window: &WebviewWindow) {
         if (location.href !== base && location.href !== base + 'index.html') return;
         const a = document.getElementById('continue');
         if (!a) return;
-        a.title = a.textContent = label;
+        a.title = label;
+        a.setAttribute('aria-label', label);
+        a.textContent = label;
         a.hidden = !path;
         if (path) a.setAttribute('href', path); else a.removeAttribute('href');
         if (path && document.activeElement === document.querySelector('[autofocus]')) a.focus();

@@ -15,7 +15,13 @@ pub fn menu(app: &AppHandle) -> tauri::Result<MenuItem<Wry>> {
         "windows" => "Show in File Explorer",
         _ => "Show in File Manager",
     };
-    let item = MenuItem::with_id(app, "show-folder", label, false, None::<&str>)?;
+    let item = MenuItem::with_id(
+        app,
+        "show-folder",
+        label,
+        false,
+        Some("CmdOrCtrl+Shift+R"),
+    )?;
     app.manage(Action(item.clone()));
     Ok(item)
 }

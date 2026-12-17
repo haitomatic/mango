@@ -35,9 +35,9 @@ Mango remembers up to six folders and how you opened them. A new design joins th
 
 ### Find a project on disk
 
-With a project open, choose **File → Show in Finder** on macOS, **Show in File Explorer** on Windows or **Show in File Manager** on Linux. The command is unavailable while a new design has no folder.
+With a project open, choose **File → Show in Finder** on macOS, **Show in File Explorer** on Windows or **Show in File Manager** on Linux. The shortcut is ⌘⇧R on macOS and Ctrl+Shift+R elsewhere. The command is unavailable while a new design has no folder.
 
-If you moved or renamed a project, choose **File → Open Recent → Find** beside its old name. If all recent folders are missing, **Find** also appears on the launcher.
+If you moved or renamed a project, choose **File → Open Recent → Find** beside its old name. If all recent folders are missing, **Find** also appears on the launcher. Continue and Find announce their project name to assistive technology and remain keyboard-focusable.
 
 1. Choose the project's new folder. If a drive is disconnected, you can cancel and reconnect it instead. Mango keeps the old shortcut until the new location opens successfully.
 2. Mango reopens the project in its previous mode. Review stays read-only. If the editor has an unsent draft under the old name, choose **Copy Draft** or **Open Without Copying**. The original text stays in place. A draft already at the new location takes priority.
