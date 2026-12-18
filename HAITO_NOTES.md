@@ -26,6 +26,7 @@ add assembly instructions and a simulation-ready model (URDF/MJCF/USD).
 5. opencode provider (so it can use this setup instead of claude/codex/gemini).
 
 ## Haito additions (2026-12-18)
+- Workflow and commands (`mango-gen`, `mango-review` in `scripts/`): see the end of README.md.
 - Provider `opencode` (GitHub Copilot models): `-p opencode -m github-copilot/claude-sonnet-5.5`.
   Env: MANGO_OPENCODE_MODEL, MANGO_OPENCODE_VARIANT (default low), MANGO_OPENCODE_MAX_OUTPUT (64000), MANGO_PROVIDER_TIMEOUT (default 300 s; designs need about 1500).
 - Run pruning: `MANGO_KEEP_RUNS=N` keeps the newest run, the newest N runs that reached review, runs with a

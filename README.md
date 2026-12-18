@@ -89,3 +89,50 @@ uv run python tools/parallel_tests.py
 ## License
 
 Mango is released under the [Apache License 2.0](LICENSE).
+
+---
+
+## Haito fork: drone mount workflow
+
+This fork (`haitomatic/mango`, branch `haitomatic_main`) adds an `opencode` provider (GitHub Copilot models),
+optional run pruning and two helper commands. Details and settings: [`HAITO_NOTES.md`](HAITO_NOTES.md).
+Commands live in `scripts/` and are linked into `~/.local/bin`.
+
+Below, `D` is a drone's project root, for example `~/haito_dev/7inch_drone_2_project`. Steps marked *(model)*
+call Copilot and take about 15 minutes. Everything else is local and fast.
+
+**A. Record what you have**
+1. Update the part in the inventory app and tag it with the drone (`7inch_drone_2`).
+2. Run `python3 ~/haito_dev/bot_apps/inventory_bot/scripts/drone_readme_bom.py`. It rewrites only the
+   "Bill of Materials (from inventory)" section of the three drone READMEs.
+3. Edit the README status text by hand for what the inventory cannot hold (which flight controller, which compute module).
+
+**B. Part data (decides the quality)**
+4. Collect real dimensions in `D/mango/PARTS_DATA.md`: size, mass, hole patterns, each marked V (vendor), E (estimate),
+   A (approximate) or ? (unknown). Mango cannot look these up. Guesses are the weakest part of the result.
+5. Write `D/mango/intent.txt`: coordinate frame, parts and dimensions, the printed parts wanted, print material, the checks.
+   Mark every uncertain value as an estimate.
+6. Optional: put `D/mango/components.json` (part records with sources) next to it. `mango-gen` copies it into the design.
+
+**C + D. Generate, build and review, one command**
+
+    cd D
+    mango-gen                      # design or rebuild, then open Blender
+
+- No `mango/robots/mounts/` yet: a new design from `intent.txt` *(model, about 15 min)*, then build, then Blender.
+- It already exists: rebuild only (no model, fast), then Blender.
+- `mango-gen --revise "make the plate 4 mm thick"` changes the existing design with the model first.
+- Options: `--name NAME` (design folder, default `mounts`), `--no-open` (skip Blender), `--dry-run` (print what it would do).
+- Defaults it sets: `MANGO_PROVIDER_TIMEOUT=1500`, `MANGO_KEEP_RUNS=2`, model `github-copilot/claude-sonnet-5.5`
+  (override with `MANGO_OPENCODE_MODEL`).
+- `mango-review [PATH]` alone rebuilds and opens Blender without any model call. It finds the project from `D`.
+  Printed parts are coloured, purchased parts grey and transparent, sight volumes wireframe.
+
+**E. Print**
+7. Read `runs/<latest>/review.md`. Its manual checks are the to-do list. Measure the real parts, fix the estimated
+   parameters in `plan.json`, run `mango-review` again.
+8. `mango approve robots/NAME CANDIDATE_ID` writes a release ZIP under `releases/`. Print from its STLs.
+   Print one part first as a test fit.
+
+Status: tested end to end on 7-inch #2 for new design, rebuild and Blender. `--revise` is not tested yet.
+Passing checks mean the model matches the numbers it was given, not that the parts fit the real drone.
