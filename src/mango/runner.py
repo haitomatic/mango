@@ -190,6 +190,35 @@ def history(project: Path) -> list[dict]:
     return rows
 
 
+def prune_runs(project: Path, keep: int, protect: set[str] = frozenset()) -> list[str]:
+    """Haito fork: delete old runs. Keep the newest run, the newest `keep` runs that reached review,
+    every run with a release archive and every run named in `protect`. Failed and incomplete runs
+    that are not protected are removed. Returns the removed run names. Hold the project lock."""
+    import shutil
+
+    rows = history(project)
+    if not rows or keep < 1:
+        return []
+    keepers = {rows[0]["run"], *protect}
+    kept_reviews = 0
+    for row in rows:
+        if row["archive"] is not None:
+            keepers.add(row["run"])
+        elif row["status"] == "review" and kept_reviews < keep:
+            keepers.add(row["run"])
+            kept_reviews += 1
+    removed = []
+    for row in rows:
+        if row["run"] in keepers:
+            continue
+        path = project / "runs" / row["run"]
+        if path.is_symlink() or not path.is_dir():
+            continue
+        shutil.rmtree(path)
+        removed.append(row["run"])
+    return removed
+
+
 def approved_archive(project: Path, number: str, candidate: str) -> Path | None:
     """Read the local receipt. An invalid archive must never grant approval."""
     archive = project / "releases" / f"v{number}.zip"

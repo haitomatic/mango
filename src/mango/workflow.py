@@ -346,6 +346,19 @@ def finish_run(project, state, result):
         state["replies"][str(len(state["turns"]))] = reply
     state.update(phase="done", issue="")
     write_session(project, state)
+    _prune(project, state)
+
+
+def _prune(project, state):
+    """Haito fork: with MANGO_KEEP_RUNS=N, keep the newest run, N reviewed runs and approved releases."""
+    keep = os.getenv("MANGO_KEEP_RUNS", "")
+    if not (keep.isdecimal() and int(keep) >= 1):
+        return
+    from .runner import prune_runs
+
+    replies = [r for r in state.get("replies", {}).values() if isinstance(r, dict)]
+    named = {r.get("run") for r in replies} | {r.get("corrects") for r in replies}
+    prune_runs(project, int(keep), {str(n).zfill(3) for n in named if n})
 
 
 # ---- Local actions -------------------------------------------------------------------------
@@ -358,7 +371,9 @@ async def build(project, emit=print):
         if session(project).get("phase") == "publish":
             raise ValueError("A design save was interrupted. Run mango resume to finish it first.")
         design(project)  # Refuse plan or geometry formats newer than this Mango before writing
-        return await runner.run(project, emit=emit, locked=True)
+        result = await runner.run(project, emit=emit, locked=True)
+        _prune(project, session(project))
+        return result
 
 
 async def approve(project, candidate, emit=print):
