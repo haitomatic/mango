@@ -52,7 +52,7 @@ def carbon():
     nt = m.node_tree; N = nt.nodes; L = nt.links
     tc = N.new("ShaderNodeTexCoord"); mp = N.new("ShaderNodeMapping"); mp.inputs["Scale"].default_value = (900, 900, 900)
     ck = N.new("ShaderNodeTexChecker"); ck.inputs["Scale"].default_value = 1.0
-    ck.inputs["Color1"].default_value = (0.012, 0.012, 0.014, 1); ck.inputs["Color2"].default_value = (0.05, 0.05, 0.056, 1)
+    ck.inputs["Color1"].default_value = (0.006, 0.006, 0.007, 1); ck.inputs["Color2"].default_value = (0.022, 0.022, 0.025, 1)
     bump = N.new("ShaderNodeBump"); bump.inputs["Strength"].default_value = 0.12; bump.inputs["Distance"].default_value = 0.0005
     L.new(tc.outputs["Object"], mp.inputs["Vector"]); L.new(mp.outputs["Vector"], ck.inputs["Vector"])
     L.new(ck.outputs["Color"], b.inputs["Base Color"]); L.new(ck.outputs["Fac"], bump.inputs["Height"]); L.new(bump.outputs["Normal"], b.inputs["Normal"])
@@ -63,7 +63,7 @@ MAT["fr"] = carbon()
 MAT["pr"] = principled("PA12 printed (shown orange)", (0.86, 0.27, 0.03), 0.55, 0.0, **{"Specular IOR Level": 0.35})[0]
 MAT["al"] = principled("Aluminium anodised", (0.62, 0.64, 0.68), 0.30, 1.0)[0]
 MAT["mo"] = principled("Motor bell", (0.09, 0.09, 0.10), 0.32, 0.9)[0]
-MAT["pp"] = principled("Polycarbonate prop", (0.80, 0.82, 0.84), 0.20, 0.0, **{"Transmission Weight": 0.35, "Alpha": 0.9})[0]
+MAT["pp"] = principled("Polycarbonate prop", (0.62, 0.64, 0.67), 0.22, 0.0, **{"Transmission Weight": 0.35, "Alpha": 0.9})[0]
 MAT["bt"] = principled("LiPo pouch", (0.018, 0.018, 0.02), 0.55, 0.0)[0]
 MAT["pcb"] = principled("PCB solder mask", (0.015, 0.20, 0.07), 0.32, 0.0, **{"Coat Weight": 0.4})[0]
 MAT["op"] = principled("Optics / sensor", (0.012, 0.012, 0.014), 0.12, 0.0, **{"Coat Weight": 0.8, "Coat Roughness": 0.03})[0]
@@ -109,17 +109,21 @@ bpy.ops.mesh.primitive_plane_add(size=max(size) * 14, location=(centre.x, centre
 fm, fb = principled("Studio floor", (0.30, 0.31, 0.33), 0.45, 0.0, **{"Specular IOR Level": 0.4})
 floor.data.materials.append(fm)
 world = bpy.data.worlds.new("Studio"); scn.world = world; world.use_nodes = True
-bg = world.node_tree.nodes["Background"]; bg.inputs["Color"].default_value = (0.20, 0.215, 0.24, 1); bg.inputs["Strength"].default_value = 0.45
+bg = world.node_tree.nodes["Background"]; bg.inputs["Color"].default_value = (0.34, 0.35, 0.38, 1); bg.inputs["Strength"].default_value = 0.45
+LIGHTS = {}
 def area(name, loc, energy, size_m, color=(1, 1, 1)):
     d = bpy.data.lights.new(name, "AREA"); d.energy = energy; d.size = size_m; d.color = color
     o = bpy.data.objects.new(name, d); scn.collection.objects.link(o); o.location = loc
     tgt = bpy.data.objects.new(name + " target", None); tgt.location = centre; scn.collection.objects.link(tgt)
     c = o.constraints.new("TRACK_TO"); c.target = tgt; c.track_axis = "TRACK_NEGATIVE_Z"; c.up_axis = "UP_Y"
+    LIGHTS[name] = o
 d = max(size) * 2.4
 area("Key softbox", (centre.x - d, centre.y + d * 0.8, centre.z + d), 170 * (d / 0.8) ** 2 / 3, d * 1.1, (1.0, 0.96, 0.92))
 area("Fill", (centre.x + d, centre.y + d * 0.6, centre.z + d * 0.5), 70 * (d / 0.8) ** 2 / 3, d * 1.4, (0.9, 0.95, 1.0))
 area("Rim", (centre.x, centre.y - d * 1.2, centre.z + d * 0.7), 120 * (d / 0.8) ** 2 / 3, d * 0.8, (1.0, 1.0, 1.0))
 area("Top", (centre.x, centre.y, centre.z + d * 1.6), 90 * (d / 0.8) ** 2 / 3, d * 1.6, (1.0, 1.0, 1.0))
+area("Under", (centre.x + d * 0.3, centre.y + d * 0.5, centre.z - d * 1.3), 240 * (d / 0.8) ** 2 / 3, d * 1.8, (1.0, 0.98, 0.95))
+area("Under fill", (centre.x - d * 0.9, centre.y - d * 0.4, centre.z - d * 0.9), 120 * (d / 0.8) ** 2 / 3, d * 1.4, (0.9, 0.95, 1.0))
 
 # ---------- camera
 cam_d = bpy.data.cameras.new("Review camera"); cam_d.lens = 70; cam_d.sensor_width = 36
@@ -128,15 +132,17 @@ tgt = bpy.data.objects.new("Camera target", None); tgt.location = centre; scn.co
 tc = cam.constraints.new("TRACK_TO"); tc.target = tgt; tc.track_axis = "TRACK_NEGATIVE_Z"; tc.up_axis = "UP_Y"
 VIEW = {  # direction from the target to the camera (+Y is the front of the robot), distance factor, show floor
     "hero": ((-0.62, 0.78, 0.50), 1.0, True), "rear": ((0.65, -0.78, 0.45), 1.0, True),
-    "top": ((0.0, 0.001, 1.0), 0.8, False), "front": ((0.0, 1.0, 0.10), 1.0, True),
-    "side": ((1.0, 0.0, 0.10), 1.0, True), "belly": ((-0.25, 0.30, -1.0), 0.8, False),
+    "top": ((0.0, 0.001, 1.0), 0.8, True), "front": ((0.0, 1.0, 0.10), 1.0, True),
+    "side": ((1.0, 0.0, 0.10), 1.0, True), "belly": ((-0.55, 0.62, -0.55), 1.0, False),
 }
 def place(view):
     v, f, fl = VIEW[view]; v = Vector(v).normalized()
     sph = size.length / 2.0   # bounding sphere radius
     vfov = 2 * math.atan((cam_d.sensor_width * 0.625 / 2) / cam_d.lens)
-    cam.location = centre + v * (sph / math.sin(vfov / 2) * (0.70 + 0.14 * f))
+    cam.location = centre + v * (sph / math.sin(vfov / 2) * (0.52 + 0.14 * f))
     floor.hide_render = not fl; floor.hide_viewport = not fl
+    for n, lo_ in LIGHTS.items():
+        lo_.hide_render = (n.startswith("Under") and view != "belly") or (not n.startswith("Under") and view == "belly" and n in ("Top", "Rim"))
     bpy.context.view_layer.update()
 
 # ---------- render settings
