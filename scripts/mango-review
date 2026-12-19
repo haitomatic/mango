@@ -22,7 +22,7 @@ fi
 if [ "$BUILD" = 1 ]; then "$PY" "$HELPER" build "$P" 2>&1 | grep -E "^\s*(Checks|Candidate|Stopped)|fail|Error" || true; fi
 RUN=$(ls -1 "$P/runs" 2>/dev/null | grep -E '^[0-9]+$' | sort -n | while read r; do [ -f "$P/runs/$r/assembly.step" ] && echo "$r"; done | tail -1)
 [ -n "$RUN" ] || { echo "no successful run with assembly.step in $P/runs" >&2; exit 1; }
-STEP="$P/runs/$RUN/assembly.step"; OUT="$P/review"; WORK=$(mktemp -d /tmp/mango-review.XXXXXX)
+STEP="$P/runs/$RUN/assembly.step"; OUT="$P/review"; [ -n "$FOCUS" ] && OUT="$P/review_closeup"; WORK=$(mktemp -d /tmp/mango-review.XXXXXX)
 echo "Run $RUN of $P"
 # Saved render newer than the build and than this tool: reuse it, only open Blender (use --force to render again)
 if [ "$FORCE" = 0 ] && [ "$BUILD" = 0 ] && [ -f "$P/review/drone_review.blend" ] && [ -z "$FOCUS" ] && [ "$P/review/drone_review.blend" -nt "$STEP" ] && [ "$P/review/drone_review.blend" -nt "$HERE/mango_review_blender.py" ]; then
