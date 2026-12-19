@@ -13,6 +13,7 @@ views = arg("--views", "hero,rear,top,front,side,belly").split(",")
 res_x = int(arg("--res", "1600")); samples = int(arg("--samples", "64"))
 engine = arg("--engine", "CYCLES")
 render = "--no-render" not in argv
+focus = arg("--focus", "")
 os.makedirs(out_dir, exist_ok=True)
 parts = json.load(open(os.path.join(parts_dir, "parts.json")))
 
@@ -138,12 +139,30 @@ VIEW = {  # direction from the target to the camera (+Y is the front of the robo
 def place(view):
     v, f, fl = VIEW[view]; v = Vector(v).normalized()
     sph = size.length / 2.0   # bounding sphere radius
+    tgt_c = centre
+    if view.startswith("f_") and FOCUS:
+        sph = FOCUS[1]; tgt_c = FOCUS[0]
+    tgt.location = tgt_c
     vfov = 2 * math.atan((cam_d.sensor_width * 0.625 / 2) / cam_d.lens)
-    cam.location = centre + v * (sph / math.sin(vfov / 2) * (0.52 + 0.14 * f))
+    cam.location = tgt_c + v * (sph / math.sin(vfov / 2) * (0.52 + 0.14 * f))
     floor.hide_render = not fl; floor.hide_viewport = not fl
     for n, lo_ in LIGHTS.items():
         lo_.hide_render = (n.startswith("Under") and view != "belly") or (not n.startswith("Under") and view == "belly" and n in ("Top", "Rim"))
     bpy.context.view_layer.update()
+
+# ---------- close-up framing on a focus group (regex on part names)
+import re as _re
+FOCUS = None
+if focus:
+    fobjs = [o for n, o in objs.items() if _re.search(focus, n) and o["class"] != "ref"]
+    if fobjs:
+        flo = Vector((1e9,) * 3); fhi = Vector((-1e9,) * 3)
+        for o in fobjs:
+            for c in o.bound_box:
+                w = o.matrix_world @ Vector(c); flo = Vector(map(min, flo, w)); fhi = Vector(map(max, fhi, w))
+        FOCUS = ((flo + fhi) / 2, (fhi - flo).length / 2)
+VIEW.update({"f_iso": ((-0.7, 0.75, 0.45), 1.0, True), "f_front": ((0.0, 1.0, 0.05), 1.0, True), "f_side": ((1.0, 0.05, 0.1), 1.0, True),
+             "f_under": ((-0.55, 0.65, -0.5), 1.0, False), "f_top": ((0.0, 0.001, 1.0), 1.0, True), "f_chin": ((0.35, 0.9, -0.35), 1.0, False)})
 
 # ---------- render settings
 r = scn.render; r.resolution_x = res_x; r.resolution_y = int(res_x * 0.625); r.resolution_percentage = 100; r.film_transparent = False
