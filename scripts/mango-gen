@@ -37,11 +37,23 @@ else echo "Design '$NAME' exists: rebuild only (use --revise \"text\" to change 
 # Part records kept next to intent.txt are copied in, so a rebuild checks the design against them
 # (only when the design has none yet: a design's own components.json must never be overwritten)
 if [ "$DRY" = 0 ] && [ -f "$M/components.json" ] && [ -f "$P/plan.json" ] && [ ! -f "$P/components.json" ]; then cp "$M/components.json" "$P/components.json"; fi
+# Prune old runs: keep the newest run and the newest 2 that passed (MANGO_KEEP_RUNS, default 2); delete failed/old ones
+prune_runs() {
+  local keep="${MANGO_KEEP_RUNS:-2}" n=0 r st
+  for r in $(ls -1 "$P/runs" 2>/dev/null | grep -E '^[0-9]+$' | sort -rn); do
+    st=$(python3 -c "import json,sys;print(json.load(open('$P/runs/$r/report.json')).get('status'))" 2>/dev/null || echo unknown)
+    if [ "$r" = "$(ls -1 "$P/runs" | grep -E '^[0-9]+$' | sort -n | tail -1)" ]; then continue; fi
+    if [ "$st" = review ] && [ "$n" -lt "$keep" ] && [ -f "$P/releases/v$r.zip" -o "$n" -lt "$keep" ]; then n=$((n+1)); continue; fi
+    [ -f "$P/releases/v$r.zip" ] && continue
+    rm -rf "$P/runs/$r"; echo "pruned run $r ($st)"
+  done
+}
 # Skip the (minutes long) rebuild when nothing in the design is newer than its last successful run
 LAST=$(ls -1 "$P/runs" 2>/dev/null | grep -E '^[0-9]+$' | sort -n | while read r; do [ -f "$P/runs/$r/assembly.step" ] && echo "$r"; done | tail -1)
 NB=""
-if [ -n "$LAST" ] && [ -z "$REVISE" ] && [ -z "$(find "$P/plan.json" "$P/model.py" "$P/components.json" "$P/extras" -type f -newer "$P/runs/$LAST/assembly.step" -not -path '*/__pycache__/*' -not -path '*/preview/*' 2>/dev/null | head -1)" ]; then
+if [ -n "$LAST" ] && [ -z "$REVISE" ] && [ -z "$(find "$P/plan.json" "$P/model.py" "$P/components.json" "$P/extras" -type f -newer "$P/runs/$LAST/assembly.step" -not -path '*/__pycache__/*' -not -path '*/preview/*' -not -path '*/.mango/*' -not -path '*/.snapshots/*' 2>/dev/null | head -1)" ]; then
   NB="--no-build"; echo "Nothing changed since run $LAST: no rebuild."
 fi
 [ "$DRY" = 1 ] && { echo "(dry run: would now run mango-review $P)"; exit 0; }
-if [ "$OPEN" = 1 ]; then exec "$HERE/mango-review" "$P" $NB; else "$MANGO" --plain build "$P" | grep -E "^(Checks|Candidate|Stopped|Mango)" || true; fi
+prune_runs
+if [ "$OPEN" = 1 ]; then exec "$HERE/mango-review" "$P" $NB; else [ -n "$NB" ] && echo "Skipped rebuild (nothing changed). Latest run: $LAST" || "$MANGO" --plain build "$P" | grep -E "^(Checks|Candidate|Stopped|Mango)" || true; fi
