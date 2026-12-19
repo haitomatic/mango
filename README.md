@@ -135,8 +135,14 @@ Open the result with `mango-review`.
 - Defaults it sets: `MANGO_PROVIDER_TIMEOUT=1500`, `MANGO_KEEP_RUNS=2`, model `github-copilot/claude-sonnet-5.5`
   (override with `MANGO_OPENCODE_MODEL`).
 
-`mango-review [PATH]` alone rebuilds and opens Blender without any model call. It finds the project from `D`.
-Printed parts are coloured, purchased parts grey and transparent, sight volumes wireframe.
+`mango-review [PATH]` (rebuilds without a model call, then renders and opens the whole robot):
+- exports every part of `assembly.step`, builds a studio scene in Blender (materials by part-id prefix: `pr_` printed in orange, `fr_` carbon fibre
+  with twill weave, `al_` aluminium, `mo_` motors, `pp_` propellers, `bt_` batteries, `pcb_` green boards, `op_` lenses, `ref_` reference volumes hidden),
+  renders hero, rear, top, front, side and belly views with Cycles, saves them with `drone_review.blend` in `PATH/review/` (overwritten each run),
+  then opens the scene in Blender. Options: `--quality fast|final` (default final, 1920 px), `--views hero,top,...`, `--no-render`, `--no-open`, `--no-build`.
+- Review standard (every project): the review shows the WHOLE drone/robot as precise CAD, not only the printed parts and never placeholder boxes
+  for visible hardware. Vendor STEP where it exists, detailed reconstruction otherwise. See `skills/mango-prep/SKILL.md`.
+- Note: this Blender build has no denoiser, so renders are sampled longer instead.
 
 **E. Print**
 7. Read `runs/<latest>/review.md`. Its manual checks are the to-do list. Measure the real parts, fix the estimated

@@ -19,6 +19,20 @@ Stage 2 needs no provider call. The older command `mango-gen` (model call throug
 - Say clearly what is verified vs estimated. A passing Mango check means the model matches the numbers, not that the parts fit.
 - No secrets in chat. Do not touch the inventory or the project README unless asked.
 
+## Review standard (owner requirement, every project, 2026-12-19)
+The printed parts are the deliverable, but the design and its final review must show the WHOLE drone or robot as precise, professional
+engineering CAD, never only the printed parts and never placeholder boxes for visible hardware: frame, arms, plates, motors, propellers, batteries,
+boards, cameras with lenses, antennas, connectors, fasteners where visible. This is precise engineering, not a children's drawing.
+- Prefer vendor STEP/STL when it exists (spend up to about 10 minutes per project looking: vendor product pages, download centres, docs sites;
+  record the source and rights in components.json). Otherwise build a detailed, dimensionally faithful reconstruction from vendor drawings,
+  photos scaled against a known dimension, and spec tables (fillets, chamfers, holes, lens barrels, fan blades, pouch edges, connectors).
+  Say in guide.md which parts are vendor CAD and which are reconstructions, and how reliable each reconstruction is.
+- Part ids use these prefixes so the review colours them: pr_ printed mount, fr_ frame plate or arm, al_ aluminium hardware, mo_ motor, pp_ propeller,
+  bt_ battery, pcb_ circuit board, op_ lens/sensor/antenna, ref_ reference volume (sight corridors, hidden or wireframe in the review).
+- Finish with `mango-review <dir>`: it must render the whole assembly with materials and studio lighting (images saved in the project) and open it in Blender.
+  Look at the renders yourself before reporting. If the whole robot does not look credible, the work is not finished.
+- If a physical conflict shows up (for example props that overlap each other), do not hide it: model it truthfully where the build allows, flag it in the guide and the report.
+
 ## Stage 1: data (about 20 min, mostly vendor lookups)
 1. If `mango/` is missing run `mango-init <project root>` (skeletons, never overwrites).
 2. Parts list. Trust, in this order: the README "status" notes and the generated "Bill of Materials (from inventory)" section, then the

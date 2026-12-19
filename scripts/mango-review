@@ -1,62 +1,49 @@
 #!/usr/bin/env bash
-# Build a Mango project (no model call) and open the result in Blender for review.
-#   mango-review [PROJECT_DIR] [--no-build]     default PROJECT_DIR = current directory
+# Haito fork: build a Mango project (no model call), render the WHOLE robot with materials and studio lighting, open it in Blender.
+#   mango-review [PROJECT_DIR] [--no-build] [--no-render] [--no-open] [--quality fast|final] [--views hero,rear,top,front,side,belly]
+# Images and drone_review.blend are written to PROJECT_DIR/review/ (overwritten each time). Default PROJECT_DIR = current directory.
 set -euo pipefail
-MANGO=~/haito_dev/mango_project/.venv
-P="."; BUILD=1
-for a in "$@"; do case "$a" in --no-build) BUILD=0;; *) P="$a";; esac; done
+HERE=$(dirname "$(readlink -f "$0")")
+MANGO=~/haito_dev/mango_project
+PY="$MANGO/.venv/bin/python"; HELPER="$MANGO/.agents/skills/mango/scripts/mango.py"
+P="."; BUILD=1; RENDER=1; OPEN=1; Q=final; VIEWS="hero,rear,top,front,side,belly"
+while [ $# -gt 0 ]; do case "$1" in
+  --no-build) BUILD=0; shift;; --no-render) RENDER=0; shift;; --no-open) OPEN=0; shift;;
+  --quality) Q="$2"; shift 2;; --views) VIEWS="$2"; shift 2;; -h|--help) sed -n 2,5p "$0"; exit 0;;
+  *) P="$1"; shift;; esac; done
 P=$(realpath "$P")
 if [ ! -f "$P/plan.json" ]; then
-  # Look one level down (robots/NAME): use it if there is exactly one project, otherwise list them
   mapfile -t FOUND < <(find "$P" -maxdepth 4 -name plan.json -not -path '*/runs/*' -not -path '*/.mango/*' -not -path '*/node_modules/*' -not -path '*/releases/*' 2>/dev/null | xargs -r -n1 dirname | xargs -r -n1 realpath | sort -u)
   if [ "${#FOUND[@]}" = 1 ]; then P="${FOUND[0]}"; echo "Using project: $P"
   elif [ "${#FOUND[@]}" -gt 1 ]; then echo "several projects, pick one:" >&2; printf '  %s\n' "${FOUND[@]}" >&2; exit 1
   else echo "not a Mango project (no plan.json): $P" >&2; exit 1; fi
 fi
-if [ "$BUILD" = 1 ]; then "$MANGO/bin/mango" --plain build "$P" | grep -E "^(Checks|Candidate|Stopped|Mango)" || true; fi
-RUN=$("$MANGO/bin/mango" --plain status "$P" 2>/dev/null | sed -n 's|.*/runs/\([0-9]*\)/review.md.*|\1|p' | head -1)
-[ -n "$RUN" ] || { echo "no successful run to show (see: mango status $P)" >&2; exit 1; }
-STEP="$P/runs/$RUN/assembly.step"; [ -f "$STEP" ] || { echo "missing $STEP" >&2; exit 1; }
-OUT=$(mktemp -d /tmp/mango-review.XXXXXX)
-"$MANGO/bin/python" - "$STEP" "$OUT" <<'PY'
-import sys, json
-from build123d import import_step, export_stl
-s = import_step(sys.argv[1]); names = []
-for c in s.children:
-    export_stl(c, f"{sys.argv[2]}/{c.label}.stl"); names.append(c.label)
-json.dump(names, open(sys.argv[2] + "/names.json", "w"))
-PY
-cat > "$OUT/show.py" <<'PY'
-import bpy, json, os, sys
-d = os.path.dirname(os.path.abspath(__file__)); names = json.load(open(d + "/names.json"))
-bpy.ops.wm.read_factory_settings(use_empty=True)
-printed = {"carrier_plate": (0.8,0.25,0.2), "gps_mount": (0.25,0.45,0.8), "camera_bracket": (0.45,0.7,0.25),
-           "rangefinder_bracket": (0.95,0.55,0.15), "ubec_tray": (0.5,0.35,0.65)}
-for n in names:
-    before = set(bpy.data.objects); bpy.ops.import_mesh.stl(filepath=f"{d}/{n}.stl")
-    o = next(x for x in bpy.data.objects if x not in before); o.name = n
-    o.scale = (0.001,)*3   # STEP is in mm; Blender unit = 1 m
-    m = bpy.data.materials.new(n); m.use_nodes = True
-    b = next(x for x in m.node_tree.nodes if x.type == "BSDF_PRINCIPLED")
-    if n in printed: b.inputs["Base Color"].default_value = (*printed[n], 1)
-    else:
-        b.inputs["Base Color"].default_value = (0.6,0.6,0.6,1); b.inputs["Alpha"].default_value = 0.25 if not n.endswith("_los") else 0.12
-        m.blend_method = "BLEND"; o.display_type = "WIRE" if n.endswith("_los") else "SOLID"
-    o.data.materials.append(m)
-bpy.ops.object.light_add(type="SUN", location=(1,-1,2))
+if [ "$BUILD" = 1 ]; then "$PY" "$HELPER" build "$P" 2>&1 | grep -E "^\s*(Checks|Candidate|Stopped)|fail|Error" || true; fi
+RUN=$(ls -1 "$P/runs" 2>/dev/null | grep -E '^[0-9]+$' | sort -n | while read r; do [ -f "$P/runs/$r/assembly.step" ] && echo "$r"; done | tail -1)
+[ -n "$RUN" ] || { echo "no successful run with assembly.step in $P/runs" >&2; exit 1; }
+STEP="$P/runs/$RUN/assembly.step"; OUT="$P/review"; WORK=$(mktemp -d /tmp/mango-review.XXXXXX)
+echo "Run $RUN of $P"
+"$PY" "$HERE/mango_review_export.py" "$STEP" "$WORK/parts" 2>&1 | tail -3
+if [ "$Q" = fast ]; then RES=1100; SAMP=24; else RES=1920; SAMP=96; fi
+mkdir -p "$OUT"; rm -f "$OUT"/*.png
+RF=""; [ "$RENDER" = 0 ] && RF="--no-render"
+echo "Rendering ($Q, $RES px, $SAMP samples) ..."
+blender -b --python "$HERE/mango_review_blender.py" -- "$WORK/parts" "$OUT" --views "$VIEWS" --res "$RES" --samples "$SAMP" $RF 2>&1 | grep -E "^rendered|Error|Traceback|error" || true
+ls "$OUT"/*.png 2>/dev/null | sed 's/^/  /'
+echo "Review folder: $OUT"
+if [ "$OPEN" = 1 ] && [ -f "$OUT/drone_review.blend" ]; then
+  cat > "$WORK/open.py" <<'PY'
+import bpy
 def frame():
     for w in bpy.context.window_manager.windows:
         for a in w.screen.areas:
             if a.type == "VIEW_3D":
                 a.spaces[0].shading.type = "MATERIAL"
-                r = next(r for r in a.regions if r.type == "WINDOW")
-                with bpy.context.temp_override(window=w, area=a, region=r):
-                    for o in bpy.data.objects: o.select_set(o.type == "MESH" and not o.name.endswith("_los"))
-                    bpy.ops.view3d.view_axis(type="FRONT"); bpy.ops.view3d.view_selected()
-                    bpy.ops.view3d.view_orbit(type="ORBITUP"); bpy.ops.view3d.view_orbit(type="ORBITLEFT")
-                    for o in bpy.data.objects: o.select_set(False)
+                r3 = a.spaces[0].region_3d
+                with bpy.context.temp_override(window=w, area=a, region=next(r for r in a.regions if r.type == "WINDOW")):
+                    bpy.ops.view3d.view_camera()
     return None
-bpy.app.timers.register(frame, first_interval=1.5)
+bpy.app.timers.register(frame, first_interval=1.0)
 PY
-echo "Opening Blender: run $RUN of $P (printed parts coloured, purchased parts grey/transparent, sight volumes as wireframe)"
-exec blender --python "$OUT/show.py"
+  exec blender "$OUT/drone_review.blend" --python "$WORK/open.py"
+fi
