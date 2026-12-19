@@ -2,7 +2,7 @@
 # Haito fork: design (or rebuild) a Mango project from the drone's mango/intent.txt, then open Blender.
 #   mango-gen [PROJECT_ROOT] [--name NAME] [--revise "change request"] [--no-open] [--dry-run]
 # PROJECT_ROOT defaults to the current directory. Reads PROJECT_ROOT/mango/intent.txt (or ./intent.txt).
-#   (no --name: the newest robots/*/plan.json is used; the rebuild is skipped when nothing changed since the last run)
+#   (default design is robots/drone, edited in place; the rebuild is skipped when nothing changed since the last run)
 #   no robots/NAME yet      -> new design from intent.txt (model call, about 15 min)
 #   robots/NAME exists      -> rebuild only (fast, no model)
 #   --revise "text"         -> model revision of the existing design, then rebuild
@@ -17,11 +17,11 @@ while [ $# -gt 0 ]; do case "$1" in
 ROOT=$(realpath "$ROOT")
 if [ -f "$ROOT/mango/intent.txt" ]; then M="$ROOT/mango"; elif [ -f "$ROOT/intent.txt" ]; then M="$ROOT"
 else echo "no intent.txt in $ROOT/mango or $ROOT" >&2; exit 1; fi
-# Default design: the most recently edited robots/*/plan.json (the newest whole-robot design), not a fixed name
+# ONE design per project (no variants): robots/drone is the design. Other designs live in mango/archive/ and are never picked up.
 if [ -z "$NAME" ]; then
-  NAME=$(ls -t "$M"/robots/*/plan.json 2>/dev/null | head -1 | xargs -r dirname | xargs -r basename)
-  [ -n "$NAME" ] || NAME="drone"
-  echo "Design: $NAME (newest in $M/robots; choose another with --name)"
+  NAME="drone"
+  N=$(ls -d "$M"/robots/*/ 2>/dev/null | wc -l)
+  [ "$N" -gt 1 ] && echo "WARNING: $N designs in $M/robots. The rule is one design per project: move the extras to $M/archive/." >&2
 fi
 P="$M/robots/$NAME"
 export MANGO_PROVIDER_TIMEOUT="${MANGO_PROVIDER_TIMEOUT:-1500}" MANGO_KEEP_RUNS="${MANGO_KEEP_RUNS:-2}"

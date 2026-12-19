@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# Haito fork: save a small restore point of a design's SOURCE files before editing it in place (one design per project, no variants).
+#   mango-snapshot [PROJECT_DIR] [label]     restore:  mango-snapshot --list / copy files back from .snapshots/<name>/
+# Keeps the newest 8. Source only (plan.json, model.py, extras/*.py, components.json, guide.md, intent.txt), a few hundred KB each; no runs, no vendor CAD.
+set -euo pipefail
+if [ "${1:-}" = "--list" ]; then ls -1t "${2:-.}/.snapshots" 2>/dev/null; exit 0; fi
+P=$(realpath "${1:-.}"); L="${2:-edit}"
+[ -f "$P/plan.json" ] || { echo "not a Mango design: $P" >&2; exit 1; }
+D="$P/.snapshots/$(date +%Y%m%d-%H%M%S)-${L// /_}"; mkdir -p "$D"
+for f in plan.json model.py components.json guide.md intent.txt; do [ -f "$P/$f" ] && cp "$P/$f" "$D/"; done
+mkdir -p "$D/extras"; find "$P/extras" -maxdepth 1 -name '*.py' -exec cp {} "$D/extras/" \; 2>/dev/null || true
+ls -1dt "$P"/.snapshots/*/ | tail -n +9 | xargs -r rm -rf
+echo "snapshot: $D ($(du -sh "$D" | cut -f1))"

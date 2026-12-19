@@ -114,6 +114,8 @@ call Copilot and take about 15 minutes. Everything else is local and fast.
    Mark every uncertain value as an estimate.
 6. Optional: put `D/mango/components.json` (part records with sources) next to it. `mango-gen` copies it into the design.
 
+**One design per project.** The design is `mango/robots/drone`, edited in place (restore points: `mango-snapshot`, others go to `mango/archive/`). `mango-gen` therefore always opens the same design the agent built.
+
 **C + D. Design, build, review.** Two ways. Prefer the first.
 
 *1. Agent path (skill `mango`, upstream `.agents/skills/mango`, installed in opencode):* the coding agent writes `plan.json`,

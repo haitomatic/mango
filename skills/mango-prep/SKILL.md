@@ -19,6 +19,15 @@ Stage 2 needs no provider call. The older command `mango-gen` (model call throug
 - Say clearly what is verified vs estimated. A passing Mango check means the model matches the numbers, not that the parts fit.
 - No secrets in chat. Do not touch the inventory or the project README unless asked.
 
+## One design per project (owner rule, 2026-12-19)
+Each project has exactly ONE design, `mango/robots/drone` (or `robots/<name>` for a robot that is not a drone), and every request to fix, update or extend it
+is made IN PLACE in that design. Never copy it to a variant (`drone_ah`, `drone_nose`, `drone_v2`...). Never leave extra folders in `robots/`.
+- Before editing run `mango-snapshot <design dir> <label>` (source-only restore point, about 200 KB, newest 8 kept). To undo, copy the files back from `.snapshots/`.
+- If an edit fails its checks, fix it or restore the snapshot. Do not park half-finished work in a second design.
+- If the owner wants to compare two alternatives, say so and ask first; archive the loser in `mango/archive/`, never in `robots/`.
+- `mango-gen` and the agent path then always open the same design, so the owner's manual run equals the agent's work.
+- Keep `MANGO_KEEP_RUNS` pruning on: runs are build records, not versions (the design history is the snapshots and git).
+
 ## Review standard (owner requirement, every project, 2026-12-19)
 The printed parts are the deliverable, but the design and its final review must show the WHOLE drone or robot as precise, professional
 engineering CAD, never only the printed parts and never placeholder boxes for visible hardware: frame, arms, plates, motors, propellers, batteries,
