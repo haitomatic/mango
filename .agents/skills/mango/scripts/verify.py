@@ -10,6 +10,42 @@ from plan import motion, require
 MOTION_TOLERANCE = 0.01
 
 
+def robust_gap(a, b, spacing=0.3):
+    """Closest distance between two solids. HAITO FORK: OpenCascade's minimizer sometimes returns exactly 0 (with identical closest points) for
+    separated solids when a large planar face meets a B-spline surface (seen: a printed part vs a propeller). When that happens and the shapes
+    are clearly apart on a dense tessellation, report the tessellated distance MINUS the sampling spacing, so it can only under-report the gap."""
+    d = a.distance_to(b)
+    if d > 1e-9:
+        return d
+    try:
+        import numpy as np
+        from scipy.spatial import cKDTree
+
+        def cloud(shape):
+            v, t = shape.tessellate(0.05, 0.2)
+            v = np.array([[p.X, p.Y, p.Z] for p in v]) if len(v) and hasattr(v[0], "X") else np.asarray(v, dtype=float)
+            t = np.asarray(t, dtype=int)
+            pts = [v]
+            for tri in t:
+                p0, p1, p2 = v[tri[0]], v[tri[1]], v[tri[2]]
+                edge = max(np.linalg.norm(p1 - p0), np.linalg.norm(p2 - p1), np.linalg.norm(p0 - p2))
+                n = int(min(max(edge / spacing, 1), 60))
+                if n > 1:
+                    for i in range(n + 1):
+                        for j in range(n + 1 - i):
+                            if i + j:
+                                pts.append((p0 + (p1 - p0) * (i / n) + (p2 - p0) * (j / n))[None, :])
+            return np.vstack(pts)
+
+        ca, cb = cloud(a), cloud(b)
+        near = cKDTree(cb).query(ca)[0].min()
+        if near > 3 * spacing:
+            return float(near - spacing)
+    except Exception:
+        pass
+    return d
+
+
 def measure(check, plan, parts, assembly):
     kind = check["kind"]
     if kind == "size":
@@ -18,7 +54,7 @@ def measure(check, plan, parts, assembly):
         return f"{key} along {axis.upper()}", getattr(shape.bounding_box().size, axis.upper()), "mm"
     if kind == "gap":
         a, b = check["a"], check["b"]
-        return f"{a} to {b}", parts[a].distance_to(parts[b]), "mm"
+        return f"{a} to {b}", robust_gap(parts[a], parts[b]), "mm"
     if kind == "mass":
         total = sum(
             p["mass_g"] if "mass_g" in p else parts[p["id"]].volume * p["density_g_cm3"] / 1000

@@ -2,13 +2,14 @@
 # Haito fork: design (or rebuild) a Mango project from the drone's mango/intent.txt, then open Blender.
 #   mango-gen [PROJECT_ROOT] [--name NAME] [--revise "change request"] [--no-open] [--dry-run]
 # PROJECT_ROOT defaults to the current directory. Reads PROJECT_ROOT/mango/intent.txt (or ./intent.txt).
+#   (no --name: the newest robots/*/plan.json is used; the rebuild is skipped when nothing changed since the last run)
 #   no robots/NAME yet      -> new design from intent.txt (model call, about 15 min)
 #   robots/NAME exists      -> rebuild only (fast, no model)
 #   --revise "text"         -> model revision of the existing design, then rebuild
 set -euo pipefail
 MANGO=~/haito_dev/mango_project/.venv/bin/mango
 HERE=$(dirname "$(readlink -f "$0")")
-ROOT="."; NAME="mounts"; REVISE=""; OPEN=1; DRY=0
+ROOT="."; NAME=""; REVISE=""; OPEN=1; DRY=0
 while [ $# -gt 0 ]; do case "$1" in
   --name) NAME="$2"; shift 2;; --revise) REVISE="$2"; shift 2;;
   --no-open) OPEN=0; shift;; --dry-run) DRY=1; shift;; -h|--help) sed -n 2,8p "$0"; exit 0;;
@@ -16,6 +17,12 @@ while [ $# -gt 0 ]; do case "$1" in
 ROOT=$(realpath "$ROOT")
 if [ -f "$ROOT/mango/intent.txt" ]; then M="$ROOT/mango"; elif [ -f "$ROOT/intent.txt" ]; then M="$ROOT"
 else echo "no intent.txt in $ROOT/mango or $ROOT" >&2; exit 1; fi
+# Default design: the most recently edited robots/*/plan.json (the newest whole-robot design), not a fixed name
+if [ -z "$NAME" ]; then
+  NAME=$(ls -t "$M"/robots/*/plan.json 2>/dev/null | head -1 | xargs -r dirname | xargs -r basename)
+  [ -n "$NAME" ] || NAME="drone"
+  echo "Design: $NAME (newest in $M/robots; choose another with --name)"
+fi
 P="$M/robots/$NAME"
 export MANGO_PROVIDER_TIMEOUT="${MANGO_PROVIDER_TIMEOUT:-1500}" MANGO_KEEP_RUNS="${MANGO_KEEP_RUNS:-2}"
 MODEL="${MANGO_OPENCODE_MODEL:-github-copilot/claude-sonnet-5.5}"
@@ -28,6 +35,13 @@ elif [ -n "$REVISE" ]; then
   echo "Revising '$NAME' (model call)"; run "$MANGO" --plain -p opencode -m "$MODEL" revise "$P" "$REVISE"
 else echo "Design '$NAME' exists: rebuild only (use --revise \"text\" to change it with the model)"; fi
 # Part records kept next to intent.txt are copied in, so a rebuild checks the design against them
-if [ "$DRY" = 0 ] && [ -f "$M/components.json" ] && [ -f "$P/plan.json" ]; then cp "$M/components.json" "$P/components.json"; fi
+# (only when the design has none yet: a design's own components.json must never be overwritten)
+if [ "$DRY" = 0 ] && [ -f "$M/components.json" ] && [ -f "$P/plan.json" ] && [ ! -f "$P/components.json" ]; then cp "$M/components.json" "$P/components.json"; fi
+# Skip the (minutes long) rebuild when nothing in the design is newer than its last successful run
+LAST=$(ls -1 "$P/runs" 2>/dev/null | grep -E '^[0-9]+$' | sort -n | while read r; do [ -f "$P/runs/$r/assembly.step" ] && echo "$r"; done | tail -1)
+NB=""
+if [ -n "$LAST" ] && [ -z "$REVISE" ] && [ -z "$(find "$P/plan.json" "$P/model.py" "$P/components.json" "$P/extras" -type f -newer "$P/runs/$LAST/assembly.step" -not -path '*/__pycache__/*' -not -path '*/preview/*' 2>/dev/null | head -1)" ]; then
+  NB="--no-build"; echo "Nothing changed since run $LAST: no rebuild."
+fi
 [ "$DRY" = 1 ] && { echo "(dry run: would now run mango-review $P)"; exit 0; }
-if [ "$OPEN" = 1 ]; then exec "$HERE/mango-review" "$P"; else "$MANGO" --plain build "$P" | grep -E "^(Checks|Candidate|Stopped|Mango)" || true; fi
+if [ "$OPEN" = 1 ]; then exec "$HERE/mango-review" "$P" $NB; else "$MANGO" --plain build "$P" | grep -E "^(Checks|Candidate|Stopped|Mango)" || true; fi

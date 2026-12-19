@@ -7,9 +7,9 @@ set -euo pipefail
 HERE=$(dirname "$(readlink -f "$0")")
 MANGO=~/haito_dev/mango_project
 PY="$MANGO/.venv/bin/python"; HELPER="$MANGO/.agents/skills/mango/scripts/mango.py"
-P="."; BUILD=1; RENDER=1; OPEN=1; Q=final; VIEWS="hero,rear,top,front,side,belly"; FOCUS=""
+P="."; BUILD=1; RENDER=1; OPEN=1; Q=final; VIEWS="hero,rear,top,front,side,belly"; FOCUS=""; FORCE=0
 while [ $# -gt 0 ]; do case "$1" in
-  --no-build) BUILD=0; shift;; --no-render) RENDER=0; shift;; --no-open) OPEN=0; shift;;
+  --no-build) BUILD=0; shift;; --no-render) RENDER=0; shift;; --force) FORCE=1; shift;; --no-open) OPEN=0; shift;;
   --quality) Q="$2"; shift 2;; --views) VIEWS="$2"; shift 2;; --focus) FOCUS="$2"; shift 2;; -h|--help) sed -n 2,5p "$0"; exit 0;;
   *) P="$1"; shift;; esac; done
 P=$(realpath "$P")
@@ -24,27 +24,48 @@ RUN=$(ls -1 "$P/runs" 2>/dev/null | grep -E '^[0-9]+$' | sort -n | while read r;
 [ -n "$RUN" ] || { echo "no successful run with assembly.step in $P/runs" >&2; exit 1; }
 STEP="$P/runs/$RUN/assembly.step"; OUT="$P/review"; WORK=$(mktemp -d /tmp/mango-review.XXXXXX)
 echo "Run $RUN of $P"
-"$PY" "$HERE/mango_review_export.py" "$STEP" "$WORK/parts" 2>&1 | tail -3
+# Saved render newer than the build and than this tool: reuse it, only open Blender (use --force to render again)
+if [ "$FORCE" = 0 ] && [ "$BUILD" = 0 ] && [ -f "$P/review/drone_review.blend" ] && [ -z "$FOCUS" ] && [ "$P/review/drone_review.blend" -nt "$STEP" ] && [ "$P/review/drone_review.blend" -nt "$HERE/mango_review_blender.py" ]; then
+  echo "Saved render is up to date: opening it (use --force to render again)"; RENDER=0; REUSE=1
+fi
+[ "${REUSE:-0}" = 1 ] || "$PY" "$HERE/mango_review_export.py" "$STEP" "$WORK/parts" 2>&1 | tail -3
 if [ "$Q" = fast ]; then RES=1100; SAMP=24; else RES=1920; SAMP=96; fi
-mkdir -p "$OUT"; rm -f "$OUT"/*.png
+mkdir -p "$OUT"; [ "${REUSE:-0}" = 1 ] || rm -f "$OUT"/*.png
 RF=""; [ "$RENDER" = 0 ] && RF="--no-render"
 echo "Rendering ($Q, $RES px, $SAMP samples) ..."
-blender -b --python "$HERE/mango_review_blender.py" -- "$WORK/parts" "$OUT" --views "$VIEWS" --focus "$FOCUS" --res "$RES" --samples "$SAMP" $RF 2>&1 | grep -E "^rendered|Error|Traceback|error" || true
+[ "${REUSE:-0}" = 1 ] || blender -b --python "$HERE/mango_review_blender.py" -- "$WORK/parts" "$OUT" --views "$VIEWS" --focus "$FOCUS" --res "$RES" --samples "$SAMP" $RF 2>&1 | grep -E "^rendered|Error|Traceback|error" || true
 ls "$OUT"/*.png 2>/dev/null | sed 's/^/  /'
 echo "Review folder: $OUT"
 if [ "$OPEN" = 1 ] && [ -f "$OUT/drone_review.blend" ]; then
   cat > "$WORK/open.py" <<'PY'
 import bpy
+bpy.context.scene.render.engine = "BLENDER_EEVEE"   # viewport only: fast; the saved Cycles renders are in review/*.png
 def frame():
+    scn = bpy.context.scene
+    for o in bpy.data.objects:
+        o.select_set(False)
+        if o.get("class") == "ref": o.hide_set(True)     # sight corridors and prop discs: shown only on request (select in the outliner, press H)
+    try: bpy.context.view_layer.objects.active = None
+    except Exception: pass
     for w in bpy.context.window_manager.windows:
         for a in w.screen.areas:
             if a.type == "VIEW_3D":
-                a.spaces[0].shading.type = "MATERIAL"
-                r3 = a.spaces[0].region_3d
-                with bpy.context.temp_override(window=w, area=a, region=next(r for r in a.regions if r.type == "WINDOW")):
-                    bpy.ops.view3d.view_camera()
+                sp = a.spaces[0]
+                sp.shading.type = "RENDERED"
+                ov = sp.overlay
+                for k in ("show_extras", "show_relationship_lines", "show_floor", "show_axis_x", "show_axis_y", "show_cursor", "show_text", "show_outline_selected"):
+                    if hasattr(ov, k): setattr(ov, k, False)
+                sp.show_region_toolbar = False
+                cam = scn.camera                                   # start from the hero render camera, then orbit freely
+                if cam:
+                    rv = sp.region_3d
+                    rv.view_perspective = "PERSP"; sp.lens = cam.data.lens * 1.7
+                    rv.view_matrix = cam.matrix_world.inverted()
+                    rv.view_distance = (cam.matrix_world.translation - bpy.context.scene.cursor.location).length
+                a.tag_redraw()
     return None
-bpy.app.timers.register(frame, first_interval=1.0)
+bpy.app.timers.register(frame, first_interval=1.5)
+bpy.app.timers.register(lambda: (frame(), None)[1], first_interval=4.0)
 PY
   exec blender "$OUT/drone_review.blend" --python "$WORK/open.py"
 fi
