@@ -31,3 +31,4 @@ add assembly instructions and a simulation-ready model (URDF/MJCF/USD).
   Env: MANGO_OPENCODE_MODEL, MANGO_OPENCODE_VARIANT (default low), MANGO_OPENCODE_MAX_OUTPUT (64000), MANGO_PROVIDER_TIMEOUT (default 300 s; designs need about 1500).
 - Run pruning: `MANGO_KEEP_RUNS=N` keeps the newest run, the newest N runs that reached review, runs with a
   release ZIP, and runs the conversation refers to; removes the rest (failed runs). Off by default.
+- Skills for opencode (symlinked into ~/.config/opencode/skills): `mango` (upstream, .agents/skills/mango) and `mango-prep` (ours, skills/mango-prep: collect data, then hand over to `mango`). `mango-init` creates the mango/ skeleton in a project.

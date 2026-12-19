@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# Haito fork: create the empty mango/ skeleton in a drone/robot project root. Never overwrites.
+#   mango-init [PROJECT_ROOT]
+# Then ask the agent: "prepare mango for this project" (skill mango-prep) to fill it from README, docs/ and the inventory.
+set -euo pipefail
+ROOT=$(realpath "${1:-.}"); M="$ROOT/mango"; NAME=$(basename "$ROOT")
+[ -d "$ROOT" ] || { echo "no such directory: $ROOT" >&2; exit 1; }
+if [ -e "$M" ]; then echo "mango/ already exists in $ROOT, not touching it:" >&2; ls "$M" >&2; exit 1; fi
+mkdir -p "$M" "$ROOT/docs"
+cat > "$M/README.md" <<EOT
+# Mango design for $NAME
+
+Created by mango-init $(date +%F). Workflow: see ~/haito_dev/mango_project/README.md (Haito fork section).
+Run \`mango-gen\` from the project root after PARTS_DATA.md, intent.txt and components.json are filled and reviewed.
+Status: skeleton only, nothing designed.
+EOT
+cat > "$M/PARTS_DATA.md" <<EOT
+# $NAME: part data for Mango
+
+Units mm, g. Status: **V** vendor page/datasheet read, **M** measured by us, **E** estimate (photo scaled or assumed, verify),
+**A** approximate (old notes), **?** unknown. Every row needs a source (URL, docs/ file, or "measured DATE").
+Raw evidence (datasheets, photos, drawings, caliper photos) goes in ../docs/<part>/ .
+
+| Part | Inventory UID | Size | Mass | Mounting / interface | Status, source |
+|---|---|---|---|---|---|
+| (fill from the README BOM and the inventory) | | | | | |
+
+## Open questions for the owner
+(list what could not be found)
+EOT
+cat > "$M/intent.txt" <<EOT
+Design the printed MOUNT PARTS ONLY (no shells, no enclosures) for ... (fill: frame, material, build volume, coordinate frame,
+purchased parts with real dimensions, ESTIMATE-marked values as named parameters, printed parts wanted, checks wanted).
+EOT
+echo "Created $M (README.md, PARTS_DATA.md, intent.txt). components.json is written by the agent. Next: ask the agent to prepare mango for this project."

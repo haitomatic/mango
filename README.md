@@ -114,7 +114,16 @@ call Copilot and take about 15 minutes. Everything else is local and fast.
    Mark every uncertain value as an estimate.
 6. Optional: put `D/mango/components.json` (part records with sources) next to it. `mango-gen` copies it into the design.
 
-**C + D. Generate, build and review, one command**
+**C + D. Design, build, review.** Two ways. Prefer the first.
+
+*1. Agent path (skill `mango`, upstream `.agents/skills/mango`, installed in opencode):* the coding agent writes `plan.json`,
+`model.py`, `guide.md` and `components.json` itself and builds with the local helper
+(`.venv/bin/python .agents/skills/mango/scripts/mango.py build <project>`). No provider call, real file access, repairs in place.
+In opencode, in the drone's project root, say: **"prepare mango for this project"**. The `mango-prep` skill (this repo, `skills/mango-prep`)
+first collects the data (stage 1: `mango-init`, `PARTS_DATA.md`, `intent.txt`), then hands over to the `mango` skill (stage 2).
+Open the result with `mango-review`.
+
+*2. Provider path (fallback):* `mango-gen`, run from `D`.
 
     cd D
     mango-gen                      # design or rebuild, then open Blender
@@ -125,8 +134,9 @@ call Copilot and take about 15 minutes. Everything else is local and fast.
 - Options: `--name NAME` (design folder, default `mounts`), `--no-open` (skip Blender), `--dry-run` (print what it would do).
 - Defaults it sets: `MANGO_PROVIDER_TIMEOUT=1500`, `MANGO_KEEP_RUNS=2`, model `github-copilot/claude-sonnet-5.5`
   (override with `MANGO_OPENCODE_MODEL`).
-- `mango-review [PATH]` alone rebuilds and opens Blender without any model call. It finds the project from `D`.
-  Printed parts are coloured, purchased parts grey and transparent, sight volumes wireframe.
+
+`mango-review [PATH]` alone rebuilds and opens Blender without any model call. It finds the project from `D`.
+Printed parts are coloured, purchased parts grey and transparent, sight volumes wireframe.
 
 **E. Print**
 7. Read `runs/<latest>/review.md`. Its manual checks are the to-do list. Measure the real parts, fix the estimated
@@ -134,5 +144,5 @@ call Copilot and take about 15 minutes. Everything else is local and fast.
 8. `mango approve robots/NAME CANDIDATE_ID` writes a release ZIP under `releases/`. Print from its STLs.
    Print one part first as a test fit.
 
-Status: tested end to end on 7-inch #2 for new design, rebuild and Blender. `--revise` is not tested yet.
+Status: provider path tested end to end on 7-inch #2 (new design, rebuild, Blender); `--revise` untested. Agent path: stage 1 (`mango-prep`) tested on a sandbox copy of 7-inch #2 by a fresh agent; the helper build tested on the existing design (same 37 checks); a full stage 2 run from scratch is not tested yet.
 Passing checks mean the model matches the numbers it was given, not that the parts fit the real drone.
