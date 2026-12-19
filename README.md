@@ -119,7 +119,7 @@ call Copilot and take about 15 minutes. Everything else is local and fast.
 *1. Agent path (skill `mango`, upstream `.agents/skills/mango`, installed in opencode):* the coding agent writes `plan.json`,
 `model.py`, `guide.md` and `components.json` itself and builds with the local helper
 (`.venv/bin/python .agents/skills/mango/scripts/mango.py build <project>`). No provider call, real file access, repairs in place.
-In opencode, in the drone's project root, say: **"prepare mango for this project"**. The `mango-prep` skill (this repo, `skills/mango-prep`)
+With the haitomatic agent (from any folder) say: **"prepare mango for 5inch"** or give a project dir. Its agent file maps short names to dirs and sets the rules. Any other opencode session in the project root can use the same skills. The `mango-prep` skill (this repo, `skills/mango-prep`)
 first collects the data (stage 1: `mango-init`, `PARTS_DATA.md`, `intent.txt`), then hands over to the `mango` skill (stage 2).
 Open the result with `mango-review`.
 
