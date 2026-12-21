@@ -270,11 +270,11 @@ def run_model(source, step):
              SCRIPTS / "synthesize.py", step],
             cwd=source,
             stderr=subprocess.PIPE,
-            timeout=180,
+            timeout=int(os.getenv("MANGO_MODEL_TIMEOUT", "180")),   # Haito fork: heavy designs (vendor CAD, thin shells) need more
             check=False,
         )
     except subprocess.TimeoutExpired:
-        raise ValueError("model.py did not finish within 180 s") from None
+        raise ValueError(f"model.py did not finish within {os.getenv('MANGO_MODEL_TIMEOUT', '180')} s (set MANGO_MODEL_TIMEOUT)") from None
     if child.returncode:
         log = child.stderr.decode("utf-8", errors="replace")
         sys.stderr.write(log)

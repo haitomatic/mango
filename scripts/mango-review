@@ -7,10 +7,10 @@ set -euo pipefail
 HERE=$(dirname "$(readlink -f "$0")")
 MANGO=~/haito_dev/mango_project
 PY="$MANGO/.venv/bin/python"; HELPER="$MANGO/.agents/skills/mango/scripts/mango.py"
-P="."; BUILD=1; RENDER=1; OPEN=1; Q=final; VIEWS="hero,rear,top,front,side,belly"; FOCUS=""; FORCE=0
+P="."; BUILD=1; RENDER=1; OPEN=1; Q=final; VIEWS="hero,rear,top,front,side,belly"; FOCUS=""; FORCE=0; VIEWS_SET=0
 while [ $# -gt 0 ]; do case "$1" in
   --no-build) BUILD=0; shift;; --no-render) RENDER=0; shift;; --force) FORCE=1; shift;; --no-open) OPEN=0; shift;;
-  --quality) Q="$2"; shift 2;; --views) VIEWS="$2"; shift 2;; --focus) FOCUS="$2"; shift 2;; -h|--help) sed -n 2,5p "$0"; exit 0;;
+  --quality) Q="$2"; shift 2;; --views) VIEWS="$2"; VIEWS_SET=1; shift 2;; --focus) FOCUS="$2"; shift 2;; -h|--help) sed -n 2,5p "$0"; exit 0;;
   *) P="$1"; shift;; esac; done
 P=$(realpath "$P")
 if [ ! -f "$P/plan.json" ]; then
@@ -32,8 +32,15 @@ fi
 if [ "$Q" = fast ]; then RES=1100; SAMP=24; else RES=1920; SAMP=96; fi
 mkdir -p "$OUT"; [ "${REUSE:-0}" = 1 ] || rm -f "$OUT"/*.png
 RF=""; [ "$RENDER" = 0 ] && RF="--no-render"
+# exploded view: a design may provide extras/review_export.py (writes explode.json: parts that slide apart + magnet attach points for dotted lines)
+EXP=""
+if [ -z "$FOCUS" ] && [ -f "$P/extras/review_export.py" ]; then "$PY" "$P/extras/review_export.py" "$P" > /dev/null 2>&1 || true; fi
+if [ -z "$FOCUS" ] && [ -f "$P/explode.json" ]; then
+  EXP="--explode $P/explode.json"
+  [ "$VIEWS_SET" = 0 ] && VIEWS="$VIEWS,e_hero,e_side,e_top"
+fi
 echo "Rendering ($Q, $RES px, $SAMP samples) ..."
-[ "${REUSE:-0}" = 1 ] || blender -b --python "$HERE/mango_review_blender.py" -- "$WORK/parts" "$OUT" --views "$VIEWS" --focus "$FOCUS" --res "$RES" --samples "$SAMP" $RF 2>&1 | grep -E "^rendered|Error|Traceback|error" || true
+[ "${REUSE:-0}" = 1 ] || blender -b --python "$HERE/mango_review_blender.py" -- "$WORK/parts" "$OUT" --views "$VIEWS" --focus "$FOCUS" --res "$RES" --samples "$SAMP" $RF $EXP 2>&1 | grep -E "^rendered|Error|Traceback|error" || true
 ls "$OUT"/*.png 2>/dev/null | sed 's/^/  /'
 echo "Review folder: $OUT"
 if [ "$OPEN" = 1 ] && [ -f "$OUT/drone_review.blend" ]; then

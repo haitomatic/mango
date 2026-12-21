@@ -14,6 +14,7 @@ res_x = int(arg("--res", "1600")); samples = int(arg("--samples", "64"))
 engine = arg("--engine", "CYCLES")
 render = "--no-render" not in argv
 focus = arg("--focus", "")
+explode_path = arg("--explode", "")
 os.makedirs(out_dir, exist_ok=True)
 parts = json.load(open(os.path.join(parts_dir, "parts.json")))
 
@@ -136,7 +137,23 @@ VIEW = {  # direction from the target to the camera (+Y is the front of the robo
     "top": ((0.0, 0.001, 1.0), 0.8, True), "front": ((0.0, 1.0, 0.10), 1.0, True),
     "side": ((1.0, 0.0, 0.10), 1.0, True), "belly": ((-0.55, 0.62, -0.55), 1.0, False),
 }
+def _bounds_now():
+    lo_ = Vector((1e9,) * 3); hi_ = Vector((-1e9,) * 3)
+    for o in vis:
+        for c in o.bound_box:
+            w = o.matrix_world @ Vector(c); lo_ = Vector(map(min, lo_, w)); hi_ = Vector(map(max, hi_, w))
+    return lo_, hi_
+
+
 def place(view):
+    exploded = view.startswith("e_")
+    if exploded: view = view[2:]
+    scn.frame_set(EX_END if exploded else 1); bpy.context.view_layer.update()
+    global centre, size
+    if exploded:
+        lo_, hi_ = _bounds_now(); centre = (lo_ + hi_) / 2; size = hi_ - lo_
+    else:
+        centre = (lo + hi) / 2; size = hi - lo
     v, f, fl = VIEW[view]; v = Vector(v).normalized()
     sph = size.length / 2.0   # bounding sphere radius
     tgt_c = centre
@@ -149,6 +166,79 @@ def place(view):
     for n, lo_ in LIGHTS.items():
         lo_.hide_render = (n.startswith("Under") and view != "belly") or (not n.startswith("Under") and view == "belly" and n in ("Top", "Rim"))
     bpy.context.view_layer.update()
+
+# ---------- exploded view: explode.json = {"frame_end": 40, "explode": {regex: [dx, dy, dz] mm}, "attach": [{id, a, pa, b, pb, pol, n}]}
+EX = None
+if explode_path and os.path.exists(explode_path):
+    EX = json.load(open(explode_path))
+EX_END = int(EX.get("frame_end", 40)) if EX else 1
+if EX:
+    import re as _re2
+    from mathutils import Vector as _V
+    scn.frame_start, scn.frame_end = 1, EX_END
+    moved = set()
+    for pat, off in EX["explode"].items():
+        for n, o in objs.items():
+            if _re2.search(pat, n):
+                o.location = (0.0, 0.0, 0.0); o.keyframe_insert("location", frame=1)
+                o.location = (off[0] / 1000.0, off[1] / 1000.0, off[2] / 1000.0); o.keyframe_insert("location", frame=EX_END)
+                moved.add(n)
+    # dotted attach lines (geometry nodes: resample the straight segment between two parented empties and instance small spheres; hidden when the parts are close)
+    ng = bpy.data.node_groups.new("AttachDots", "GeometryNodeTree")
+    I, O = ng.interface, ng.interface
+    I.new_socket("Geometry", in_out="OUTPUT", socket_type="NodeSocketGeometry")
+    I.new_socket("Start", in_out="INPUT", socket_type="NodeSocketObject")
+    I.new_socket("End", in_out="INPUT", socket_type="NodeSocketObject")
+    sp_ = I.new_socket("Spacing", in_out="INPUT", socket_type="NodeSocketFloat"); sp_.default_value = 0.0032
+    rd_ = I.new_socket("Radius", in_out="INPUT", socket_type="NodeSocketFloat"); rd_.default_value = 0.00075
+    I.new_socket("Material", in_out="INPUT", socket_type="NodeSocketMaterial")
+    N = ng.nodes; L = ng.links
+    gin = N.new("NodeGroupInput"); gout = N.new("NodeGroupOutput")
+    oa = N.new("GeometryNodeObjectInfo"); ob = N.new("GeometryNodeObjectInfo")
+    for o_ in (oa, ob): o_.transform_space = "RELATIVE"
+    L.new(gin.outputs["Start"], oa.inputs["Object"]); L.new(gin.outputs["End"], ob.inputs["Object"])
+    line = N.new("GeometryNodeCurvePrimitiveLine")
+    L.new(oa.outputs["Location"], line.inputs["Start"]); L.new(ob.outputs["Location"], line.inputs["End"])
+    res = N.new("GeometryNodeResampleCurve"); res.mode = "LENGTH"
+    L.new(line.outputs["Curve"], res.inputs["Curve"]); L.new(gin.outputs["Spacing"], res.inputs["Length"])
+    ico = N.new("GeometryNodeMeshIcoSphere"); ico.inputs["Subdivisions"].default_value = 2
+    L.new(gin.outputs["Radius"], ico.inputs["Radius"])
+    dist = N.new("ShaderNodeVectorMath"); dist.operation = "DISTANCE"
+    L.new(oa.outputs["Location"], dist.inputs[0]); L.new(ob.outputs["Location"], dist.inputs[1])
+    mr = N.new("ShaderNodeMapRange"); mr.clamp = True
+    mr.inputs["From Min"].default_value = 0.003; mr.inputs["From Max"].default_value = 0.012; mr.inputs["To Min"].default_value = 0.0; mr.inputs["To Max"].default_value = 1.0
+    L.new(dist.outputs["Value"], mr.inputs["Value"])
+    cxyz = N.new("ShaderNodeCombineXYZ")
+    for k in ("X", "Y", "Z"): L.new(mr.outputs["Result"], cxyz.inputs[k])
+    iop = N.new("GeometryNodeInstanceOnPoints")
+    L.new(res.outputs["Curve"], iop.inputs["Points"]); L.new(ico.outputs["Mesh"], iop.inputs["Instance"]); L.new(cxyz.outputs["Vector"], iop.inputs["Scale"])
+    sm = N.new("GeometryNodeSetMaterial")
+    L.new(iop.outputs["Instances"], sm.inputs["Geometry"]); L.new(gin.outputs["Material"], sm.inputs["Material"])
+    L.new(sm.outputs["Geometry"], gout.inputs["Geometry"])
+    mat_dot = principled("Attach dots", (1.0, 0.85, 0.1), 0.4, 0.0, **{"Emission Strength": 1.2})[0]
+    nd = mat_dot.node_tree.nodes; bsdf_ = next(n for n in nd if n.type == "BSDF_PRINCIPLED")
+    try: bsdf_.inputs["Emission Color"].default_value = (1.0, 0.8, 0.05, 1)
+    except Exception: pass
+    mat_pos = principled("Magnet N", (0.9, 0.08, 0.08), 0.3, 0.6)[0]; mat_neg = principled("Magnet S", (0.1, 0.25, 0.95), 0.3, 0.6)[0]
+    for a in EX["attach"]:
+        if a["a"] not in objs or a["b"] not in objs: continue
+        ends = []
+        for key, pkey, pol in (("a", "pa", a["pol"]), ("b", "pb", -a["pol"])):
+            e = bpy.data.objects.new(f"att_{a['id']}_{key}", None); e.empty_display_size = 0.0015
+            scn.collection.objects.link(e); e.parent = objs[a[key]]
+            e.location = _V(a[pkey]) / 1000.0
+            ends.append(e)
+            n = _V(a.get("n", (0, 0, 1))); n = n if key == "a" else -n
+            bpy.ops.mesh.primitive_cylinder_add(radius=0.0023, depth=0.0009, vertices=24)
+            d = bpy.context.object; d.name = f"mag_{a['id']}_{key}"; d.parent = objs[a[key]]
+            d.location = _V(a[pkey]) / 1000.0; d.rotation_mode = "QUATERNION"; d.rotation_quaternion = n.to_track_quat("Z", "Y")
+            d.data.materials.append(mat_pos if pol > 0 else mat_neg)
+            for poly in d.data.polygons: poly.use_smooth = True
+        lo_ = bpy.data.objects.new(f"attach_{a['id']}", bpy.data.meshes.new(f"attach_{a['id']}")); scn.collection.objects.link(lo_)
+        mod = lo_.modifiers.new("Dots", "NODES"); mod.node_group = ng
+        ids = {it.name: it.identifier for it in ng.interface.items_tree if getattr(it, "in_out", "") == "INPUT"}
+        mod[ids["Start"]] = ends[0]; mod[ids["End"]] = ends[1]; mod[ids["Material"]] = mat_dot
+        lo_["class"] = "attach"
 
 # ---------- close-up framing on a focus group (regex on part names)
 import re as _re
@@ -183,7 +273,7 @@ r.image_settings.file_format = "PNG"
 index = {"parts": {n: o["class"] for n, o in objs.items()}, "views": []}
 if render:
     for i, v in enumerate(views, 1):
-        if v not in VIEW: continue
+        if v.replace('e_', '', 1) not in VIEW: continue
         place(v); path = os.path.join(out_dir, f"{i:02d}_{v}.png"); r.filepath = path
         bpy.ops.render.render(write_still=True); index["views"].append(path); print("rendered", path, flush=True)
 place("hero"); floor.hide_viewport = False; floor.hide_render = False
