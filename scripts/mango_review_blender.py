@@ -1,6 +1,6 @@
 """Haito fork: build a professional review scene from the exported parts and render views.
 blender -b --python mango_review_blender.py -- PARTS_DIR OUT_DIR [--views hero,top,...] [--res 1600] [--samples 64] [--no-render]
-Part id prefixes: pr_ printed, fr_ carbon frame, al_ aluminium, mo_ motor, pp_ propeller, bt_ battery, pcb_ board, op_ optics, ref_ reference volume."""
+Part id prefixes: pr_ printed, fr_ carbon frame, al_ aluminium, mo_ motor, pp_ propeller, bt_ battery, pcb_ board, op_ optics, ref_ reference volume, rb_ black rubber/TPU purchased part."""
 import bpy, json, math, os, sys
 from mathutils import Vector
 
@@ -22,7 +22,7 @@ parts = json.load(open(os.path.join(parts_dir, "parts.json")))
 PRINTED_OLD = {"carrier_plate", "gps_mount", "camera_bracket", "rangefinder_bracket", "ubec_tray"}
 def classify(n):
     low = n.lower()
-    for p in ("pr_", "fr_", "al_", "mo_", "pp_", "bt_", "pcb_", "op_", "ref_"):
+    for p in ("pr_", "fr_", "al_", "mo_", "pp_", "bt_", "pcb_", "op_", "ref_", "rb_"):
         if low.startswith(p): return p[:-1]
     if low in PRINTED_OLD or "bracket" in low or "mount" in low or low.endswith("_tray"): return "pr"
     if "_los" in low or low.startswith("ref"): return "ref"
@@ -67,6 +67,7 @@ MAT["al"] = principled("Aluminium anodised", (0.62, 0.64, 0.68), 0.30, 1.0)[0]
 MAT["mo"] = principled("Motor bell", (0.09, 0.09, 0.10), 0.32, 0.9)[0]
 MAT["pp"] = principled("Polycarbonate prop", (0.62, 0.64, 0.67), 0.22, 0.0, **{"Transmission Weight": 0.35, "Alpha": 0.9})[0]
 MAT["bt"] = principled("LiPo pouch", (0.018, 0.018, 0.02), 0.55, 0.0)[0]
+MAT["rb"] = principled("Black TPU rubber", (0.015, 0.015, 0.017), 0.62, 0.0)[0]
 MAT["pcb"] = principled("PCB solder mask", (0.015, 0.20, 0.07), 0.32, 0.0, **{"Coat Weight": 0.4})[0]
 MAT["op"] = principled("Optics / sensor", (0.012, 0.012, 0.014), 0.12, 0.0, **{"Coat Weight": 0.8, "Coat Roughness": 0.03})[0]
 MAT["ref"] = principled("Reference volume", (0.2, 0.6, 1.0), 0.5, 0.0, **{"Alpha": 0.12})[0]
